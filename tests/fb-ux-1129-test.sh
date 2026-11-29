@@ -19,11 +19,24 @@ need   $S/HomeActivity.java 'private void tzChoice' 'no tzChoice row'
 need   $S/HomeActivity.java '"TIME_12_24", "TZ_OVERRIDE"' 'TZ_OVERRIDE is not reset with the other host keys'
 need   $S/BlocksSettings.java 'TZ_OVERRIDE=' 'blocks settings cannot set TZ_OVERRIDE'
 forbid $S/BlocksSettings.java '要改请回到 Kindle 的“设置／设备选项／设备时间”' 'old text that sends the user away is back'
-# (5) home cards: a visible ⋯ band above each card (both UI modes) opens the card menu; a row at the bottom brings removed cards back
-need   $S/BlocksHome.java 'CARD_MORE_TAG' 'cards have no corner menu button'
-need   $S/BlocksHome.java 'Icons\.Kind\.MORE, 18' '⋯ icon'
-need   $S/BlocksHome.java '"添加 / 管理卡片"' 'no way back to the card list on the home page'
-awk '/private View card\(final String id\)/{f=1} f&&/cardMenu\(id\)/{c++} f&&/^    }/{exit} END{exit !(c>=2)}' $S/BlocksHome.java || { echo "FAIL BlocksHome: card() needs the long press and the corner button"; fail=1; }
+# (5) home cards (1.84 / home-ux-1130): NO per-card band, long press opens the card menu (hide / move / manage works without DIY mode),
+#     "添加 / 管理卡片" lives in the top-right ⋮ menu of the home page (and in the settings: appearance page, small-white list too), card size has 3 levels
+forbid $S/BlocksHome.java 'CARD_MORE_TAG' 'the per-card band is back (eats a card of height per card)'
+forbid $S/BlocksHome.java 'Icons\.Kind\.MORE, 18' 'the per-card ⋯ icon is back'
+forbid $S/BlocksHome.java 'Blocks\.navRow\(a, "添加 / 管理卡片"' 'the full-width add row at the end of the list is back'
+need   $S/HomeActivity.java '"添加 / 管理卡片"' 'the top-right ⋮ menu has no add / manage cards entry'
+need   $S/HomeActivity.java 'blocks\.go\(BlocksHome\.S_CARDS\)' 'the menu entry does not open the cards page'
+need   $S/BlocksHome.java '"首页卡片", "添加 / 管理卡片' 'small-white settings list has no cards page'
+need   $S/BlocksHome.java 'new int\[\] \{ S_DISPLAY, S_STORAGE, S_POWER, S_CARDS \}' 'small-white key list lost S_CARDS'
+need   $S/BlocksSettings.java 'Density\.LABELS' 'settings have no card size row'
+need   $S/BlocksSettings.java 'DENSITY_KEY' 'card size row does not save'
+need   $S/BlocksHome.java 'd" \+ Blocks\.density\(a\)' 'home signature ignores card size (page not rebuilt on change)'
+need   $S/BlocksHome.java 'Density\.gapDp' 'gap between cards ignores the size'
+need   $S/BlocksHome.java 'Density\.hideCaps' 'compact does not drop the English caps'
+need   $S/BlocksHome.java '长按卡片 = 上移' 'long press note'
+awk '/private View card\(final String id\)/{f=1} f&&/cardMenu\(id\)/{c++} f&&/^    }/{exit} END{exit !(c>=1)}' $S/BlocksHome.java || { echo "FAIL BlocksHome: card() needs the long press menu"; fail=1; }
+need   $S/BlocksHome.java '"从首页移除"' 'long press menu cannot remove a card'
+sh tests/home-density-test.sh || fail=1
 
 # (9)(10) backup: the toggle and the list are reachable from the blocks settings (small-white mode too); a broken VeraHome data dir says so
 need   $S/BlocksSettings.java 'private void backupRows' 'no backupRows in the blocks settings'

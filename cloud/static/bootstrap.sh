@@ -3462,7 +3462,7 @@ if [ -n "$_kual_src" ]; then
         [ -d "${_kd%/VeraDroid}" ] || [ "$_kd" = /mnt/us/extensions/VeraDroid ] || continue
         mkdir -p "$_kd" 2>/dev/null || continue
         cp -a "$_kual_src/." "$_kd/" 2>/dev/null || true
-        chmod 755 "$_kd/start.sh" "$_kd/install.sh" "$_kd/restore-entry.sh" "$_kd/reclaim.sh" 2>/dev/null || true
+        chmod 755 "$_kd/start.sh" "$_kd/install.sh" "$_kd/restore-entry.sh" "$_kd/reclaim.sh" "$_kd/stop.sh" "$_kd/uninstall.sh" 2>/dev/null || true
         break
     done
 fi

@@ -205,6 +205,7 @@ public class ScreensaverActivity extends Activity {
 
     private void load() {
         ++gen;
+        cacheNote = null;
         items.clear();
         File kp = new File(VD_DIR, ".kindle-preview.png");
         items.add(new Item("kindle", kp.isFile() ? kp : null, "Kindle 自带"));
@@ -273,6 +274,7 @@ public class ScreensaverActivity extends Activity {
      * 后台：先快速查一遍每张能不能用（文件头、尺寸），再显示第一页；然后逐张转成灰度 PNG（SaverImage.convert，没变的跳过）。
      * 转换失败的标上原因；在当前页上的话重画这一页。
      */
+    private volatile String cacheNote;   // 转换缓存写不进去时的说明（不影响宿主直接画的 PNG / JPEG）
     private volatile int prepGen;   // 重读时作废上一轮的检查 / 转换线程
 
     private void prepare() {
@@ -303,7 +305,8 @@ public class ScreensaverActivity extends Activity {
         if (it.f == null || it.cached || it.why != null || it.key.equals("kindle")) return;
         final String why = SaverImage.convert(it.key, it.f, p[0], p[1]);
         if (why == null) return;
-        it.why = why;
+        if (SaverImage.isIo(why) && SaverImage.hostCanDraw(it.f)) { cacheNote = why; }   // 转换缓存写不进去：PNG / JPEG 宿主直接画原图，不算用不了
+        else it.why = why;
         handler.post(new Runnable() {
             @Override public void run() {
                 if (isFinishing()) return;
@@ -317,7 +320,8 @@ public class ScreensaverActivity extends Activity {
     private void showFound() {
         int bad = 0;
         for (Item it : items) if (it.why != null) bad++;
-        foundText.setText(found(nSd, nVd) + (bad > 0 ? "其中 " + bad + " 张用不了（格子上写着原因）。" : "") + elsewhere);
+        foundText.setText(found(nSd, nVd) + (bad > 0 ? "其中 " + bad + " 张用不了（格子上写着原因）。" : "")
+                + (cacheNote != null ? "\n" + cacheNote + "（PNG / JPG 照常使用，webp 等要转换的格式暂时用不了）" : "") + elsewhere);
     }
 
     /** “找到 N 张你的图片”：分开说两个文件夹各几张，一张都没有时说下一步做什么。 */
@@ -377,7 +381,7 @@ public class ScreensaverActivity extends Activity {
             mode = m; file = f; hasSavedChoice = true;
             if (f != null) urgent = f;   // 宿主画不了原图（webp 之类）时要靠转好的那张：先转它
         } catch (Exception e) {
-            VeraToast.show(this, "没能保存选择：" + e.getMessage());
+            VeraToast.show(this, "没能保存选择：" + SaverImage.explain(e.getMessage()));
             return;
         }
         showMode();
@@ -543,7 +547,7 @@ public class ScreensaverActivity extends Activity {
         VeraToast.show(this, "正在导入…");
         new Thread(new Runnable() {
             @Override public void run() {
-                String err = null, nm = null;
+                String err = null, nm = null, warn = null;
                 String bad = SaverImage.check(src);
                 if (bad != null) err = bad;
                 else try {
@@ -551,7 +555,7 @@ public class ScreensaverActivity extends Activity {
                     dir.mkdirs();
                     nm = src.getName().replaceAll("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]", "_");
                     File dst = new File(dir, nm);
-                    File tmp = new File(dir, "." + nm + ".tmp");
+                    File tmp = new File(dir, "." + nm + "." + android.os.Process.myPid() + "." + System.nanoTime() % 1000000 + ".tmp");   // 固定名字的旧 .tmp 属于别的 uid 时写不了
                     try {
                         InputStream in = new FileInputStream(src);
                         try {
@@ -565,16 +569,17 @@ public class ScreensaverActivity extends Activity {
                         tmp.setReadable(true, false);
                         int[] pn = SaverImage.panel(ScreensaverActivity.this);
                         String why = SaverImage.convert("sd/" + nm, tmp, pn[0], pn[1]);
-                        if (why != null) { err = why; }
+                        if (why != null && !(SaverImage.isIo(why) && SaverImage.hostCanDraw(tmp))) { err = why; }
                         else {
+                            if (why != null) warn = why;      // 缓存写不进去，PNG / JPEG 宿主直接画原图：照样导入
                             if (!tmp.renameTo(dst)) throw new java.io.IOException("rename failed");
-                            dst.setReadable(true, false);
+                            dst.setReadable(true, false); dst.setWritable(true, false);
                         }
                     } finally {
                         if (tmp.exists()) tmp.delete();
                     }
-                } catch (Exception e) { err = String.valueOf(e.getMessage()); }
-                final String e = err, name = nm;
+                } catch (Exception e) { err = SaverImage.explain(String.valueOf(e.getMessage())); }
+                final String e = err, name = nm, w = warn;
                 handler.post(new Runnable() {
                     @Override public void run() {
                         if (isFinishing()) return;
@@ -582,7 +587,7 @@ public class ScreensaverActivity extends Activity {
                         choose("one", "sd/" + name);
                         load();
                         for (int i = 0; i < items.size(); i++) if (items.get(i).key.equals("sd/" + name)) { pageNo = i / PER; renderPage(); break; }
-                        VeraToast.show(ScreensaverActivity.this, "已导入并设为屏保");
+                        VeraToast.show(ScreensaverActivity.this, w == null ? "已导入并设为屏保" : "已导入并设为屏保（转换缓存写不进去，先直接用原图）");
                     }
                 });
             }

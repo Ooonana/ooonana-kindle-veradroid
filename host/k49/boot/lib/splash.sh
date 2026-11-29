@@ -112,7 +112,16 @@ sp_info() { # 第一行：已用时间 + 正在优化哪个应用；第二行：
         i1="$i1 · $(cat $W/splash.dexopt)"
     fi
     i2="第一次开机（刚装好 / 刚更新）要优化应用，会慢一些"
-    [ $e -ge 180 ] && i2="比平常慢：多半在优化应用，再等等；超过 10 分钟没动静就长按电源键重启 Kindle"
+    # 慢了：告诉用户真的能做什么（2026-11-29：以前这里叫用户去强制重启，重启后再启动照样卡，屏幕还黑了）。
+    # 能回 Kindle 的手势按设置里真绑了“回 Kindle”的来写（默认左下角长按 2 秒）；卡住 N 分钟没动静宿主会自己回 Kindle，不用等 10 分钟
+    [ $e -ge 180 ] && i2="比平常慢，多半在优化应用，再等等。$(sp_escape_hint)卡住 $(( ${BW_QUIET_S:-300} / 60 )) 分钟没进展会自动回到 Kindle"
+}
+sp_escape_hint() {
+    for c in TL:左上角 TR:右上角 BL:左下角 BR:右下角; do
+        eval "a=\${G_${c%%:*}:-none}"; [ "$c" = BL:左下角 ] && a=${G_BL:-kindle}
+        case "$a" in kindle|return) echo "想退出：长按屏幕${c#*:} 2 秒回 Kindle。"; return ;; esac
+    done
+    echo ""
 }
 sp_draw() { # pct 文字 [norefresh]
     sp_geom || return 0

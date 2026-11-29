@@ -74,7 +74,7 @@ final class BlocksSettings {
         }
         case BlocksHome.S_POWER: return em + cfg + st.get("sleep") + prefs.getBoolean("clock12", false) + "|" + prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()) + "|" + SysUpdate.channel() + "|" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         case BlocksHome.S_STORAGE: return em + cfg + "|" + st.get("wifi") + "|" + st.get("lanip") + "|" + st.get("ip") + "|" + Transfer.get(a).running() + "|" + AdbWifi.on() + "|" + BlocksHome.storageUsed();
-        case BlocksHome.S_CARDS: return em + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + prefs.getString("blk_quick", "") + "|" + prefs.getString("wx_city", "") + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Blocks.anim(a) + "|" + a.appsVersion();
+        case BlocksHome.S_CARDS: return em + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + prefs.getString("blk_quick", "") + "|" + prefs.getString("wx_city", "") + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Blocks.anim(a) + "|d" + Blocks.density(a) + "|" + a.appsVersion();
         default: return em + SysUpdate.channel();
         }
     }
@@ -686,6 +686,15 @@ final class BlocksSettings {
         final List<String> order = BlocksCards.order(a);
         List<String> rows = new ArrayList<String>(order);
         for (String id : BlocksCards.IDS) if (!rows.contains(id)) rows.add(id);
+        LinearLayout sz = group(c, "卡片大小");
+        add(sz, Blocks.row(a, "卡片大小 / 密度", Density.HINTS[Blocks.density(a)], new Blocks.Stepper(a, Density.LABELS, Blocks.density(a), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) {
+                prefs.edit().putInt(Blocks.DENSITY_KEY, i).commit();
+                h.invalidate(BlocksHome.HOME);
+                h.show(BlocksHome.S_CARDS);
+                UiMode.guide(a, "首页卡片大小已设为「" + Density.LABELS[i] + "」：" + Density.HINTS[i]);
+                a.changed();
+            } }).wrap()));
         LinearLayout g = group(c, "首页卡片（从上到下）");
         for (final String id : rows) {
             final boolean on = order.contains(id);

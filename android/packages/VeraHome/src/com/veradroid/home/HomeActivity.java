@@ -221,6 +221,7 @@ public class HomeActivity extends Activity {
         StatusBarService.syncPolicy(this, sbOn);
         if (sbOn) StatusBarService.start(this);
         else StatusBarService.stop(this);
+        MiniStatusService.sync(this, true);
         NavBarService.apply(this);
         }
         // the app list changes by itself: the user storage unlocks a moment after we start, and apps get installed / removed
@@ -978,10 +979,17 @@ public class HomeActivity extends Activity {
 
     /** 顶栏右边的菜单（Kindle 主页右上角的三点菜单）。 */
     void mainMenu() {
+        // 方块首页：加回被移除的卡片 / 调整卡片大小在这里（卡片本身长按 = 单张卡片的菜单）
+        final boolean cardsItem = blocks != null && Blocks.on(this) && !inSettings && blocks.current() == BlocksHome.HOME;
+        final int off = cardsItem ? 1 : 0;
+        String[] names = cardsItem
+            ? new String[] { "添加 / 管理卡片", "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" }
+            : new String[] { "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" };
         new VeraDialog.Builder(this)
-            .items(new String[] { "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" }, new VeraDialog.OnPick() {
+            .items(names, new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
-                    switch (which) {
+                    if (cardsItem && which == 0) { blocks.backTo = BlocksHome.HOME; blocks.go(BlocksHome.S_CARDS); return; }
+                    switch (which - off) {
                     case 0: startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
                     case 1: startActivity(new Intent(HomeActivity.this, StoreActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
                     case 2: startActivity(new Intent(HomeActivity.this, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
@@ -2382,6 +2390,9 @@ public class HomeActivity extends Activity {
             localSwitch(list, "12 小时制", "时间显示成 上午 / 下午 几点。默认 24 小时制。", "clock12", false);
             localSwitch(list, "单手模式", "主页的顶栏和应用挪到下半屏，上面多一个大的“下拉面板”按钮。", OneHand.KEY, false);
             localSwitch(list, "状态栏", "在别的应用顶部显示时间和电量，点它打开下拉面板。桌面自己已经有顶栏，所以桌面不重复显示。", "statusbar", false);
+            localSwitch(list, "阅读时显示 Wi-Fi / 电量小图标", "在别的应用的一个角上显示 Wi-Fi 图标（实线 = 已连接，虚线 = 开着但没连上，划掉 = 已关）和电量 %，点 Wi-Fi 图标可以开 / 关 Wi-Fi。只在状态变化时才重画，不会多刷屏。默认关；上面的“状态栏”开着时不显示。", MiniStatusService.KEY_ON, false);
+            localChoice(list, "小图标位置", "上面那个开关打开后，小图标放在屏幕哪个角。", MiniStatusService.KEY_POS, MiniLogic.POS_LABELS, 0, 0);
+            localSwitch(list, "小图标里显示时间", "多显示一个时间（每分钟重画一小块，想省电就别开）。默认关。", MiniStatusService.KEY_CLOCK, false);
             section(list, "下拉面板");
             action(list, "面板名称", "下拉面板顶部显示的名字，比如“某某的 Kindle”。当前：" + (prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", "")) + "。", "修改", new View.OnClickListener() {
                 @Override public void onClick(View v) { textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); }
@@ -2788,6 +2799,7 @@ public class HomeActivity extends Activity {
                 // 壁纸 / 图标的样子变了：趁还在设置页，在后台先做好，回主页时直接用
                 if ("wallmode".equals(key) || "wallpaperdim".equals(key)) Theme.prepareAsync(HomeActivity.this, null);
                 if ("iconstyle".equals(key) || "size".equals(key)) reload();
+                if (MiniStatusService.KEY_POS.equals(key)) MiniStatusService.sync(HomeActivity.this, true);
             }
         });
         ((LinearLayout) r.getTag()).addView(vb);
@@ -2796,6 +2808,7 @@ public class HomeActivity extends Activity {
     /** 选了某个本应用的选项（方块风格的步进器）：和经典的点一下换下一个做同样的事。 */
     private void localPicked(String key, int value) {
         prefs.edit().putInt(key, value).apply();
+        if (MiniStatusService.KEY_POS.equals(key)) MiniStatusService.sync(this, true);
         if ("size".equals(key)) showSettings();
         if ("wallmode".equals(key) || "wallpaperdim".equals(key)) Theme.prepareAsync(HomeActivity.this, null);
         if ("iconstyle".equals(key) || "size".equals(key)) reload();
@@ -2865,6 +2878,7 @@ public class HomeActivity extends Activity {
                     if (on) StatusBarService.start(HomeActivity.this);
                     else { StatusBarService.setSuppressed(false); StatusBarService.stop(HomeActivity.this); }
                 }
+                if (MiniStatusService.KEY_ON.equals(key) || MiniStatusService.KEY_CLOCK.equals(key) || "statusbar".equals(key)) MiniStatusService.sync(HomeActivity.this, true);
                 if ("clock12".equals(key)) {
                     HostLink.settings("TIME_12_24=" + (on ? "12" : "24") + "\n");
                     refreshStatusNow();

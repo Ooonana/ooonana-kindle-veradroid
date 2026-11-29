@@ -140,6 +140,17 @@ do_exit() {
     echo "$de_me" > $W/exiting/pid
     settings_load
     t "return to kindle requested"
+    # 开机还没完成（卡在“扫描系统应用”之类）时用户要回 Kindle：不能把一个半截的 Android 冻结留着（下次点“启动”只会解冻出同一个卡住的 Android，
+    # 而且 android_unusable 在开机中不判断）。存一份现场、记一次失败，然后完整停掉：下次启动是干净的冷启动。
+    if [ ! -f $X/ctl/booted ] && [ ! -f $W/booted ] && alive $W/boot.pid; then
+        t "return to kindle during boot: stopping Android completely (not freezing a half-booted system)"
+        if type bw_diag >/dev/null 2>&1; then
+            BW_DIAG_FAST=1 bw_diag "${last:-?}" "user left during boot" "" "" "" >/dev/null 2>&1
+            bw_fail "${last:-?}" "0" "user-exit" >/dev/null 2>&1
+        fi
+        log_release; sh $VD/boot/stop.sh >/dev/null 2>&1
+        exit 0
+    fi
     if [ "$RETURN_MODE" = freeze ] && [ -d $FZ ]; then
         touch $X/ctl/sleep
         # 多看在前台时换过的显示密度：冻结前换回默认（显示桥已经挡住，看不到重排；解冻时再按前台应用换回去，appprof.sh）

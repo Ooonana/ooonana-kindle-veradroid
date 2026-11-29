@@ -26,11 +26,16 @@ import java.util.Locale;
 final class Blocks {
     private Blocks() { }
 
-    static final String STYLE_KEY = "ui_style", CAPS_KEY = "ui_caps";
+    static final String STYLE_KEY = "ui_style", CAPS_KEY = "ui_caps", DENSITY_KEY = "ui_density";
 
     /** 设置里选了“方块”风格（默认经典）。 */
     static boolean on(Context c) {
         try { return "blocks".equals(Store.prefs(c, "home").getString(STYLE_KEY, "blocks")); } catch (Throwable t) { return false; }
+    }
+
+    /** 首页卡片大小：0 紧凑 / 1 标准（默认）/ 2 宽松，见 Density。 */
+    static int density(Context c) {
+        try { return Density.clamp(Store.prefs(c, "home").getInt(DENSITY_KEY, Density.STANDARD)); } catch (Throwable t) { return Density.STANDARD; }
     }
 
     /** 英文小字（每个中文标题上面那一行）。默认开，设置里可以关。 */
@@ -211,8 +216,10 @@ final class Blocks {
     }
 
     /** 小号英文大写字（关掉英文小字时返回 GONE 的控件，调用方不用判断）。 */
+    static final String CAP_TAG = "blk_cap";
     static TextView cap(Context c, String en) {
         TextView t = Ui.text(c, en == null ? "" : en.toUpperCase(Locale.US), 10, true);
+        t.setTag(CAP_TAG);
         t.setLetterSpacing(0.08f);
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -247,7 +254,7 @@ final class Blocks {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setBackground(frame(c));
-        framePad(l, 12);
+        framePad(l, Density.cardPadDp(density(c)));
         return l;
     }
 

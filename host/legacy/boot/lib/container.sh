@@ -375,6 +375,7 @@ container_start() {
     sysfont_prepare       # 系统字体：生成 $W/sysfont（run_in_ns 绑进去）
     fstrim_defuse
     appdata_owner_fix      # VeraHome 的数据目录属主要和 packages.list 一致，否则 installd 不让它有数据目录
+    type saver_tree_fix >/dev/null 2>&1 && saver_tree_fix     # 屏保文件夹 / 转换缓存的主人（桌面 uid 变了、被 root 动过），saver.sh
     docs_snapshot         # 开机完成后 after_boot 拿它核对 Kindle 书库（docs_verify）
     if [ -f $SYS/data/system/uiderrors.txt ]; then wc -l < $SYS/data/system/uiderrors.txt | tr -d ' ' > $W/uiderr.lines; else echo 0 > $W/uiderr.lines; fi
     if hostns; then

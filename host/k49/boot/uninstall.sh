@@ -299,7 +299,7 @@ if [ "$PURGE" != 1 ] && { [ "$UN_PIN" = 1 ] || [ "$LOWSPACE_KEEP_IMG" = 1 ]; } &
     cp "$uK/reclaim.sh" /mnt/base-us/veradroid/VeraDroid-Reclaim.sh 2>/dev/null && t "uninstall: 清理脚本留在 veradroid/VeraDroid-Reclaim.sh"
 fi
 if [ -d "$uK" ] && [ ! -L "$uK" ] && grep -q 'veradroid' "$uK/start.sh" 2>/dev/null; then
-    rm -f "$uK/start.sh" "$uK/install.sh" "$uK/restore-entry.sh" "$uK/reclaim.sh" "$uK/config.xml" "$uK/menu.json"; rmdir "$uK" 2>/dev/null && t "uninstall: 已删除 KUAL 菜单 $uK"
+    rm -f "$uK/start.sh" "$uK/install.sh" "$uK/restore-entry.sh" "$uK/reclaim.sh" "$uK/stop.sh" "$uK/uninstall.sh" "$uK/config.xml" "$uK/menu.json"; rmdir "$uK" 2>/dev/null && t "uninstall: 已删除 KUAL 菜单 $uK"
 fi
 # 换成 loop 系统盘之前的旧目录（$SYS.pre-ext4.*，里面的 rootfs 以前永远不删）、半截安装的残留、删了但还被 loop 抓着的镜像：一起清掉；书不动
 type vd_reclaim >/dev/null 2>&1 && vd_reclaim auto

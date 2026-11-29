@@ -166,6 +166,7 @@ public class HostService extends Service {
             lastFgAct = pkg + "/" + cls; AppFont.forForeground(this, pkg, cls);
             if (!cls.equals("com.veradroid.home.PanelActivity")) fgAct = lastFgAct;
             Panel.onForeground(lastFgAct);   // 下拉面板：前台换了 activity 就收起
+            MiniStatusService.onForeground(this);   // 角落小状态开着时：问宿主要一次 Wi-Fi 状态（宿主不会自己说）
         }
         // 每个应用的显示设置（宿主 appprof.sh）：前台应用变了告诉宿主。我们自己盖在应用上面的页面（面板、设置、显示设置……）
         // 不算换应用：底下那个应用的设置照旧。换到别的应用（不是桌面）时，显示桥替它挡住纯色的启动窗口（冷启动的白屏 / 黑屏）。

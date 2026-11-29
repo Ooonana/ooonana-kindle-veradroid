@@ -191,7 +191,7 @@ final class BlocksHome {
             Calendar c = Calendar.getInstance();
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
                 + "|" + prefs.getString("la_pkg", "") + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
-                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0);
+                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|d" + Blocks.density(a) + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0);
         }
         case FILES: return caps + "|" + files.sig();
         case APPS: return appsSig(caps, a.appsVersion());
@@ -350,6 +350,7 @@ final class BlocksHome {
             cards.addView(two, Blocks.match());
         }
         int n0 = 0;
+        final int dens = Blocks.density(a);
         for (String id : BlocksCards.order(a)) {
             Slot sl = new Slot();
             sl.id = id;
@@ -360,17 +361,11 @@ final class BlocksHome {
             if (c == null) continue;
             if (c.getBackground() == null) c.setBackground(new Blocks.Veil());   // 没有框的卡片（最近阅读……）的字不直接压在壁纸上
             LinearLayout col = colR != null && (n0 % 2 == 1) ? colR : colL;
-            col.addView(c, Blocks.gap(a, col.getChildCount() == 0 ? 2 : 10));
+            col.addView(c, Blocks.gap(a, col.getChildCount() == 0 ? 2 : Density.gapDp(dens)));
             n0++;
             if (id.equals(flashCard) && Blocks.anim(a) > 0) flashOnce(c);
         }
         flashCard = null;
-        if (n0 > 0) {
-            // 首页最下面：加回被移除的卡片 / 调顺序（小白模式的设置里没有这一项）
-            LinearLayout add = Blocks.navRow(a, "添加 / 管理卡片", "被移除的卡片在这里找回", new View.OnClickListener() { @Override public void onClick(View v) { backTo = HOME; go(S_CARDS); } });
-            add.setBackground(Blocks.frame(a));
-            cards.addView(add, Blocks.gap(a, 10));
-        }
         if (n0 == 0) {
             LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, "首页上没有卡片", "点这里挑几张：继续阅读、时钟、日历、天气……", false);
             e.setClickable(true);
@@ -443,21 +438,18 @@ final class BlocksHome {
         View v = card0(id);
         if (v != null && !BlocksCards.isWidget(id)) attachLong(v, new View.OnLongClickListener() { @Override public boolean onLongClick(View x) { cardMenu(id); return true; } });
         if (v == null) return null;
-        // 卡片上面一条窄带，右边一个“⋯”：点了出和长按一样的菜单（上移 / 下移 / 从首页移除 / 管理）。小白和资深模式都有——以前只能长按，
-        // 小白模式的设置里又没有“首页卡片”，用户（PW4 1.81）只好切到资深模式才关得掉天气卡片。
-        // 不叠在卡片上：卡片右上角常有“全部 ›”、黑色标题条，叠上去看不见 / 点不准（模拟器实测）。
-        LinearLayout w = new LinearLayout(a);
-        w.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout band = new LinearLayout(a);
-        band.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        View more = Icons.bar(a, Icons.Kind.MORE, 18, new View.OnClickListener() { @Override public void onClick(View x) { cardMenu(id); } });
-        more.setTag(CARD_MORE_TAG);
-        band.addView(more, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        w.addView(band, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        w.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return w;
+        // 长按卡片 = 上移 / 下移 / 从首页移除 / 管理（以前每张卡片上面有一条“⋯”窄带，吃掉一屏的高度，已去掉）。
+        // 加回被移除的卡片：右上角“⋮”菜单里的“添加 / 管理卡片”。
+        if (Density.hideCaps(Blocks.density(a))) hideCaps(v);
+        return v;
     }
-    static final String CARD_MORE_TAG = "card_more";
+
+    /** 紧凑档：卡片里的英文小字不要（每张省一行）。 */
+    private static void hideCaps(View v) {
+        if (v == null) return;
+        if (Blocks.CAP_TAG.equals(v.getTag())) { v.setVisibility(View.GONE); return; }
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) hideCaps(g.getChildAt(i)); }
+    }
 
     /**
      * 只接到卡片本身和本来就能点的控件上。以前每个 ViewGroup 都接：setOnLongClickListener 会让它“可长按”，
@@ -479,7 +471,7 @@ final class BlocksHome {
                 if (i < 0) return;
                 if (w == 2) {
                     if (BlocksCards.isWidget(id)) BlocksCards.removeWidget(a, BlocksCards.widgetId(id)); else { l.remove(i); BlocksCards.save(a, l); }
-                    UiMode.guide(a, "已从首页移除「" + BlocksCards.name(a, id) + "」。要找回：首页最下面“添加 / 管理卡片”");
+                    UiMode.guide(a, "已从首页移除「" + BlocksCards.name(a, id) + "」。要找回：首页右上角 ⋮ →“添加 / 管理卡片”");
                 }
                 else { int j = i + (w == 0 ? -1 : 1); if (j < 0 || j >= l.size()) return; l.set(i, l.get(j)); l.set(j, id); BlocksCards.save(a, l); }
                 show(HOME); a.changed();
@@ -518,7 +510,7 @@ final class BlocksHome {
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Blocks.frameDouble(a));
-        int ip = dp(10);
+        int ip = dp(Density.continuePadDp(Blocks.density(a)));
         card.setPadding(ip, ip, ip + Blocks.shade(a), ip + Blocks.shade(a));
         if (book == null && app == null) card.addView(emptyRow());
         else card.addView(appFirst ? appRow(app, laPkg, laTime) : bookRow(book));
@@ -599,7 +591,7 @@ final class BlocksHome {
         return r;
     }
 
-    private int coverW() { return Math.min(dp(130), a.getResources().getDisplayMetrics().widthPixels / 4); }
+    private int coverW() { return Math.min(dp(Density.coverMaxDp(Blocks.density(a))), a.getResources().getDisplayMetrics().widthPixels / 4); }
 
     private View bookRow(final Lib.Book b) {
         Bitmap bm = Lib.cover(a, b);
@@ -704,7 +696,7 @@ final class BlocksHome {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(6), 0, 0);
         int colW = (a.getResources().getDisplayMetrics().widthPixels - dp(32) - dp(24)) / 3;
-        int ch = Math.min(colW * 4 / 3, a.getResources().getDisplayMetrics().heightPixels / 4);   // 横屏 / 小屏：封面别把一页占满
+        int ch = Math.min(colW * 4 / 3, a.getResources().getDisplayMetrics().heightPixels / Density.recentCoverDiv(Blocks.density(a)));   // 横屏 / 小屏：封面别把一页占满
         List<Lib.Book> missing = new ArrayList<Lib.Book>();
         for (int i = 0; i < 3; i++) {
             LinearLayout col = new LinearLayout(a);
@@ -742,7 +734,7 @@ final class BlocksHome {
     private View clockCard() {
         LinearLayout card = Blocks.card(a);
         card.addView(Blocks.cap(a, "Clock"));
-        TextView t = Ui.text(a, Ui.clock(a), 52, true);
+        TextView t = Ui.text(a, Ui.clock(a), Density.clockSp(Blocks.density(a)), true);
         t.setGravity(Gravity.CENTER);
         clocks.add(t);
         card.addView(t, Blocks.match());
@@ -865,10 +857,11 @@ final class BlocksHome {
         if (p == null) return null;
         LinearLayout card = Blocks.card(a);
         card.addView(Blocks.cap(a, "Daily poem"));
-        TextView t = Ui.text(a, p[2] + "\n" + p[3], 17, false);
+        int dn = Blocks.density(a);
+        TextView t = Ui.text(a, p[2] + "\n" + p[3], Density.poemSp(dn), false);
         t.setGravity(Gravity.CENTER);
-        t.setLineSpacing(0, 1.3f);
-        t.setPadding(0, dp(4), 0, dp(4));
+        t.setLineSpacing(0, dn == Density.COMPACT ? 1.15f : 1.3f);
+        t.setPadding(0, dp(Density.poemPadDp(dn)), 0, dp(Density.poemPadDp(dn)));
         card.addView(t, Blocks.match());
         TextView w = Ui.text(a, "—— " + p[1] + "《" + p[0] + "》", 13, false);
         w.setGravity(Gravity.RIGHT);
@@ -879,8 +872,9 @@ final class BlocksHome {
     private View quickAppsCard() {
         LinearLayout card = Blocks.card(a);
         card.addView(Blocks.titled(a, "Quick apps", "快捷应用", 17, true));
+        final int dn = Blocks.density(a);
         LinearLayout row = new LinearLayout(a);
-        row.setPadding(0, dp(6), 0, 0);
+        row.setPadding(0, dp(Density.quickTopDp(dn)), 0, 0);
         int n = 0;
         for (String pkg : prefs.getString("blk_quick", "").split(",")) {
             final ResolveInfo ri = pkg.length() == 0 ? null : a.findApp(pkg);
@@ -890,7 +884,7 @@ final class BlocksHome {
             c.setGravity(Gravity.CENTER_HORIZONTAL);
             ImageView iv = new ImageView(a);
             iv.setImageDrawable(a.iconFor(ri));
-            c.addView(iv, Blocks.lp(dp(52), dp(52)));
+            c.addView(iv, Blocks.lp(dp(Density.quickIconDp(dn)), dp(Density.quickIconDp(dn))));
             TextView t = BlocksCards.line(a, a.labelFor(ri), 13, false);
             t.setGravity(Gravity.CENTER);
             c.addView(t, Blocks.match());
@@ -1298,10 +1292,11 @@ final class BlocksHome {
             : new String[][] {
                 { "阅读与显示", "亮度 · 一键阅读场景（高清/均衡/极速）· 字号 · 应用优化" },
                 { "网络与传书", "Wi-Fi 联网 · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
-                { "系统与更新", "自动休眠 · 回 Kindle · 输入法切换 · 检查更新" } };
+                { "系统与更新", "自动休眠 · 回 Kindle · 输入法切换 · 检查更新" },
+                { "首页卡片", "添加 / 管理卡片 · 卡片大小（紧凑 / 标准 / 宽松）" } };
         final int[] keys = expert
             ? new int[] { S_DISPLAY, S_STORAGE, S_POWER, S_CARDS, S_ABOUT }
-            : new int[] { S_DISPLAY, S_STORAGE, S_POWER };
+            : new int[] { S_DISPLAY, S_STORAGE, S_POWER, S_CARDS };
         for (int i = 0; i < rows.length; i++) {
             final int k = keys[i];
             if (i > 0) list.addView(Blocks.hair(a));

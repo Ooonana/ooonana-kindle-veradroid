@@ -74,6 +74,8 @@ public class StatusBarService extends Service {
         suppressors.clear();
     }
     private static synchronized boolean isSuppressed() { return legacySuppressed || !suppressors.isEmpty(); }
+    /** 角落小状态（MiniStatusService）用同一套抑止：桌面 / 面板 / 设置页在前台时不显示。 */
+    static boolean suppressedNow() { return isSuppressed(); }
     private static final String POLICY_HIDE_STATUS = "immersive.status=*";
 
     /** 同步系统级 policy_control：关闭状态栏时强制所有第三方应用隐藏顶部状态栏占位，打开时恢复。 */
@@ -95,6 +97,7 @@ public class StatusBarService extends Service {
     }
 
     public static void refresh(Context c) {
+        MiniStatusService.sync(c);   // 抑止 / 设置变了：角落小状态也跟着显示或隐藏
         if (!Store.prefs(c, "home").getBoolean("statusbar", false)) {
             syncPolicy(c, false);
             stop(c);

@@ -90,7 +90,7 @@ bw_fail 27 150 boot_progress_start; bw_fail 34 150 ""
 [ "$(cat $BW_STATE/boot-fail.count)" = 2 ] || fail "$m: boot-fail.count $(cat $BW_STATE/boot-fail.count), want 2"
 grep -q 'stalled at 27% .*boot_progress_start.*in a row 1; version 1.03' $BW_STATE/boot-fail.log || fail "$m: boot-fail.log: $(cat $BW_STATE/boot-fail.log)"
 bw_ok; [ -f $BW_STATE/boot-fail.count ] && fail "$m: bw_ok did not clear the count"
-awk '/stalled again/ { a = 1 } a && /stop.sh/ { b = 1 } b && /vd_notice/ { ok = 1; exit } END { exit !ok }' $B/lib/bootwatch.sh || fail "$m: second stall: no notice after stop.sh"
+awk '/stalled again/ { a = 1 } a && /stop.sh/ { b = 1 } b && /vd_notice|bw_notice/ { ok = 1; exit } END { exit !ok }' $B/lib/bootwatch.sh || fail "$m: second stall: no notice after stop.sh"
 grep -q 'bw_fail "\$last" "\$n" "\$ev"' $B/lib/bootwatch.sh && grep -q 'rm -f $W/boot.retry; bw_ok;' $B/lib/bootwatch.sh || fail "$m: stall not recorded / success does not reset"
 
 # 5 keepawake heal

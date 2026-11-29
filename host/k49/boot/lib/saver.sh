@@ -149,6 +149,32 @@ Kindle 休眠时，VeraDroid 显示这里的图片。在 设置 → 屏保 里�
 竖图、和屏幕差不多大最好。webp 图要先打开一次 设置 → 屏保（桌面会把它转好）；手机拍的 HEIC 照片请先转成 JPG。
 
 也可以用 USB 连电脑，放进 Kindle 盘的 veradroid/screensaver/ 文件夹；传书网页的“文件”里也能上传到这里。"
+# 屏保文件夹（Android 的 Screensaver + 里面的 .vd-cache）里的东西主人不对时修回来（用户反馈 2026-11-29：导入图片报
+# “转换失败：…/Screensaver/.vd-cache/sd-xxx.png.png.tmp (Permission denied)”，以前导入的图也用不了）。桌面（VeraHome）直接在
+# /data/media/0/Screensaver 里读写，靠的是目录 777；系统重装 / 上次开机没走完后桌面的 uid 变了（或被 root 动过），旧的 .vd-cache（0700）、
+# 导入的图（0600）还属于旧主人，新桌面进不去、读不了、覆盖不了。开机前（container_start）和每次开机后（saver_dir_fix）把
+# Screensaver、它里面的文件、.vd-cache* 目录和里面的文件交给 media_rw（1023）：目录 777、文件 666，只改主人不对 / 权限不够的，不跟随软链，
+# 不删任何东西（图片是用户的）。只看这几层，不钻进用户自己建的子文件夹。
+saver_tree_fix() {
+    sdt=$SYS/data/media/0/Screensaver
+    [ ! -L "$SYS/data/media/0" ] && [ ! -L "$sdt" ] && [ -d "$sdt" ] || return 0
+    svn=0
+    for sdp in "$sdt" "$sdt"/* "$sdt"/.[!.]* "$sdt"/.vd-cache*/* "$sdt"/.vd-cache*/.[!.]*; do
+        [ -e "$sdp" ] && [ ! -L "$sdp" ] && [ ! -L "${sdp%/*}" ] || continue     # 软链和软链目录里面的都不碰
+        sdo=$(stat -c '%u %a' "$sdp" 2>/dev/null) || continue
+        if [ -d "$sdp" ]; then
+            case "$sdp" in "$sdt"|"$sdt"/.vd-cache*) ;; *) continue ;; esac      # 用户自己的子文件夹不动
+            [ "$sdo" = "1023 777" ] && continue
+            chown 1023:1023 "$sdp" 2>/dev/null; chmod 777 "$sdp" 2>/dev/null
+        else
+            case "$sdo" in "1023 "[0-7][0-7][4-7]) continue ;; esac     # 属主对、别的 uid 读得了就行
+            chown 1023:1023 "$sdp" 2>/dev/null; chmod 666 "$sdp" 2>/dev/null
+        fi
+        svn=$((svn + 1))
+    done
+    [ "$svn" -gt 0 ] && t "screensaver: gave $svn entr$([ $svn = 1 ] && echo y || echo ies) in Screensaver back to media_rw (wrong owner / mode)"
+    return 0
+}
 saver_dir_fix() {
     sdd=$SYS/data/media/0
     [ -d "$sdd" ] || return 0
@@ -162,5 +188,6 @@ saver_dir_fix() {
     if [ "$(cat "$sdn" 2>/dev/null)" != "$SAVER_NOTE_SD" ]; then
         { printf '%s\n' "$SAVER_NOTE_SD" > "$sdn" && chmod 644 "$sdn" && chown 1023:1023 "$sdn"; } 2>/dev/null || true
     fi
+    saver_tree_fix
     return 0
 }
