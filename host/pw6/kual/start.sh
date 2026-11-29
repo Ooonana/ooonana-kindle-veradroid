@@ -18,13 +18,16 @@ if [ ! -f /mnt/base-us/veradroid/boot/veradroid.sh ]; then
     eips 1 5 "Run the VeraDroid installer again (KUAL menu)." >/dev/null 2>&1
     exit 1
 fi
+# 第一个 su 不行（要口令 / 没权限）就试下一个：以前 exec 过去，失败了后面的 su 和屏幕提示都不会有，KUAL 像是什么都没做（GitHub #15）。
+# 以 root 重进本脚本时（VD_KUAL_SU=1）只会起 veradroid.sh 然后 exit 0，所以 su 返回 0 就是起来了；重进后还不是 root 不再套 su。
 if [ "$(id -u 2>/dev/null)" != 0 ]; then
-    for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
+    [ -n "${VD_KUAL_SU:-}" ] || for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
         [ -x "$su" ] || continue
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] KUAL: not root, retrying through $su" >> $SL 2>/dev/null
-        exec "$su" -c "sh /mnt/us/extensions/VeraDroid/start.sh" </dev/null >/dev/null 2>&1
+        "$su" -c "VD_KUAL_SU=1 sh /mnt/us/extensions/VeraDroid/start.sh" </dev/null >/dev/null 2>&1 && exit 0
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] KUAL: $su failed (rc $?)" >> $SL 2>/dev/null
     done
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] NOT STARTED: KUAL runs this as uid $(id -u 2>/dev/null), not root, and there is no su" >> $SL 2>/dev/null
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] NOT STARTED: KUAL runs this as uid $(id -u 2>/dev/null), not root, and no su worked" >> $SL 2>/dev/null
     eips -c >/dev/null 2>&1
     eips 1 3 "VeraDroid needs root: KUAL runs it as a normal user." >/dev/null 2>&1
     eips 1 5 "Use the library entry \"VeraDroid\" or re-run the jailbreak hotfix." >/dev/null 2>&1

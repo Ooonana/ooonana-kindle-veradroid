@@ -14,7 +14,7 @@ for h in pw6 k49 legacy; do
     awk '/^zram_on\(\)/,/^}/' $b/lib/memory.sh | grep -q 'zram_extra' || fail "$h zram_on does not call zram_extra"
     awk '/^zram_restore\(\)/,/^}/' $b/lib/memory.sh | grep -q 'mem_keep_off' || fail "$h zram_restore does not remove the cgroup"
     grep -q 'mem_keep_tick; bg_stop_tick; wifi_idle_tick' $b/lib/watchdog.sh || fail "$h watchdog does not tick memkeep"
-    grep -q 'boot_block_apply ) &' $b/lib/afterboot.sh || fail "$h after_boot does not run boot_block_apply"
+    grep -q '( boot_block_apply ) .*&' $b/lib/afterboot.sh || fail "$h after_boot does not run boot_block_apply"
     grep -q '^    WIFI_IDLE_OFF_MIN=0 ' $b/lib/settings.sh || fail "$h: Wi-Fi idle off must default to off"
     grep -q 'appprof_oec_publish' $b/lib/appprof.sh && grep -q '^appknobs_join()' $b/lib/appprof.sh || fail "$h appprof_publish does not join appknobs.d"
     grep -q 'mem_fg "\$ap_pkg"' $b/lib/appprof.sh || fail "$h appprof_fg does not report fg to memkeep"

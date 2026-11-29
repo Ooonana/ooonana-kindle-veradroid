@@ -192,11 +192,11 @@ bt_hash() {
             kv = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
             k = kv; sub(/[ \t]*=.*/, "", k)
             v = kv; sub(/^[^=]*=[ \t]*/, "", v); gsub(/^"|"$/, "", v); if (v ~ /^\(.*\)$/) v = substr(v, 2, length(v) - 2)
-            if (k != "bd_address" && k != "bd_name" && k != "is_paired" && k != "is_connected") continue
+            if (k != "bd_address" && k != "bd_name" && k != "address" && k != "name" && k != "is_paired" && k != "is_connected") continue
             if (index(seen, " " k " ")) flush()
             seen = seen k " "
-            if (k == "bd_address") mac = toupper(v)
-            else if (k == "bd_name") name = v
+            if (k == "bd_address" || k == "address") mac = toupper(v)
+            else if (k == "bd_name" || k == "name") name = v
             else if (k == "is_paired") pa = yes(v)
             else co = yes(v)
         }
@@ -242,14 +242,26 @@ bt_result() {
 }
 # 只允许一个蓝牙操作同时进行（扫描 15 秒、配对最多 40 秒）；持有者已经不在了就当残留接管
 bt_lock() {
+    _bt_me=$(sh -c 'echo $PPID')
     if ! mkdir $W/bt.op 2>/dev/null; then
+        _bt_i=0
         op=$(cat $W/bt.op/pid 2>/dev/null)
+        while [ -z "$op" ] && [ $_bt_i -lt 3 ]; do
+            usleep 50000 2>/dev/null || sleep 1
+            op=$(cat $W/bt.op/pid 2>/dev/null)
+            _bt_i=$((_bt_i + 1))
+        done
         if [ -n "$op" ] && kill -0 "$op" 2>/dev/null; then return 1; fi
+        mkdir -p $W/bt.op 2>/dev/null || return 1
     fi
-    sh -c 'echo $PPID' > $W/bt.op/pid
+    echo "$_bt_me" > $W/bt.op/pid
+    BT_LOCK_PID=$_bt_me
     return 0
 }
-bt_unlock() { rm -rf $W/bt.op; }
+bt_unlock() {
+    [ -n "${BT_LOCK_PID:-}" ] || return 0
+    [ "$(cat $W/bt.op/pid 2>/dev/null)" = "$BT_LOCK_PID" ] && rm -rf $W/bt.op
+}
 
 bt_mac_ok() {
     case "$1" in ''|*[!0-9A-F:]*) return 1 ;; esac
@@ -279,7 +291,14 @@ bt_scan() {
     bt_result state=running op=scan secs=45
     t "bt: scan"
     bt_before=" $(bt_paired_macs | tr '\n' ' ') "
-    lipc-set-prop -i $BTF triggerBTscan 1 2>/dev/null || { bt_result state=done op=scan ok=0 error=lipc; return 1; }
+    bt_scan_ok=0
+    if lipc-set-prop -i $BTF triggerBTscan 1 2>/dev/null; then
+        bt_scan_ok=1
+    elif lipc-set-prop -i $BTF StartDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StartDiscovery 1 2>/dev/null; then
+        bt_scan_ok=1
+        t "bt: scan fallback via StartDiscovery"
+    fi
+    [ "$bt_scan_ok" = 1 ] || { bt_result state=done op=scan ok=0 error=lipc; return 1; }
     # Kindle 一次扫描大约 15 秒；中间每 3 秒把找到的写出来，桌面一边扫一边显示。
     # 5.20.2 真机：triggerBTscan 启动的是 Kindle 的“BTCH 向导”——最多 3 轮“发现 10 秒 + 自动配对它认可的设备”
     # （BtDiscoveryFilter 只收 Kindle Remote 的 VID/PID、HID/音频 UUID 匹配的设备，其余 rejected，不进 ListDiscovered），
@@ -407,7 +426,7 @@ bt_cmd() {
                 bridge:auto|bridge:0|bridge:1) k=BT_BRIDGE ;;
                 *) t "bt: bad argument"; return 1 ;;
             esac
-            { grep -v "^$k=" $SYS/settings.conf 2>/dev/null; echo "$k=$arg"; } > $SYS/settings.conf.tmp && mv -f $SYS/settings.conf.tmp $SYS/settings.conf
+            vd_conf_set $SYS/settings.conf "$k" "$arg" || t "bt: could not save $k (disk full?), settings.conf left as it was"
             case "$k" in BT_PT_MAP) BT_PT_MAP=$arg ;; BT_PT_SWAP) BT_PT_SWAP=$arg ;; BT_BRIDGE) BT_BRIDGE=$arg ;; esac
             type settings_publish >/dev/null 2>&1 && settings_publish
             alive $W/bt.pid && kill -HUP "$(cat $W/bt.pid)" 2>/dev/null

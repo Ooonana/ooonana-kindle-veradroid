@@ -148,22 +148,34 @@ fail() { # reason（一行：tar 的错误信息可能有好几行）
 rm -rf "$STAGE/x" "$STAGE/zip" "$STAGE/bootstrap.sh" "$STAGE"/veradroid-*.tar.gz "$STAGE/tar.err" "$STAGE/tar.list"
 mkdir -p "$STAGE/x" || fail "无法创建暂存目录"
 B=$STAGE/veradroid-$VAR-$bestver.tar.gz
+zb=
 case "$SRC" in
     *.zip)
         unzip -tq "$SRC" >/dev/null 2>&1 || fail "zip 文件损坏"
         zb=$(zip_bundle "$SRC")
         unzip -o -q "$SRC" "$zb" -d "$STAGE" 2>/dev/null && [ -f "$STAGE/$zb" ] || fail "zip 里没有安装包（空间不够？）"
-        unzip -o -q "$SRC" bootstrap.sh -d "$STAGE/zip" 2>/dev/null
+        unzip -o -q "$SRC" bootstrap.sh -d "$STAGE/zip" 2>/dev/null || true
+        unzip -o -q "$SRC" "$zb.sha256" -d "$STAGE/zip" 2>/dev/null || true
         mv -f "$STAGE/$zb" "$B" ;;
     *) cp "$SRC" "$B" 2>/dev/null || { rm -f "$B"; fail "无法复制安装包（空间不够？）"; } ;;
 esac
-# 旁边的整文件校验和（可选）
-for s in "$SRC.sha256" "$UPD/veradroid-$VAR-$bestver.tar.gz.sha256"; do
+# 旁边的整文件校验和（可选）：.zip.sha256 校验 $SRC，.tar.gz.sha256 校验 $B
+if [ -f "$SRC.sha256" ]; then
+    want=$(tr 'A-F' 'a-f' < "$SRC.sha256" | tr -cd '0-9a-f' | cut -c1-64)
+    case "$SRC" in
+        *.zip) got=$(sha256sum "$SRC" | cut -c1-64) ;;
+        *) got=$(sha256sum "$B" | cut -c1-64) ;;
+    esac
+    [ "$want" = "$got" ] || fail "SHA-256 不对（$SRC.sha256）"
+    lg "outer sha256 ok"
+fi
+for s in "$UPD/veradroid-$VAR-$bestver.tar.gz.sha256" ${zb:+"$STAGE/zip/$zb.sha256"}; do
+    [ "$s" = "$SRC.sha256" ] && continue
     [ -f "$s" ] || continue
-    want=$(tr -cd '0-9a-f' < "$s" | cut -c1-64)
+    want=$(tr 'A-F' 'a-f' < "$s" | tr -cd '0-9a-f' | cut -c1-64)
     got=$(sha256sum "$B" | cut -c1-64)
     [ "$want" = "$got" ] || fail "SHA-256 不对（$s）"
-    lg "outer sha256 ok"; break
+    lg "bundle sha256 ok"; break
 done
 # 预检归档条目：拒绝以 / 开头、含 .. 路径段或非 veradroid-pw6/ 越界成员（防路径穿越/软链覆写）
 tar -tzf "$B" > "$STAGE/tar.list" 2>"$STAGE/tar.err" || fail "安装包损坏（$(head -c 100 "$STAGE/tar.err")）"
@@ -219,7 +231,7 @@ rm -rf "$STAGE/keep"; mv "$UPD" "$STAGE/keep" || fail "无法暂存 update 目�
 SRC=$STAGE/keep/$best
 lg "installing $bestver from $best with $(basename "$(dirname "$BS")")/bootstrap.sh"
 m=$(cat $SYS/model 2>/dev/null || cat $VD/model 2>/dev/null)
-case "$VAR" in k49) export VD_EXPERIMENTAL=1 ;; legacy) export VD_EXPERIMENTAL=1 VD_LEGACY_TEST=1 ;; esac   # legacy：装着的人本来就是测试安装的
+case "$VAR" in k49) export VD_EXPERIMENTAL=1 ;; legacy) export VD_EXPERIMENTAL=1 VD_LEGACY_TEST=1 VD_EMUONLY_OK=1 ;; esac   # legacy：装着的人本来就是测试安装的
 case "$m" in ''|pw6) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
 # 更新前备份（设置 → 设备与更新 → 更新前备份，UPDATE_BACKUP）：新安装器自己读这个设置；离线包里是老安装器时，
 # light / off 至少不备份书（老安装器认 VD_BACKUP_MB=0，不认 off，照样备份设置和阅读进度）

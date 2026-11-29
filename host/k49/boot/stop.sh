@@ -65,6 +65,13 @@ kmsg() { [ -n "$SHUT" ] && echo "veradroid-stop: $*" > /dev/kmsg 2>/dev/null; re
 kmsg "begin"
 RS=; [ -f $W/restarting ] && RS=1
 
+_vmp=$(cat $W/vdmemd.pid 2>/dev/null)
+if [ -n "$_vmp" ] && kill -0 "$_vmp" 2>/dev/null; then
+    kill -TERM "$_vmp" 2>/dev/null
+    _vi=0; while kill -0 "$_vmp" 2>/dev/null && [ $_vi -lt 10 ]; do usleep 100000; _vi=$((_vi + 1)); done
+    kill -9 "$_vmp" 2>/dev/null
+fi
+rm -f $W/vdmemd.pid $W/vdmemd.log
 [ -d $FZ ] && android_thaw 2>/dev/null          # 冻着的进程收不到 SIGKILL
 type bg_thaw_all >/dev/null 2>&1 && bg_thaw_all 2>/dev/null
 type net_resume >/dev/null 2>&1 && net_resume     # 冻结时停下的 slirp4netns（freeze.sh）：停着收不到 SIGTERM
@@ -79,11 +86,11 @@ while [ $_ai -lt 16 ]; do
 done
 in_anc() { case "$anc" in *" $1 "*) return 0 ;; esac; return 1; }
 ps=
-for f in guard watchdog sleep lipc usb cmd boot slirp shutw compile; do
+for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile; do
     p=$(cat $W/$f.pid 2>/dev/null)
     [ -n "$p" ] || continue
-    # 先杀非祖先子进程（watchdog 的 sleep 20 / sleep_watch 的 lipc-wait-event 等）：父进程死了它们还会继承打开的脚本文件
-    case "$f" in guard|watchdog|sleep|lipc|usb|boot|compile) for c in $(pgrep -P "$p" 2>/dev/null); do for cc in $(pgrep -P "$c" 2>/dev/null); do in_anc "$cc" && continue; kill $cc 2>/dev/null && ps="$ps $cc"; done; in_anc "$c" && continue; kill $c 2>/dev/null && ps="$ps $c"; done ;; esac
+    # 先杀非祖先子进程（watchdog 的 sleep 20 / sleep_watch 的 lipc-wait-event / after_boot 等）：父进程死了它们还会继承打开的脚本文件
+    case "$f" in guard|watchdog|sleep|lipc|usb|boot|afterboot|compile) for c in $(pgrep -P "$p" 2>/dev/null); do for cc in $(pgrep -P "$c" 2>/dev/null); do in_anc "$cc" && continue; kill $cc 2>/dev/null && ps="$ps $cc"; done; in_anc "$c" && continue; kill $c 2>/dev/null && ps="$ps $c"; done ;; esac
     in_anc "$p" && continue
     kill $p 2>/dev/null && ps="$ps $p"
 done
@@ -97,10 +104,24 @@ while [ -n "$ps" ] && [ $i -lt 10 ]; do
     [ -n "$a" ] || break
     usleep 100000; i=$((i + 1))
 done
+# 网络自愈（net_heal_kick，最长几分钟）：子 shell 连同它起的 timeout / chroot / toybox / nc 一起停。只杀子 shell 的话
+# 它们还要活几十秒，根目录和 stdout（$LOG）都在系统盘上，storage_umount 等不到就把系统盘留着挂（GitHub #5）。
+# 先 STOP 住它，免得杀子进程的时候它又起新的
+p=$(cat $W/netheal.lock/pid 2>/dev/null); [ -n "$p" ] || p=$(cat $W/netheal.pid 2>/dev/null)
+if [ -n "$p" ] && ! in_anc "$p" && kill -STOP "$p" 2>/dev/null; then
+    for c in $(pgrep -P "$p" 2>/dev/null); do
+        for cc in $(pgrep -P "$c" 2>/dev/null); do
+            for c3 in $(pgrep -P "$cc" 2>/dev/null); do kill $c3 2>/dev/null && ps="$ps $c3"; done
+            kill $cc 2>/dev/null && ps="$ps $cc"
+        done
+        kill $c 2>/dev/null && ps="$ps $c"
+    done
+    kill $p 2>/dev/null && ps="$ps $p"; kill -CONT "$p" 2>/dev/null
+fi
 for p in $ps; do kill -9 $p 2>/dev/null; done
 kmsg "helpers and container killed"
 for p in $(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null); do kill $p 2>/dev/null; done
-for f in guard watchdog sleep lipc usb cmd boot slirp shutw compile; do rm -f $W/$f.pid; done
+for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile; do rm -f $W/$f.pid; done
 rm -rf $W/ss.pid $W/prefault.done $W/prefault.d $W/prefault.pid $W/compile.manual $W/compile.wake $W/compile.mkill.* $W/compile.stale $W/compile.lock $W/compile.queue $W/compile.total $W/compile.index $W/booted $W/pkglist.stamp $W/wifi.rx $W/wifi.busy
 [ -n "$STALE" ] || [ "${VD_KEEP_RETRY:-0}" = 1 ] || rm -f $W/boot.retry
 input_stop
@@ -111,10 +132,10 @@ case "$(cat $W/fwd.id 2>/dev/null)" in ipt:*) iptables -D INPUT -i "$(cut -d: -f
 [ -f $W/adbfwd.ipt ] && iptables -D INPUT -i "$(cut -d: -f2 $W/adbfwd.ipt)" -p tcp --dport "$(cut -d: -f1 $W/adbfwd.ipt)" -j ACCEPT 2>/dev/null   # 无线调试（webadmin.sh）
 rm -f $W/adbfwd.ipt $W/adbfwd.id $W/adb.until $X/ctl/adb.on $SYS/data/misc/adb/adb_keys 2>/dev/null
 [ -f $W/fwd.ipt ] && iptables -D INPUT -i "$(cut -d: -f2 $W/fwd.ipt)" -p tcp --dport "$(cut -d: -f1 $W/fwd.ipt)" -j ACCEPT 2>/dev/null
-kill $(cat $W/netheal.pid 2>/dev/null) 2>/dev/null
-rm -f $W/netheal.pid $W/net.sig $W/net.last $W/resolv.new
+rm -f $W/netheal.pid $W/net.sig $W/net.last $W/net.fail $W/netheal.sig $W/netheal.again $W/resolv.new
+rm -rf $W/netheal.lock $W/unusable.since
 rm -f $W/fwd.id $W/fwd.ipt $W/epd.log $W/pid $W/unshare.pid $W/frozen $W/saver_frozen $W/saver_nofreeze $W/slirp.sock $W/slirp.log $W/resolv.conf $W/input.log $W/input.err
-rm -rf $W/appslim.lock $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/wifi.idleoff $W/idlefz $W/idlefz.t $W/exiting $W/exit.ack $W/alarmfix $W/appprof.pkg $W/bat.start $W/bw.released $W/docs.before $W/docs.missing $W/gestures $W/inject $W/lastinput $W/lasttouch $W/memfg.cur $W/poem $W/shutw.log $W/sleep.cur $W/splash.* $W/tz.android $W/uiderr.lines $W/webview.mode
+rm -rf $W/appslim.lock $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/wifi.idleoff $W/idlefz $W/idlefz.t $W/exiting $W/exit.ack $W/alarmfix $W/appprof.pkg $W/bat.start $W/bw.released $W/docs.before $W/docs.missing $W/gestures $W/inject $W/lastinput $W/lasttouch $W/memfg.cur $W/poem $W/shutw.log $W/sleep.cur $W/sleep.ev.* $W/splash.* $W/tz.android $W/uiderr.lines $W/webview.mode
 [ -n "$SHUT" ] || rm -f $W/stop-shutdown.sh
 
 # chroot 模式（3.0 内核，没有命名空间）：容器进程不会随 init 一起消失，按根目录逐个杀；
@@ -144,13 +165,15 @@ kmsg "container mounts released"
 [ -f "$VD/boot/lib/appprof.sh" ] && . "$VD/boot/lib/appprof.sh" && appprof_density_scrub >> $LOG 2>&1
 # the Kindle's own /mnt/base-us loop back to buffered I/O also on a stale-state stop (a crashed run must not leave it in
 # direct mode: the next start would see dio=1 already, not record it, and never restore it)
-[ -n "$STALE" ] && { loopdio_restore 2>/dev/null || true; lmk_kernel_restore 2>/dev/null || true; rm -rf $W/kfb; storage_umount; exit 0; }
+[ -n "$STALE" ] && { loopdio_restore 2>/dev/null || true; lmk_kernel_restore 2>/dev/null || true; ksm_restore 2>/dev/null || true; swapfile_off 2>/dev/null || true; rm -rf $W/kfb; storage_umount; exit 0; }
 readahead_restore 2>/dev/null || true
 loopdio_restore 2>/dev/null || true
+swapfile_off 2>/dev/null || true
 zram_restore
 wifi_ps_restore
 rm -f $W/cmdline $W/power.fifo
 if [ -n "$RS" ]; then rm -f $W/restarting; elif [ -z "$SHUT" ]; then framework_start; fi
+rm -f $W/usb.switched
 [ -n "$SHUT" ] && vdkaf_stop 2>/dev/null      # Kindle 在关机：顶替框架的 vdkaf（KINDLE_UI=stop）不用再留
 rm -rf $W/kfb $W/vdkaf.log
 if [ -n "$SHUT" ]; then   # 关机时连自动更新也停掉（它的锁目录和日志在 /mnt/base-us 上）
@@ -190,6 +213,7 @@ elif [ -z "$RS" ]; then
     fi
 fi
 kmsg "storage_umount"
+sync 2>/dev/null || true
 storage_umount
 if [ -n "$SHUT" ]; then
     t "shutdown: android stopped, system image released ($(grep -c " $SYS " /proc/mounts) mounts left)"

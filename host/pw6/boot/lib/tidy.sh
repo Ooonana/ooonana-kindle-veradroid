@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 用户存储根目录（USB 里看到的 Kindle 根目录，/mnt/us = /mnt/base-us）只留一个 veradroid/ 文件夹。
 # 这一段在 bootstrap.sh、bootstrap-legacy.sh 和各机型的 boot/lib/tidy.sh 里是同一份（tests/root-tidy-test.sh 核对）。
 # BEGIN vd_root_tidy
@@ -187,7 +188,9 @@ vd_user_carry1() {
         if [ -f "$3" ] && grep -Fxq -- "$vuc_f" "$3" 2>/dev/null; then continue; fi
         vuc_p=$2/$vuc_f; mkdir -p "${vuc_p%/*}" 2>/dev/null || continue
         if [ "$4" = mv ]; then mv -f "$1/$vuc_f" "$vuc_p" 2>/dev/null || continue
-        else ln "$1/$vuc_f" "$vuc_p" 2>/dev/null || cp -a "$1/$vuc_f" "$vuc_p" 2>/dev/null || { rm -f "$vuc_p" 2>/dev/null; continue; }; fi
+        elif ln "$1/$vuc_f" "$vuc_p" 2>/dev/null; then :
+        elif [ -d "$1/$vuc_f" ]; then cp -r "$1/$vuc_f" "$vuc_p" 2>/dev/null || { rm -rf "$vuc_p" 2>/dev/null; continue; }
+        else cp "$1/$vuc_f" "$vuc_p" 2>/dev/null || { rm -f "$vuc_p" 2>/dev/null; continue; }; fi
         vuc_c=$((vuc_c + 1))
     done
     echo "$vuc_c"

@@ -77,7 +77,16 @@ EOF
     grep -q "old.bmp" "$FBLOG" && grep -q "anim.gif" "$FBLOG" || F "$v: bmp / gif not drawn"
     grep -q "phone.heic\|fake.jpg\|default.png\|cut.jpg" "$FBLOG" && F "$v: heic / non-image / cut-short jpeg / default.png drawn"
     grep -q "skipped .*cut.jpg (jpeg file is cut short)" "$LOGF" || F "$v: cut-short jpeg not reported"
-    grep "clear.png" "$FBLOG" | grep -q -- ' -c ' && F "$v: transparent png cleared the page"
+    # KFB_SAVER_TRANS=0 (default, since 0.8.91 / 1.82): a transparent png is drawn after a clear (-c); =1 (read from disk at each screen-off): over the page, no clear
+    grep "clear.png" "$FBLOG" | grep -q -- ' -c ' || F "$v: transparent png not cleared with KFB_SAVER_TRANS=0 (default)"
+    echo KFB_SAVER_TRANS=1 > "$X/settings"; : > "$FBLOG"; : > "$LOGF"
+    env SYS="$SYS" VD="$VD" W="$W" X="$X" FBINK="$D/bin/fbink" FBLOG="$FBLOG" sh -c "
+        t() { echo \"\$*\" >> '$LOGF'; }
+        . $L/saver.sh; . $L/sleep.sh
+        q_=0; while [ \$q_ -lt 10 ]; do screensaver_show; q_=\$((q_ + 1)); done"
+    grep "clear.png" "$FBLOG" | grep -q . || F "$v: transparent png not drawn with KFB_SAVER_TRANS=1"
+    grep "clear.png" "$FBLOG" | grep -q -- ' -c ' && F "$v: transparent png cleared the page with KFB_SAVER_TRANS=1"
+    rm -f "$X/settings"
     grep "photo.JPG" "$FBLOG" | grep -q -- ' -c ' || F "$v: opaque image drawn without clearing"
     grep -q "skipped .*phone.heic (heic: this format cannot be shown" "$LOGF" || F "$v: no log line for the skipped heic"
     grep -q "fbink could not draw .*bad.png" "$LOGF" || F "$v: no log line for the failed draw"
@@ -95,7 +104,8 @@ EOF
     [ -f "$X/saver/old.bmp" ] && [ -f "$X/saver/anim.gif" ] && [ -f "$X/saver/renamed.png" ] || F "$v: saver list misses bmp / gif"
     [ "$(stat -c %Y "$X/saver/old.bmp")" = "$(stat -c %Y "$vd/old.bmp")" ] || F "$v: saver list does not keep the modification time"
     [ -f "$X/saver/huge.jpg" ] && F "$v: 40 MB file exported"
-    grep -q "^huge.jpg	40000000$" "$X/saver/.skipped" || F "$v: .skipped: $(cat "$X/saver/.skipped")"
+    # name<TAB>bytes<TAB>reason (count / size / total); ScreensaverActivity reads the reason
+    grep -q "^huge.jpg	40000000	size$" "$X/saver/.skipped" || F "$v: .skipped: $(cat "$X/saver/.skipped")"
     [ "$(cat "$X/saver/.panel")" = "1272 1696" ] || F "$v: .panel"
     [ -f "$X/saver/default.png" ] && F "$v: default.png exported"
     [ -f "$X/ctl/saver.listed" ] || F "$v: saver.listed"

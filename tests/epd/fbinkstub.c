@@ -33,9 +33,15 @@ int fbink_print_raw_data(int fd, const unsigned char *restrict d, const int w, c
                 (unsigned)d[0], (unsigned)d[1], (unsigned)d[2], (unsigned)d[3]);
     } else {
         fprintf(stderr, "stub: wfm=%d dither=%d full=%d\n", (int)c->wfm_mode, (int)c->dithering_mode, (int)c->is_flashing);   /* text dithering / CLEAN checks */
+        const char *cr = getenv("STUB_CHECK_ROW");
+        if (cr && *cr && w > 0 && h > 0) {
+            int ry = atoi(cr);
+            if (ry >= y && ry < y + h)
+                fprintf(stderr, "stub: row=%d px=%u\n", ry, (unsigned)d[(size_t)(ry - y) * (size_t)w]);
+        }
     }
     return 0;
 }
-int fbink_wait_for_complete(int fd, uint32_t m) { (void)fd; if (hang_marker && m == hang_marker) { usleep(3000000); return 0; } usleep(last_slow ? 205000 : 135000); return 0; }
+int fbink_wait_for_complete(int fd, uint32_t m) { (void)fd; if (hang_marker && m == hang_marker) { int ms = atoi(getenv("STUB_SWIPE_HANG") ? getenv("STUB_SWIPE_HANG") : "1"); usleep((ms > 1 ? ms : 3000) * 1000); return 0; } usleep(last_slow ? 205000 : 135000); return 0; }
 uint32_t fbink_get_last_marker(void) { return last_marker; }
 int fbink_mtk_set_swipe_data(MTK_SWIPE_DIRECTION_INDEX_T d, uint8_t s) { (void)d; (void)s; return 0; }

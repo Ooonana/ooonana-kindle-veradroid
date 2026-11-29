@@ -81,7 +81,7 @@ final class Theme {
         return v;
     }
 
-    static void touched() { bump++; SwitcherActivity.ICONS.clear(); }
+    static void touched() { bump++; }
 
     static File wallFile() {
         for (String n : WALL_NAMES) {
@@ -153,6 +153,11 @@ final class Theme {
     private static void dropWall() {
         // 不在后台线程 recycle()：旧壁纸可能正被主线程上的 WallDrawable.draw() 画着，直接丢掉引用交给 GC 回收
         wall = null; wallKey = "";
+    }
+
+    /** 退后台或内存紧张时丢弃静态壁纸引用（不 recycle），回前台按需从磁盘缓存重新加载。 */
+    static void trimMemory() {
+        dropWall();
     }
 
     /** 在后台把当前设置下的壁纸先处理好（换了图、铺法、深浅时调用）。done 在主线程跑。 */
@@ -242,6 +247,10 @@ final class Theme {
                     // 铺满：两边都不小于屏幕；完整显示：长的那边不小于屏幕
                     if (fit == FIT_FILL) while (sw / (s * 2) >= w && sh / (s * 2) >= h) s *= 2;
                     else while (sw / (s * 2) >= w || sh / (s * 2) >= h) s *= 2;
+                }
+                while ((long) (sw / s) * (sh / s) > MAX_DECODE_PIXELS || sw / s > MAX_DECODE_DIM || sh / s > MAX_DECODE_DIM) {
+                    if (s >= 1024) break;
+                    s *= 2;
                 }
                 d.inSampleSize = s;
                 src = BitmapFactory.decodeFile(f.getAbsolutePath(), d);
@@ -336,9 +345,15 @@ final class Theme {
                 String n = src.getName().toLowerCase(Locale.US);
                 String ext = n.endsWith(".png") ? "png" : n.endsWith(".webp") ? "webp" : "jpg";
                 try {
-                    place("wallpaper." + ext, new FileInputStream(src), src.length());
-                    touched();
-                    if (wallBitmap(a, w, h) == null) { clearWallpaper(); err = "这张图打不开"; }
+                    Bitmap check = decodeAtLeast(src, 64);
+                    if (check == null) {
+                        err = "这张图打不开";
+                    } else {
+                        check.recycle();
+                        place("wallpaper." + ext, new FileInputStream(src), src.length());
+                        touched();
+                        if (wallBitmap(a, w, h) == null) { clearWallpaper(); err = "这张图打不开"; }
+                    }
                 } catch (Throwable t) { err = "设置失败：" + t.getMessage(); }
                 final String e = err;
                 ui.post(new Runnable() { @Override public void run() { done.done(e); } });
@@ -371,17 +386,27 @@ final class Theme {
     /** 应用里设的（可以“恢复默认”删掉的）那一个。 */
     static boolean hasOwnIcon(String pkg) { return new File(DIR + "/icons", pkg + ".png").isFile(); }
 
-    /** 解码到不小于 size 的最小尺寸（不解原图大小），给图标用。 */
+    private static final long MAX_DECODE_PIXELS = 3_000_000L;
+    private static final int MAX_DECODE_DIM = 4096;
+
+    /** 解码到不小于 size 的最小尺寸（不解原图大小），给图标 / 预览用。长图按总像素与单边上限兜底防 OOM。 */
     static Bitmap decodeAtLeast(File f, int size) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(f.getAbsolutePath(), o);
-            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int sw = o.outWidth, sh = o.outHeight;
+            if (sw <= 0 || sh <= 0) return null;
+            boolean png = o.outMimeType != null && o.outMimeType.contains("png");
             int s = 1;
-            while (o.outWidth / (s * 2) >= size && o.outHeight / (s * 2) >= size) s *= 2;
+            while (sw / (s * 2) >= size && sh / (s * 2) >= size) s *= 2;
+            while ((long) (sw / s) * (sh / s) > MAX_DECODE_PIXELS || sw / s > MAX_DECODE_DIM || sh / s > MAX_DECODE_DIM) {
+                if (s >= 1024) break;
+                s *= 2;
+            }
             o = new BitmapFactory.Options();
             o.inSampleSize = s;
+            o.inPreferredConfig = png ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
             return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
         } catch (Throwable t) { return null; }
     }

@@ -74,7 +74,34 @@ public class StatusBarService extends Service {
         suppressors.clear();
     }
     private static synchronized boolean isSuppressed() { return legacySuppressed || !suppressors.isEmpty(); }
-    public static void refresh(Context c) { c.startService(new Intent(c, StatusBarService.class)); }
+    private static final String POLICY_HIDE_STATUS = "immersive.status=*";
+
+    /** 同步系统级 policy_control：关闭状态栏时强制所有第三方应用隐藏顶部状态栏占位，打开时恢复。 */
+    static void syncPolicy(Context c, boolean statusBarOn) {
+        if (c == null) return;
+        try {
+            android.content.ContentResolver cr = c.getContentResolver();
+            String cur = android.provider.Settings.Global.getString(cr, "policy_control");
+            if (!statusBarOn) {
+                if (!POLICY_HIDE_STATUS.equals(cur)) {
+                    android.provider.Settings.Global.putString(cr, "policy_control", POLICY_HIDE_STATUS);
+                }
+            } else if (POLICY_HIDE_STATUS.equals(cur)) {
+                android.provider.Settings.Global.putString(cr, "policy_control", "");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "syncPolicy(" + statusBarOn + ") failed: " + t);
+        }
+    }
+
+    public static void refresh(Context c) {
+        if (!Store.prefs(c, "home").getBoolean("statusbar", false)) {
+            syncPolicy(c, false);
+            stop(c);
+            return;
+        }
+        c.startService(new Intent(c, StatusBarService.class));
+    }
     /** 系统按真的状态栏给应用留出顶部了（占位窗口加上了）。 */
     static boolean reserving() { return reserving; }
 
@@ -90,7 +117,8 @@ public class StatusBarService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
     @Override public int onStartCommand(Intent i, int flags, int startId) {
-        boolean on = Store.prefs(this, "home").getBoolean("statusbar", true);
+        boolean on = Store.prefs(this, "home").getBoolean("statusbar", false);
+        syncPolicy(this, on);
         if (!on) { hide(); stopSelf(); return START_NOT_STICKY; }
         refreshNow();
         handler.removeCallbacks(tick);
@@ -104,7 +132,7 @@ public class StatusBarService extends Service {
     }
 
     private boolean enabled() {
-        return Store.prefs(this, "home").getBoolean("statusbar", true);
+        return Store.prefs(this, "home").getBoolean("statusbar", false);
     }
 
     private void refreshNow() {
@@ -147,6 +175,14 @@ public class StatusBarService extends Service {
                     }
                 } catch (Throwable ignored) { }
             }
+            if (p < 0) {
+                try {
+                    java.util.Map<String, String> hst = HostLink.status(this);
+                    int hp = HostLink.num(hst, "battery", -1);
+                    if (hp >= 0 && hp <= 100) p = hp;
+                    if ("1".equals(hst.get("charging"))) charging = true;
+                } catch (Throwable ignored) { }
+            }
             String battText = p >= 0 ? p + "%" : "";
             if (!battText.equals(String.valueOf(batt.getText()))) batt.setText(battText);
             Stats.sampleBattery(this, p, charging);
@@ -177,12 +213,18 @@ public class StatusBarService extends Service {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackgroundColor(Color.WHITE);
-        row.setPadding(dp(8), 0, dp(4), 0);
+        row.setPadding(dp(8), dp(4), dp(4), dp(1));
         clock = Ui.text(this, "", 13, true);
         batt = Ui.text(this, "", 11, false);
+        clock.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+        batt.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         // 不抗锯齿：状态栏每分钟只刷时钟那一小块，用的是 DU（只有黑白两级）+ 抖动。抗锯齿字边上的灰点被抖成斜纹，
         // 每分钟换一次图案，看起来就是“左上角斜着闪”（PW6 真机：每 60 s 一次 24x22 的 DU，就是分钟那一位）。纯黑白的字 DU 刷出来和原图一样。
-        for (TextView tv : new TextView[] { clock, batt }) { tv.getPaint().setAntiAlias(false); tv.getPaint().setSubpixelText(false); }
+        for (TextView tv : new TextView[] { clock, batt }) {
+            tv.setIncludeFontPadding(false);
+            tv.getPaint().setAntiAlias(false);
+            tv.getPaint().setSubpixelText(false);
+        }
         row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         row.addView(batt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
         // 状态栏只有 20dp 高（现在是系统的 status_bar_height，24dp）。以前用 14dp 的线条箭头（﹀）：线只有 2 像素，墨水屏抖动后又淡又细，看起来像残缺的，

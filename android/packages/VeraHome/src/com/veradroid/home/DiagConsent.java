@@ -58,6 +58,10 @@ final class DiagConsent {
 
     /** crashed = 刚崩溃过（有“仅这次”）；否则是从设置里改选择。 */
     static void ask(final Activity a, final boolean crashed) {
+        ask(a, crashed, null);
+    }
+
+    static void ask(final Activity a, final boolean crashed, final Runnable onChanged) {
         String[] items = crashed ? new String[] { "总是上传（以后崩溃自动上传）", "仅这次上传", "不上传" }
                                  : new String[] { "总是上传", "每次先问", "不上传" };
         new VeraDialog.Builder(a)
@@ -69,6 +73,7 @@ final class DiagConsent {
                     else if (which == 1) { if (crashed) HostLink.cmd("diag-upload"); else Store.prefs(a, "home").edit().remove(KEY).apply(); }
                     else set(a, "never");
                     if (crashed && which < 2) VeraToast.show(a, "已开始上传诊断包");
+                    if (onChanged != null) onChanged.run();
                 }
             })
             .negative(crashed ? "以后再说" : "取消", null)

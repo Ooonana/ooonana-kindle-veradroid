@@ -1,0 +1,5 @@
+# VeraDroid per-process CPU GLES 2.0 (SwiftShader Subzero) allowlist.
+# One package or process prefix per line (matches exact name or "name:suffix").
+# Override for testing via /data/local/tmp/vd_swgl.list.
+com.jd.app.reader
+com.jingdong.app.reader.campus

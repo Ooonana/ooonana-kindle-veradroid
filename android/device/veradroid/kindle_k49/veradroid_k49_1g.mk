@@ -16,6 +16,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 include device/veradroid/kindle/class/panel-300.mk
 PRODUCT_PROPERTY_OVERRIDES += ro.vd.class=k49-1g
 $(call inherit-product, device/veradroid/kindle/veradroid_base.mk)
+$(call inherit-product, device/veradroid/kindle/swiftshader.mk)
 PRODUCT_NAME := veradroid_k49_1g
 PRODUCT_DEVICE := kindle_k49
 PRODUCT_MODEL := VeraDroid on Kindle (k49-1g)

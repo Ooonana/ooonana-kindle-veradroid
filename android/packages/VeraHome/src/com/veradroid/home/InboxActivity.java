@@ -96,17 +96,18 @@ public class InboxActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        StatusBarService.suppress(this, false);
         super.onDestroy();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
     }
 
     @Override protected void onPause() {
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
     }

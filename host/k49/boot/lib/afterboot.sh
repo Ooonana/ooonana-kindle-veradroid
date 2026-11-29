@@ -23,19 +23,43 @@ trust_unlock() {
 # dalvik-cache 里 odex 的过滤器（直接读 OAT 头，不起 JVM），不是 speed 就在开机 90 秒后低优先级编一次。冻结 / 屏保时不编。
 home_aot() {
     for ap in VeraHome:com.veradroid.home VeraIME:com.veradroid.ime; do
-        o=$SYS/data/dalvik-cache/arm/system@priv-app@${ap%%:*}@${ap%%:*}.apk@classes.dex
-        [ -f "$o" ] || o=$SYS/data/dalvik-cache/arm/system@app@${ap%%:*}@${ap%%:*}.apk@classes.dex
-        # PW6 / k49 镜像：系统应用开机时根本不做 dexopt（dalvik-cache 里没有它们的 odex，内存里解压 dex 解释执行，0.98 真机实测），
-        # 这时也编一次（f=none）；编完 odex 就在上面第一个路径
+        pkg=${ap#*:}
+        uapk=
+        if [ -f "$SYS/data/system/packages.xml" ]; then
+            uc=$(sed -n "s#.*<package name=\"$pkg\" codePath=\"/data/app/\([^\"/]*\)\".*#\1#p" "$SYS/data/system/packages.xml" 2>/dev/null | head -n 1)
+            [ -n "$uc" ] && [ -f "$SYS/data/app/$uc/base.apk" ] && uapk="$SYS/data/app/$uc/base.apk"
+        fi
+        if [ -z "$uapk" ]; then
+            for d in "$SYS"/data/app/"$pkg"-*; do
+                [ -f "$d/base.apk" ] || continue
+                if [ -z "$uapk" ] || [ "$d/base.apk" -nt "$uapk" ]; then
+                    uapk="$d/base.apk"
+                fi
+            done
+        fi
         f=none
-        [ -f "$o" ] && f=$(dd if="$o" bs=4096 count=4 2>/dev/null | tr '\0' '\n' 2>/dev/null | sed -n '/^compiler-filter$/{n;p;q;}')
+        if [ -n "$uapk" ]; then
+            # 用户态更新包（/data/app/<pkg>-N/base.apk）：编译产物在同目录 oat/arm/base.odex，不在 dalvik-cache
+            o=${uapk%/*}/oat/arm/base.odex
+            if [ -s "$o" ] && [ ! "$uapk" -nt "$o" ]; then
+                f=$(dd if="$o" bs=4096 count=4 2>/dev/null | tr '\0' '\n' 2>/dev/null | sed -n '/^compiler-filter$/{n;p;q;}')
+            elif [ -f "$o" ]; then
+                f=stale
+            fi
+        else
+            o=$SYS/data/dalvik-cache/arm/system@priv-app@${ap%%:*}@${ap%%:*}.apk@classes.dex
+            [ -f "$o" ] || o=$SYS/data/dalvik-cache/arm/system@app@${ap%%:*}@${ap%%:*}.apk@classes.dex
+            # PW6 / k49 镜像：系统应用开机时根本不做 dexopt（dalvik-cache 里没有它们的 odex，内存里解压 dex 解释执行，0.98 真机实测），
+            # 这时也编一次（f=none）；编完 odex 就在上面第一个路径
+            [ -f "$o" ] && f=$(dd if="$o" bs=4096 count=4 2>/dev/null | tr '\0' '\n' 2>/dev/null | sed -n '/^compiler-filter$/{n;p;q;}')
+        fi
         case "$f" in speed|everything) continue ;; esac
         # 一次只跑一个 dex2oat：应用的预编译（compile.sh）正在编、或者别的 dex2oat 在跑时等它们做完（PW4 模拟器：和微信读书的编译
         # 撞在一起、换页时，编桌面用了 1205 秒，单独编 9 秒；0.98 门禁 PW6 第一次开机两边也叠在一起）。只是排着队等前台应用的
         # 工作进程不算忙（以前等 compile.pid，会被它挡满 30 分钟）。最多等 30 分钟，冻结 / 屏保时不编。编的时候写 $W/aot.pid，
         # 预编译的工作进程看到就先不开始下一个。
         hw=0
-        while pidof dex2oat >/dev/null 2>&1 || [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] || [ -f $W/frozen ] || [ -f $W/saver_frozen ]; do
+        while pidof dex2oat >/dev/null 2>&1 || [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] || [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; do
             hw=$((hw + 1)); [ $hw -gt 180 ] && { t "aot: ${ap#*:} skipped (compiler busy for 30 min)"; return 0; }
             sleep 10
         done
@@ -221,16 +245,63 @@ boot_data_check() {
 shizuku_start() {
     [ "${SHIZUKU_AUTOSTART:-on}" = off ] && return 0
     pkg_installed moe.shizuku.privileged.api || return 0
-    local sd sl
-    for sd in $SYS/data/app/moe.shizuku.privileged.api-*; do
-        for sl in lib/arm/libshizuku.so lib/armeabi-v7a/libshizuku.so lib/armeabi/libshizuku.so; do
-            [ -f "$sd/$sl" ] && { sl=${sd#$SYS}/$sl; break 2; }
-        done
+    local cp sd abi sl
+    cp=
+    if [ -f "$SYS/data/system/packages.xml" ] && [ ! -L "$SYS/data/system/packages.xml" ]; then
+        cp=$(grep '<package [^>]*name="moe\.shizuku\.privileged\.api"' "$SYS/data/system/packages.xml" 2>/dev/null | sed -n 's/.*codePath="\([^"]*\)".*/\1/p' | head -n 1)
+    fi
+    if [ -z "$cp" ]; then
+        cp=$(adb_sh 'dumpsys package moe.shizuku.privileged.api' 2>/dev/null | sed -n 's/^[[:space:]]*codePath=\([^[:space:]]*\).*/\1/p' | head -n 1 | tr -d '\r')
+    fi
+    case "$cp" in /data/app/moe.shizuku.privileged.api-*) ;; *) t "shizuku: invalid package codePath"; return 0 ;; esac
+    case "$cp" in *[!A-Za-z0-9._/-]*|*..*) t "shizuku: unsafe codePath"; return 0 ;; esac
+    case "${cp#/data/app/}" in */*) t "shizuku: unsafe codePath"; return 0 ;; esac
+    [ -d "$SYS/data/app" ] && [ ! -L "$SYS/data/app" ] || { t "shizuku: /data/app invalid"; return 0; }
+    sd=$SYS$cp
+    [ -d "$sd" ] && [ ! -L "$sd" ] || { t "shizuku: app dir invalid"; return 0; }
+    [ -d "$sd/lib" ] && [ ! -L "$sd/lib" ] || { t "shizuku: lib dir invalid"; return 0; }
+    sl=
+    for abi in arm armeabi-v7a armeabi; do
+        if [ -d "$sd/lib/$abi" ] && [ ! -L "$sd/lib/$abi" ] && [ -f "$sd/lib/$abi/libshizuku.so" ] && [ ! -L "$sd/lib/$abi/libshizuku.so" ]; then
+            sl=$cp/lib/$abi/libshizuku.so
+            break
+        fi
     done
-    case "$sl" in /data/app/*/libshizuku.so) ;; *) t "shizuku: starter not found"; return 0 ;; esac
-    case "$sl" in *[!A-Za-z0-9._/-]*) return 0 ;; esac
+    case "$sl" in /data/app/moe.shizuku.privileged.api-*/lib/*/libshizuku.so) ;; *) t "shizuku: starter not found"; return 0 ;; esac
+    case "$sl" in *[!A-Za-z0-9._/-]*|*..*) return 0 ;; esac
     adb_sh 'pidof shizuku_server' >/dev/null 2>&1 && return 0
     if adb_sh "$sl" >/dev/null 2>&1; then t "shizuku: server started (root)"; else t "shizuku: start failed"; fi
+}
+
+# /data/media/0 是 0777，任何应用都能在里面建软链；宿主 root 做 mkdir/chmod/chown 时严禁跟随符号链接。
+ab_safe_dir777() { # parent name...
+    local p=$1 n d
+    shift
+    [ ! -L "$p" ] && [ -d "$p" ] || return 1
+    for n in "$@"; do
+        d=$p/$n
+        [ -L "$d" ] && continue
+        [ -d "$d" ] || mkdir "$d" 2>/dev/null || continue
+        [ ! -L "$d" ] && [ -d "$d" ] && chmod 777 "$d" 2>/dev/null
+    done
+}
+ab_safe_chown_tree() { # uid dir
+    local u=$1 d=$2
+    [ ! -L "$d" ] && [ -d "$d" ] || return 0
+    if find -P "$d" -maxdepth 0 >/dev/null 2>&1; then
+        find -P "$d" ! -type l -exec chown "$u" {} + 2>/dev/null
+    else
+        find "$d" ! -type l -exec chown "$u" {} + 2>/dev/null
+    fi
+}
+ab_safe_chmod_files() { # mode dir
+    local m=$1 d=$2
+    [ ! -L "$d" ] && [ -d "$d" ] || return 0
+    if find -P "$d" -maxdepth 0 >/dev/null 2>&1; then
+        find -P "$d" -type f ! -type l -exec chmod "$m" {} + 2>/dev/null
+    else
+        find "$d" -type f ! -type l -exec chmod "$m" {} + 2>/dev/null
+    fi
 }
 
 # stop.sh 正在跑（它把自己的 pid 写在 /tmp/veradroid-stop.pid）：after_boot 不再往后台分新的子 shell
@@ -295,9 +366,15 @@ after_boot() {
         # 用不到的后台服务：通知排序助手常驻约 37 MB；并关闭云备份与后台扫描省电（参考文石 Go 6 Gen 2）
         adb_sh 'pm disable-user --user 0 android.ext.services; settings put secure backup_enabled 0; settings put global wifi_scan_always_enabled 0' >/dev/null 2>&1
         if lowmem; then
-            adb_sh 'for p in com.android.printspooler com.android.managedprovisioning com.android.companiondevicesupport com.android.bookmarkprovider com.android.providers.calendar com.android.calendar com.android.sharedstoragebackup com.android.camera2 com.android.gallery3d; do pm disable-user --user 0 $p >/dev/null 2>&1; done; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global wifi_scan_always_enabled 0; setprop dalvik.vm.heapgrowthlimit 128m; setprop dalvik.vm.heapsize 192m' >/dev/null 2>&1 || true
-            t "low-ram: disabled extra pkgs + zero anim"
+            adb_sh 'for p in com.android.printspooler com.android.managedprovisioning com.android.companiondevicesupport com.android.bookmarkprovider com.android.providers.calendar com.android.calendar com.android.sharedstoragebackup com.android.camera2 com.android.gallery3d; do pm disable-user --user 0 $p >/dev/null 2>&1; done; settings put global wifi_scan_always_enabled 0; setprop dalvik.vm.heapgrowthlimit 128m; setprop dalvik.vm.heapsize 192m' >/dev/null 2>&1 || true
+            t "low-ram: disabled extra pkgs"
         fi
+    fi
+    # 低内存机型（< 700MB）首次开机归零系统动画，避免 60Hz 过渡动画白烧 CPU；仅首次执行且不覆盖用户手动覆写
+    if lowmem_ram && [ ! -f "$SYS/data/.vd-anim-zero" ]; then
+        adb_sh 'for k in window_animation_scale transition_animation_scale animator_duration_scale; do v=$(settings get global $k 2>/dev/null | tr -d "\r\n"); case "$v" in ""|null|1|1.0) settings put global $k 0 ;; esac; done' >/dev/null 2>&1 \
+            && : > "$SYS/data/.vd-anim-zero" 2>/dev/null \
+            && t "low-ram: zero animation scales applied (first boot)" || true
     fi
     slim_after_boot
     lmk_tune          # 运行时参数，不持久：每次开机都要做
@@ -306,7 +383,9 @@ after_boot() {
     trust_unlock      # 剪贴板可读（见 trust_unlock）
     # 默认桌面固定为 VeraHome（装了自带“桌面”入口的应用后，系统会让用户重新选）。cmd 走 binder，不起 JVM，约 0.1 秒。
     adb_sh 'cmd package set-home-activity com.veradroid.home/.HomeActivity' >/dev/null 2>&1
-    chmod 777 $SYS/data/media $SYS/data/media/0 2>/dev/null   # init / vold 会把它们改回 770，传书和读书应用都要能进去
+    for _md in "$SYS/data/media" "$SYS/data/media/0"; do
+        [ ! -L "$_md" ] && [ -d "$_md" ] && chmod 777 "$_md" 2>/dev/null   # init / vold 会把它们改回 770，传书和读书应用都要能进去
+    done
     # 商店 / 传书 / 在线更新的下载暂存目录：宿主固定从这里 pm install。
     # 以前它可能不存在或者属主不对，商店点“安装”会报“无法创建下载目录”。
     # /data/media/0 is 0771 root:sdcard_rw on a clean image; VeraHome's uid is
@@ -334,23 +413,21 @@ RDME
     hu=$(awk '$1 == "com.veradroid.home" { print $2; exit }' $SYS/data/system/packages.list 2>/dev/null)
     # /sdcard/VeraDroid（壁纸图库、自定义图标）也是 VeraHome 建的 0700 目录，同样要跟着换属主：rc089 矩阵 kt6-5192 上重装后
     # VeraHome 从 10006 变成 10001，这个目录还属于 10006，网页传壁纸报“空间不够：剩余 0 MB”、VeraDroid/icons 里的图标不生效。
-    case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do [ -d $SYS/data/media/0/$hd ] && chown -R "$hu" $SYS/data/media/0/$hd 2>/dev/null; done ;; esac
+    if [ ! -L "$SYS/data/media/0" ] && [ -d "$SYS/data/media/0" ]; then
+        case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do ab_safe_chown_tree "$hu" "$SYS/data/media/0/$hd"; done ;; esac
+    fi
     type kfb_home_chown >/dev/null 2>&1 && kfb_home_chown
     # WeRead and other readers keep downloads under /sdcard/Android/data and
     # /sdcard/WeRead.  The parents are often 0770 root:root after a clean
     # install, so the app's DownloadService never finishes.
-    mkdir -p $SYS/data/media/0/Android/data $SYS/data/media/0/Android/obb \
-             $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
-    chmod 777 $SYS/data/media/0/Android $SYS/data/media/0/Android/data \
-              $SYS/data/media/0/Android/obb $SYS/data/media/0/WeRead \
-              $SYS/data/media/0/Download 2>/dev/null
+    ab_safe_dir777 "$SYS/data/media/0" Android WeRead Download
+    ab_safe_dir777 "$SYS/data/media/0/Android" data obb
     # 内部存储/Screensaver：屏保图片放这里（saver.sh）
     type saver_dir_fix >/dev/null 2>&1 && saver_dir_fix
     # Books pushed by the host are root:root 0600; KOReader runs as an app uid
     # and cannot read them. Make the book directory readable on every boot.
-    mkdir -p $SYS/data/media/0/Books 2>/dev/null
-    chmod 777 $SYS/data/media/0/Books 2>/dev/null
-    find $SYS/data/media/0/Books -type f -print0 2>/dev/null | xargs -0 chmod 644 2>/dev/null   # 一次 chmod，不是每本书 fork 一次
+    ab_safe_dir777 "$SYS/data/media/0" Books
+    ab_safe_chmod_files 644 "$SYS/data/media/0/Books"
     # installd creates per-app profile dirs here; a clean 32-bit image may not have
     # them, and then every new APK fails with create_app_data -1.
     ensure_installd_dirs
@@ -387,7 +464,16 @@ RDME
     # 新网页内核（WEBVIEW=alt，container.sh webview_prepare）：系统应用开机时不编，没有编好的代码时每个应用都解释执行它的
     # Java 部分（dex 只有约 2 MB）。后台编一次 speed（进 dalvik-cache；换回 52 时 webview_prepare 删掉）。
     if [ "$(cat $W/webview.mode 2>/dev/null)" = alt ] && [ ! -s $SYS/data/dalvik-cache/arm/system@vendor@app@webview-alt@webview.apk@classes.dex ]; then
-        ( sleep 60; adb_sh_t 300 "cmd package compile -m speed $WEBVIEW_ALT_PKG" >/dev/null 2>&1
+        ab_stopping || ( sleep 60 </dev/null >/dev/null 2>&1
+          ab_stopping && exit 0; [ -s $W/pid ] || exit 0
+          { [ ! -f "$SYSTEM_IMG" ] || grep -q " $SYS " /proc/mounts; } || exit 0
+          _wv_w=0
+          while [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; do
+              ab_stopping && exit 0; [ -s $W/pid ] || exit 0
+              _wv_w=$((_wv_w + 1)); [ $_wv_w -gt 60 ] && exit 0
+              sleep 10
+          done
+          adb_sh_t 300 "cmd package compile -m speed $WEBVIEW_ALT_PKG" >/dev/null 2>&1
           t "webview: alt compiled: $(ls -s $SYS/data/dalvik-cache/arm/system@vendor@app@webview-alt@webview.apk@classes.dex 2>/dev/null | awk '{print $1}') KB" ) </dev/null >/dev/null 2>&1 &
     fi
     # 119 的后台服务（:webview_service 进程：变体种子、指标上传、组件更新、崩溃上报；:webview_apk：组件更新）在我们这里都没用
@@ -431,7 +517,11 @@ RDME
         # /data/local/tmp 在容器内可写；pm 需要读得到文件
         ensure_installd_dirs
         mkdir -p $SYS/data/local/tmp 2>/dev/null
-        cp "$f" $SYS/data/local/tmp/vdinst.apk
+        if ! cp "$f" $SYS/data/local/tmp/vdinst.apk; then
+            rm -f $SYS/data/local/tmp/vdinst.apk
+            t "after_boot: failed to copy $(basename "$f") to /data/local/tmp (storage full?), skipping"
+            continue
+        fi
         # 安装期间不要冻结 Android（屏保 / 休眠时 sleep.sh 看这个标记）：冻在 dex2oat 中间，解冻后 PackageManager
         # 的线程还卡着，system_server 会被自己的 Watchdog 杀掉（用户诊断：屏保 4.5 小时后解冻，Android 重启）
         read -r mypid _ < /proc/self/stat; echo "$mypid" > $W/installing    # 本进程（after_boot 是后台子 shell，$$ 是早已退出的父进程）

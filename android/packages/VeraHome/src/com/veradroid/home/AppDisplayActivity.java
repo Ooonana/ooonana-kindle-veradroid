@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 应用优化（长按应用 → 刷新方式、全刷间隔、对比度、字号、后台保活）：每个应用单独一套设置，“跟随”= 用全局的。
+ * 应用优化（长按应用进入：单独配置刷新方式、全刷间隔、对比度、字号与后台保活）：每个应用独立一套配置，“跟随”即沿用全局设置。
  *
  * 选项是一张表（{@link Knob}）：键、标题、可选值。宿主可以在 /dev/kfb/appknobs 里加选项或换掉内置的（同一个键），
  * 桌面不用改就能显示新的宿主设置。一行一个：
@@ -183,6 +183,7 @@ public class AppDisplayActivity extends Activity {
                 savedOrReset = true;
                 Store.prefs(AppDisplayActivity.this, "home").edit().remove("appdisp_" + pkg).remove("bgkeep_" + pkg).commit();
                 AppFont.set(AppDisplayActivity.this, pkg, 0f);
+                if (!hostKeep) Cleaner.setKeepAlive(AppDisplayActivity.this, pkg, false);
                 if (newHost) AppProf.save(pkg, ""); else HostLink.cmd("appdisp home");
                 UiMode.guide(AppDisplayActivity.this, label + " 已恢复默认推荐配置");
                 finish();
@@ -203,9 +204,9 @@ public class AppDisplayActivity extends Activity {
         body.setPadding(0, dp(4), 0, dp(10));
         String src = newHost ? AppProf.lookup(table, pkg)[0] : "";
         TextView hint = Ui.text(this, (newHost
-            ? (src.startsWith("u") ? "已为这个应用单独设置。" : src.equals("b") ? "现在用的是内置推荐（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "现在跟随全局设置。")
-              + "“跟随”= 用全局；点击下方任意选项会即时说明效果，点右上角“完成”生效。"
-            : "“跟随”= 用全局；改完点右上角“完成”生效。"), 13, false);
+            ? (src.startsWith("u") ? "当前已启用独立配置。" : src.equals("b") ? "当前使用内置预设（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "当前沿用全局默认配置。")
+              + "选择“跟随”即恢复全局配置；点选下方选项可查看效果说明，点击右上角“完成”保存生效。"
+            : "选择“跟随”即沿用全局配置，调整完成后点击右上角“完成”生效。"), 13, false);
         hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY); hint.setPadding(0, dp(2), 0, dp(8)); body.addView(hint);
 
         if (!expert) {
@@ -233,11 +234,11 @@ public class AppDisplayActivity extends Activity {
                     }
                 });
             }
-            TextView tip = Ui.text(this, "提示：改动后返回会自动保存；如需调整弹窗黑边、取消惯性、强黑体、自定义 DPI 等 15+ 项微调，可在「我的 → 使用模式」切到资深模式。", 13, false);
+            TextView tip = Ui.text(this, "提示：修改后返回即自动保存；如需调整弹窗边框、滚动惯性、加粗字体、独立 DPI 等进阶参数，请前往「我的 → 使用模式」切换至资深模式。", 13, false);
             tip.setPadding(0, dp(12), 0, dp(4));
             body.addView(tip);
         } else {
-            // 资深模式：按文石“应用优化”逻辑分成 3 个清晰分组，并带底部显式翻页条，绝不显示不全
+            // 资深模式：按刷新、排版与后台逻辑分成 3 个清晰分组，并带底部显式翻页条，绝不显示不全
             List<Knob> gRefresh = new ArrayList<Knob>(), gLayout = new ArrayList<Knob>(), gBg = new ArrayList<Knob>();
             for (Knob k : knobs) {
                 if (!newHost && !k.key.startsWith("KFB_")) continue;

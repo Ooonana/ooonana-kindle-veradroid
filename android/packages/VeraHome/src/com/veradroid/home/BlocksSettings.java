@@ -37,6 +37,8 @@ final class BlocksSettings {
     static final String[] TIME_V = { "auto", "24", "12" };
     static final String[] MODE_L = { "均衡", "灰度最准", "最快", "自动" };
     static final String[] MODE_V = { "0", "1", "2", "3" };
+    static final String[] ANIM_L = { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
+    static final String[] ANIM_V = { "0", "1", "2", "3", "4", "5" };
     static final String[] ROTATE_L = { "竖屏 0°", "倒置 180°", "横屏 90°", "横屏 270°" };
     static final String[] ROTATE_V = { "0", "180", "90", "270" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };
@@ -70,10 +72,10 @@ final class BlocksSettings {
             String ps = (pendingSmooth >= 0 && android.os.SystemClock.uptimeMillis() - pendingSmoothAt <= 3000L) ? "|ps=" + pendingSmooth : "";
             return em + cfg + ps + prefs.getString("quick", "") + prefs.getString("panelname", "") + AppFont.user(a) + st.get("light") + st.get("warmth") + st.get("lightmax") + st.get("haslight") + st.get("haswarmth") + st.get("hascolor") + Blocks.on(a);
         }
-        case BlocksHome.S_POWER: return em + cfg + st.get("sleep") + prefs.getBoolean("clock12", false) + "|" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
+        case BlocksHome.S_POWER: return em + cfg + st.get("sleep") + prefs.getBoolean("clock12", false) + "|" + prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()) + "|" + SysUpdate.channel() + "|" + java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR);
         case BlocksHome.S_STORAGE: return em + cfg + "|" + st.get("wifi") + "|" + st.get("lanip") + "|" + st.get("ip") + "|" + Transfer.get(a).running() + "|" + AdbWifi.on() + "|" + BlocksHome.storageUsed();
-        case BlocksHome.S_CARDS: return em + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + prefs.getString("blk_quick", "") + prefs.getString("wx_city", "") + prefs.getString("blk_readers", "") + a.appsVersion();
-        default: return em;
+        case BlocksHome.S_CARDS: return em + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + prefs.getString("blk_quick", "") + "|" + prefs.getString("wx_city", "") + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getString("quick", "") + "|" + prefs.getString("panelname", "") + "|" + Blocks.anim(a) + "|" + a.appsVersion();
+        default: return em + SysUpdate.channel();
         }
     }
 
@@ -215,11 +217,22 @@ final class BlocksSettings {
                     pendingSmoothAt = android.os.SystemClock.uptimeMillis();
                     host("KFB_SMOOTH=" + i);
                     UiMode.guide(a, UiMode.smoothEffect(i));
-                    // 切入或切出“自定义”时绕过旧缓存签名立刻重搭，使下方 5 个自定义刷新细项立即展开/收起
+                    // 切入或切出“自定义”时绕过旧缓存签名立刻重搭，使下方自定义刷新细项立即展开/收起；切入“自定义”后延迟重读真实值
                     if (wasCustom != (i == 0)) {
                         h.invalidate(BlocksHome.S_DISPLAY);
                         h.show(BlocksHome.S_DISPLAY);
                         a.changed();
+                        if (i == 0) {
+                            a.handler().postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    if (!a.isFinishing() && h.current() == BlocksHome.S_DISPLAY) {
+                                        h.invalidate(BlocksHome.S_DISPLAY);
+                                        h.show(BlocksHome.S_DISPLAY);
+                                        a.changed();
+                                    }
+                                }
+                            }, 600);
+                        }
                     }
                 }
             }), Blocks.match());
@@ -227,14 +240,16 @@ final class BlocksSettings {
             if (sm == 0) {
                 add(g, Blocks.row(a, "局部刷新方式", "仅自定义模式有效", new Blocks.Stepper(a, MODE_L, idx(MODE_V, cfg.get("KFB_MODE"), 0), new Blocks.Stepper.Listener() {
                     @Override public void onStep(int i) { host("KFB_MODE=" + MODE_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_MODE", MODE_V[i], MODE_L[i])); } })));
-                add(g, Blocks.row(a, "快速滑动", "拖动时先黑白快刷，停手补刷高清", toggle(HostLink.num(cfg, "KFB_SCROLLDU", 0) > 0, new Icons.Toggle.Listener() {
-                    @Override public void onToggle(boolean on) { host("KFB_SCROLLDU=" + (on ? 300 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_SCROLLDU", on ? "300" : "0", on ? "开" : "关")); } })));
+                if (cfg.containsKey("KFB_SCROLLDU")) {
+                    add(g, Blocks.row(a, "快速滑动", "拖动时先黑白快刷，停手补刷高清", toggle(HostLink.num(cfg, "KFB_SCROLLDU", 0) > 0, new Icons.Toggle.Listener() {
+                        @Override public void onToggle(boolean on) { host("KFB_SCROLLDU=" + (on ? 300 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_SCROLLDU", on ? "300" : "0", on ? "开" : "关")); } })));
+                }
                 add(g, Blocks.row(a, "极速 A2 滚动", "更高帧率拖动列表，停手自动清残影", toggle("1".equals(cfg.get("KFB_SCROLLWFM")), new Icons.Toggle.Listener() {
                     @Override public void onToggle(boolean on) { host("KFB_SCROLLWFM=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_SCROLLWFM", on ? "1" : "0", on ? "开" : "关")); } })));
-                add(g, Blocks.row(a, "图片灰度增强", "漫画/封面用 16 阶灰度，文字照常快刷", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
-                    @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_IMG", on ? "25" : "0", on ? "开" : "关")); } })));
-                add(g, Blocks.row(a, "整页判定面积", "变化超过此比例走高清整页刷新", new Blocks.Stepper(a, REAGL_L, idx(REAGL_V, cfg.get("KFB_REAGL_MIN"), 1), new Blocks.Stepper.Listener() {
-                    @Override public void onStep(int i) { host("KFB_REAGL_MIN=" + REAGL_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_REAGL_MIN", REAGL_V[i], REAGL_L[i])); } })));
+                if (cfg.containsKey("KFB_REAGL_MIN")) {
+                    add(g, Blocks.row(a, "整页判定面积", "变化超过此比例走高清整页刷新", new Blocks.Stepper(a, REAGL_L, idx(REAGL_V, cfg.get("KFB_REAGL_MIN"), 1), new Blocks.Stepper.Listener() {
+                        @Override public void onStep(int i) { host("KFB_REAGL_MIN=" + REAGL_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_REAGL_MIN", REAGL_V[i], REAGL_L[i])); } })));
+                }
             }
             add(g, Blocks.row(a, "全刷周期", "每翻几页全屏闪刷彻底清残影", new Blocks.Stepper(a, FLASH_L, idx(FLASH_V, cfg.get("KFB_FLASH"), 4), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_FLASH=" + FLASH_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_FLASH", FLASH_V[i], FLASH_L[i])); } })));
@@ -255,12 +270,17 @@ final class BlocksSettings {
             @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_INVERT", on ? "1" : "0", on ? "开" : "关")); } })));
         add(g, Blocks.row(a, "立即整屏去残影", "全屏黑白闪刷一次彻底干净", Blocks.button(a, "去残影", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("clear"); UiMode.guide(a, "已执行整屏刷新，残影已清除"); } })));
-        if (expert && !"0".equals(HostLink.status(a).get("hasanim"))) {
-            int am = HostLink.num(cfg, "KFB_ANIM_MODE", 1);
-            final int[] animLast = { am > 0 ? am : 1 };
-            add(g, Blocks.row(a, "翻页动画", "阅读翻页滑动动画（仅 MTK 新机型硬件支持）", toggle(am > 0, new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("KFB_ANIM_MODE=" + (on ? animLast[0] : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", on ? "1" : "0", on ? "开" : "关")); } })));
+        if (!"0".equals(HostLink.status(a).get("hasanim"))) {
+            boolean animExp = HostLink.animExperimental(a);
+            add(g, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、跟随手势或固定单手翻页方向", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) { host("KFB_ANIM_MODE=" + ANIM_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", ANIM_V[i], ANIM_L[i])); } })));
         }
+        if (cfg.containsKey("KFB_IMG")) {
+            add(g, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_IMG", on ? "25" : "0", on ? "开" : "关")); } })));
+        }
+        add(g, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_NEWWIN", on ? "1" : "0", on ? "开" : "关")); } })));
         LinearLayout fg = group(c, "字体与单应用优化");
         float fs = AppFont.user(a);
         int fi = 0;
@@ -287,9 +307,10 @@ final class BlocksSettings {
                                 host("KFB_ROTATE=" + ROTATE_V[i]);
                                 UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[i], ROTATE_L[i]));
                             } }).show();
-                        dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
                             @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
                         });
+                        else rotStep[0].set(curRot[0]);
                     } else {
                         curRot[0] = i;
                         host("KFB_ROTATE=" + ROTATE_V[i]);
@@ -316,9 +337,10 @@ final class BlocksSettings {
                                         host("KFB_ROTATE=" + ROTATE_V[target]);
                                         UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[target], ROTATE_L[target]));
                                     } }).show();
-                                dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                                if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
                                     @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
                                 });
+                                else rotStep[0].set(curRot[0]);
                             } else {
                                 curRot[0] = which;
                                 host("KFB_ROTATE=" + ROTATE_V[which]);
@@ -417,6 +439,13 @@ final class BlocksSettings {
             c.addView(new TaskCards.Update(a, false), Blocks.gap(a, 10));
             add(op, Blocks.navRow(a, "检查系统更新", "有新版本优先下载增量补丁", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.fullUpdateDialog(); } }));
+            add(op, Blocks.navRow(a, "更新通道", "当前：" + SysUpdate.CH_L[SysUpdate.channelIndex()], new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    SysUpdate.chooseChannel(a, new Runnable() {
+                        @Override public void run() { if (h.current() == BlocksHome.S_POWER) { h.invalidate(BlocksHome.S_POWER); h.show(BlocksHome.S_POWER); a.changed(); } }
+                    });
+                } }));
+            backupRows(op, BlocksHome.S_POWER);
             add(op, Blocks.navRow(a, "阅读统计", "查看电量、阅读时长与多设备同步", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); } }));
             add(op, Blocks.navRow(a, "问题反馈", "遇到卡顿或报错可一键附日志反馈", new View.OnClickListener() {
@@ -428,16 +457,22 @@ final class BlocksSettings {
             add(t, Blocks.row(a, "制式", "12 / 24 小时制", new Blocks.Stepper(a, TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) {
                     host("TIME_12_24=" + TIME_V[i]);
-                    prefs.edit().putBoolean("clock12", i == 2).apply();
+                    if (i == 0) prefs.edit().remove("clock12").apply();
+                    else prefs.edit().putBoolean("clock12", i == 2).apply();
                     a.refreshStatusNow();
                     UiMode.guide(a, "时间制式已设为「" + TIME_L[i] + "」并立即生效");
                 } })));
             java.util.TimeZone tz = java.util.TimeZone.getDefault();
             int off = tz.getOffset(System.currentTimeMillis()) / 60000;
-            add(t, Blocks.row(a, "时区", "Time zone", Ui.text(a, "GMT" + (off >= 0 ? "+" : "-") + Math.abs(off) / 60 + (off % 60 != 0 ? ":" + Math.abs(off % 60) : "") + "（跟随 Kindle）", 15, false)));
+            add(t, Blocks.row(a, "时区", "Time zone", new Blocks.Stepper(a, HomeActivity.TZ_L, idx(HomeActivity.TZ_V, cfg.get("TZ_OVERRIDE"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    host("TZ_OVERRIDE=" + HomeActivity.TZ_V[i]);
+                    UiMode.guide(a, "时区已设为「" + HomeActivity.TZ_L[i] + "」并立即生效");
+                } })));
+            add(t, Blocks.row(a, "现在是", "System zone", Ui.text(a, "GMT" + (off >= 0 ? "+" : "-") + Math.abs(off) / 60 + (off % 60 != 0 ? ":" + Math.abs(off % 60) : "") + "（" + tz.getID() + "）", 15, false)));
             java.util.Calendar cal = java.util.Calendar.getInstance();
             add(t, Blocks.row(a, "日期", "Date", Ui.text(a, cal.get(java.util.Calendar.YEAR) + " 年 " + (cal.get(java.util.Calendar.MONTH) + 1) + " 月 " + cal.get(java.util.Calendar.DAY_OF_MONTH) + " 日", 15, false)));
-            TextView note = Ui.text(a, "日期、时间和时区跟 Kindle 同步（Kindle 联网自动对时）。要改请回到 Kindle 的“设置／设备选项／设备时间”。", 12, false);
+            TextView note = Ui.text(a, "日期和时间跟 Kindle 同步（Kindle 联网自动对时）。时区默认也跟 Kindle；Kindle 没登录、显示成 UTC 时，在上面手动选一个。", 12, false);
             note.setPadding(dp(12), dp(6), dp(12), dp(10));
             add(t, note);
         }
@@ -529,6 +564,21 @@ final class BlocksSettings {
         return shell("Network / transfer", "网络与传书", c);
     }
 
+    /**
+     * 更新前备份：方式（设置、阅读进度和书 / 只备份设置和阅读进度 / 不备份）和“已备份的数据”（看有哪些、多大、哪天做的，可以删）。
+     * 以前方块风格里没有这两项（只在经典设置“设备与更新”里，方块的“备份、日志与恢复/卸载”才绕得进去）：用户（PW6 1.81）说备份关不掉、
+     * 也看不到备份了什么。小白和资深模式的“系统”页都放一份。
+     */
+    private void backupRows(LinearLayout g, final int page) {
+        final String[] cur = { BackupActivity.MODE_L[BackupActivity.mode()] };
+        add(g, Blocks.navRow(a, "更新前备份", "当前：" + cur[0] + (BackupActivity.off() ? "（更新出问题无法恢复）" : "") + "。点这里改成不备份 / 只备份设置", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                BackupActivity.choose(a, new Runnable() { @Override public void run() { if (h.current() == page) { h.invalidate(page); h.show(page); a.changed(); } } });
+            } }));
+        add(g, Blocks.navRow(a, "已备份的数据", "看以前更新时做的备份有多大、哪天做的，不要的可以删", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.startActivity(new Intent(a, BackupActivity.class)); a.overridePendingTransition(0, 0); } }));
+    }
+
     private String quickNames() {
         StringBuilder sb = new StringBuilder();
         int n = 0;
@@ -606,6 +656,7 @@ final class BlocksSettings {
         String[][] rows = {
             { "系统与性能", "Wi-Fi 省电 · 低内存策略 · Kindle 界面 · 应用预编译" },
             { "检查系统更新", "有新版本优先下载增量补丁" },
+            { "更新通道", "当前：" + SysUpdate.CH_L[SysUpdate.channelIndex()] },
             { "阅读统计", "电量、阅读时长与多设备同步" },
             { "问题反馈", "连同系统日志一起上传" },
             { "备份、日志与恢复/卸载", "绑定账号 · 导出日志 · 恢复默认 · 卸载 VeraDroid" } };
@@ -615,12 +666,16 @@ final class BlocksSettings {
                 switch (k) {
                 case 0: HostSettingsActivity.open(a, "system"); break;
                 case 1: a.fullUpdateDialog(); break;
-                case 2: a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); break;
-                case 3: a.feedbackDialog(); break;
+                case 2: SysUpdate.chooseChannel(a, new Runnable() {
+                    @Override public void run() { if (h.current() == BlocksHome.S_ABOUT) { h.invalidate(BlocksHome.S_ABOUT); h.show(BlocksHome.S_ABOUT); a.changed(); } }
+                }); break;
+                case 3: a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); break;
+                case 4: a.feedbackDialog(); break;
                 default: h.openCat(5); break;
                 }
             } }));
         }
+        backupRows(m, BlocksHome.S_ABOUT);
         return shell("System / maintenance", "系统与维护", c);
     }
 
@@ -756,8 +811,11 @@ final class BlocksSettings {
         String raw = prefs.getString("blk_quick", "");
         List<String> valid = new ArrayList<String>();
         boolean dirty = false;
+        // The app list loads asynchronously: before it is there every package looks "uninstalled" and the saved list used to be wiped.
+        boolean loaded = !a.appList().isEmpty();
         for (String s : raw.split(",")) {
             if (s.length() == 0) continue;
+            if (!loaded) { if (!valid.contains(s)) valid.add(s); continue; }
             if (a.findApp(s) != null && !valid.contains(s)) valid.add(s);
             else dirty = true;
         }

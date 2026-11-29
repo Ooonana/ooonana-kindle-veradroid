@@ -47,6 +47,7 @@ final class Books {
         int dot = n.lastIndexOf('.');
         i.title = dot > 0 ? n.substring(0, dot) : n;
         String ext = dot > 0 ? n.substring(dot + 1).toLowerCase(Locale.US) : "";
+        if (Mobi.isMobi(n)) { String t = Mobi.title(f); if (t != null && t.trim().length() > 0) i.title = t.trim(); return i; }
         if (!"epub".equals(ext)) return i;
         ZipFile z = null;
         try {
@@ -128,6 +129,19 @@ final class Books {
         String n = f.getName().toLowerCase(Locale.US);
         try {
             if (n.endsWith(".pdf")) return pdfCover(f, tw, th);
+            if (Mobi.isMobi(n)) {
+                byte[] data = Mobi.cover(f, 8 * 1024 * 1024);
+                if (data == null) return null;
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                int sample = 1;
+                while (bounds.outWidth / sample > tw * 2 || bounds.outHeight / sample > th * 2) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                Bitmap src = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+                return src == null ? null : fit(src, tw, th);
+            }
             if (!n.endsWith(".epub")) return null;
             ZipFile z = new ZipFile(f);
             try {

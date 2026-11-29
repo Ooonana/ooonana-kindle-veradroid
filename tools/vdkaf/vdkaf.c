@@ -43,23 +43,36 @@ int main(void)
     LIPC *h = NULL;
     int i;
     struct sigaction sa;
+    sigset_t mask, old;
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal;
+    sa.sa_flags = 0;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
 
     /* the framework may still be letting go of the name: retry for a few seconds */
     for (i = 0; i < 20 && !stop; i++) {
         h = LipcOpenEx("com.lab126.kaf", &code);
-        if (h) break;
+        if (h || stop) break;
         usleep(500000);
     }
+    if (stop) {
+        if (h) LipcClose(h);
+        return 0;
+    }
     if (!h) { fprintf(stderr, "vdkaf: cannot open com.lab126.kaf (code %d)\n", code); return 1; }
+
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
+    sigprocmask(SIG_BLOCK, &mask, &old);
+
+    if (stop) { LipcClose(h); return 0; }
     code = LipcRegisterIntProperty(h, "frameworkStarted", get_started, NULL, NULL);
     if (code != 0) { fprintf(stderr, "vdkaf: cannot register frameworkStarted (code %d)\n", code); LipcClose(h); return 1; }
     fprintf(stderr, "vdkaf: publishing com.lab126.kaf frameworkStarted=1\n");
-    while (!stop) pause();
+    while (!stop) sigsuspend(&old);
     LipcClose(h);
     return 0;
 }

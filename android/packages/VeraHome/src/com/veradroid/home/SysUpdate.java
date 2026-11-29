@@ -49,6 +49,8 @@ final class SysUpdate {
     private static final String VD = "/mnt/base-us/veradroid";
     static final String[] MODE_L = { "自动安装", "只提醒", "关闭" };
     static final String[] MODE_V = { "1", "notify", "0" };
+    static final String[] CH_L = { "正式版（稳定推荐）", "测试版（抢先体验）" };
+    static final String[] CH_V = { "stable", "beta" };
     private static final java.util.concurrent.atomic.AtomicBoolean BUSY = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private SysUpdate() { }
@@ -100,8 +102,27 @@ final class SysUpdate {
         }
     }
 
-    private static String metaUrl(Context ctx, String line) {
+    /** 更新通道：从宿主 /dev/kfb/settings 读 UPDATE_CHANNEL，仅 "beta" 返回 "beta"，其余返回 "stable"。 */
+    static String channel() {
+        String v = HostLink.kv(HostLink.KFB + "settings").get("UPDATE_CHANNEL");
+        return "beta".equals(v != null ? v.trim() : "") ? "beta" : "stable";
+    }
+
+    static boolean isBeta() {
+        return "beta".equals(channel());
+    }
+
+    static int channelIndex() {
+        return isBeta() ? 1 : 0;
+    }
+
+    private static String metaUrl(Context ctx, String line, boolean beta) {
         long t = System.currentTimeMillis() / 1000;
+        if (beta) {
+            if ("legacy".equals(line)) return appendAuth(base() + "/static/bootstrap-legacy-beta.json?t=" + t, ctx);
+            if ("k49".equals(line)) return appendAuth(base() + "/static/bootstrap-k49-beta.json?t=" + t, ctx);
+            return appendAuth(base() + "/api/bootstrap?channel=beta&t=" + t, ctx);
+        }
         if ("legacy".equals(line)) return appendAuth(base() + "/static/bootstrap-legacy.json?t=" + t, ctx);
         if ("k49".equals(line)) return appendAuth(base() + "/static/bootstrap-k49.json?t=" + t, ctx);
         return appendAuth(base() + "/api/bootstrap?t=" + t, ctx);
@@ -153,18 +174,21 @@ final class SysUpdate {
 
     static final class Info {
         String current, latest, line, error, bindError;
+        boolean beta;
         List<JSONObject> entries;   // null = 服务器还没有 /api/changelog 或读不到
     }
 
     /** 后台线程：仅查最新系统版本号（不拉 changelog），供 WebAdmin.updateInfo() 复用一致的 imageclass + 内核线路逻辑。 */
     static String latestVersion(Context ctx) {
         String icJson = null, famJson = null;
+        boolean beta = isBeta();
         String ic = st("imageclass");
         if (ic.matches("[A-Za-z0-9_-]{1,32}")) {
-            try { icJson = get(ctx, appendAuth(base() + "/static/bootstrap-" + ic + ".json?t=" + System.currentTimeMillis() / 1000, ctx)); }
+            String suffix = beta ? "-beta.json?t=" : ".json?t=";
+            try { icJson = get(ctx, appendAuth(base() + "/static/bootstrap-" + ic + suffix + System.currentTimeMillis() / 1000, ctx)); }
             catch (Throwable ignored) { }
         }
-        try { famJson = get(ctx, metaUrl(ctx, line())); }
+        try { famJson = get(ctx, metaUrl(ctx, line(), beta)); }
         catch (Throwable ignored) { }
         String icVer = "", famVer = "";
         if (icJson != null) try { icVer = new JSONObject(icJson).optString("version", ""); } catch (Throwable ignored) { }
@@ -178,16 +202,18 @@ final class SysUpdate {
         Info i = new Info();
         i.current = current();
         i.line = line();
+        i.beta = isBeta();
         try {
             String icJson = null, famJson = null;
             BindGate.BindRequiredException bindReq = null;
             String ic = st("imageclass");
             if (ic.matches("[A-Za-z0-9_-]{1,32}")) {
-                try { icJson = get(ctx, appendAuth(base() + "/static/bootstrap-" + ic + ".json?t=" + System.currentTimeMillis() / 1000, ctx)); }
+                String suffix = i.beta ? "-beta.json?t=" : ".json?t=";
+                try { icJson = get(ctx, appendAuth(base() + "/static/bootstrap-" + ic + suffix + System.currentTimeMillis() / 1000, ctx)); }
                 catch (BindGate.BindRequiredException be) { bindReq = be; }
                 catch (Throwable ignored) { }
             }
-            try { famJson = get(ctx, metaUrl(ctx, i.line)); }
+            try { famJson = get(ctx, metaUrl(ctx, i.line, i.beta)); }
             catch (BindGate.BindRequiredException be) { bindReq = be; }
             catch (Throwable ignored) { }
             String icVer = "", famVer = "";
@@ -223,6 +249,7 @@ final class SysUpdate {
 
     /** “检查系统更新”：查完再弹对话框（有新版本：更新内容 + 更新 / 以后再说；没有：说一声）。 */
     static void check(final Activity a) {
+        HostLink.init(a);
         if (running()) { progress(a, null); return; }   // 已经在更新：不再查一遍、不再开第二个安装器，直接看进度
         if (!BindGate.ensureBound(a, "系统更新", BindGate.OTA_REASON_TEXT, new Runnable() {
             @Override public void run() { check(a); }
@@ -252,6 +279,7 @@ final class SysUpdate {
 
     /** 自动更新选了“只提醒”、宿主发现了新版本：回到桌面时弹一次（同一个版本点过“以后再说”就不再弹）。 */
     static void maybeNotify(final Activity a) {
+        HostLink.init(a);
         final String v = st("update_available"), cur = current();
         if (v.length() == 0 || cur == null || !newer(v, cur) || !"notify".equals(st("autoupdate"))) return;
         final SharedPreferences p = Store.prefs(a, "home");
@@ -312,16 +340,18 @@ final class SysUpdate {
             @Override public void onGlobalLayout() { label.run(); }
         });
         new VeraDialog.Builder(a)
-            .title("新版本 " + i.latest)
+            .title((i.beta ? "测试版 " : "新版本 ") + i.latest)
             .message((i.current == null ? "这次更新的内容：" : "现在是 " + i.current + "。这次更新的内容：") + (BackupActivity.off() ? "\n（更新前备份已关闭，更新出问题时无法恢复）" : ""))
             .view(wrap)
             .negative("以后再说", new Runnable() { @Override public void run() {
                 Store.prefs(a, "home").edit().putString("sysupdate_later", i.latest).apply();
             } })
             .positive("更新", new Runnable() { @Override public void run() {
+                HostLink.init(a);
                 if (!BindGate.ensureBound(a, "系统更新", BindGate.OTA_REASON_TEXT, new Runnable() {
                     @Override public void run() {
                         if (a.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && a.isDestroyed())) return;
+                        HostLink.init(a);
                         HostLink.cmd("fullupdate");
                         progress(a, i.latest);
                     }
@@ -348,7 +378,32 @@ final class SysUpdate {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(text(a, (latest == null ? "系统更新" : "更新到 " + latest) + "：先在后台下载和核对（网速慢时要十几分钟，这期间可以照常用），"
             + "都好了才退出 Android 安装，装完自动回来。关掉这个窗口不影响更新，进度也可以在 设置 → 设备与关于 里看。", 15, false, 0));
-        box.addView(new TaskCards.Update(a, false), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final TextView waitHint = text(a, "正在通知宿主开始更新，请稍候…", 15, true, 12);
+        box.addView(waitHint);
+        final long minTimeSec = latest != null ? System.currentTimeMillis() / 1000L : 0L;
+        final TaskCards.Update card = new TaskCards.Update(a, false, minTimeSec);
+        box.addView(card, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final Handler h = new Handler(Looper.getMainLooper());
+        final long startAt = android.os.SystemClock.uptimeMillis();
+        final Runnable check = new Runnable() {
+            @Override public void run() {
+                if (card.getVisibility() == View.VISIBLE) {
+                    waitHint.setVisibility(View.GONE);
+                    return;
+                }
+                if (android.os.SystemClock.uptimeMillis() - startAt >= 15000L) {
+                    waitHint.setText("超过 15 秒未收到宿主响应：请尝试重启 VeraDroid 或检查网络连接后再试。");
+                    waitHint.setVisibility(View.VISIBLE);
+                    h.postDelayed(this, 1000L);
+                    return;
+                }
+                h.postDelayed(this, 500L);
+            }
+        };
+        box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { h.post(check); }
+            @Override public void onViewDetachedFromWindow(View v) { h.removeCallbacksAndMessages(null); }
+        });
         new VeraDialog.Builder(a).title("正在更新").view(box).positive("在后台继续", null).show();
     }
 
@@ -384,5 +439,37 @@ final class SysUpdate {
                 }
             } });
         } }, "sysupdate-mode").start();
+    }
+
+    /** 切换更新通道（stable / beta）：通过管理请求 updatechannel 持久化写入宿主配置并同步 $VD/channel。 */
+    static void setChannel(final Activity a, final String ch, final View.OnClickListener done) {
+        final String val = "beta".equals(ch) ? "beta" : "stable";
+        final String label = "beta".equals(val) ? CH_L[1] : CH_L[0];
+        new Thread(new Runnable() { @Override public void run() {
+            byte[] r = HostReq.run(a, "updatechannel", val, null, 15000);
+            final boolean ok = r != null && new String(r).contains("ok=1");
+            new Handler(Looper.getMainLooper()).post(new Runnable() { @Override public void run() {
+                VeraToast.show(a.getApplicationContext(), ok ? "更新通道：" + label : "没能切换更新通道（宿主没有回应）");
+                HostLink.cmd("status");
+                if (done != null) {
+                    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                        @Override public void run() { if (!a.isFinishing()) done.onClick(null); }
+                    }, 800);
+                }
+            } });
+        } }, "sysupdate-channel").start();
+    }
+
+    /** 弹出双选项对话框切换更新通道，切换完成后回调 done 刷新当前设置页。 */
+    static void chooseChannel(final Activity a, final Runnable done) {
+        new VeraDialog.Builder(a).title("更新通道")
+            .message("正式版经过完整验证，适合日常稳定使用；测试版可抢先体验新功能与修复。")
+            .items(CH_L, new VeraDialog.OnPick() {
+                @Override public void onPick(int which) {
+                    setChannel(a, CH_V[which], done == null ? null : new View.OnClickListener() {
+                        @Override public void onClick(View x) { done.run(); }
+                    });
+                }
+            }).selected(channelIndex()).negative("取消", null).show();
     }
 }

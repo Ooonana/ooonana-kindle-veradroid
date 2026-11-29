@@ -34,6 +34,8 @@ diag_save() {
     # 启动失败的原因（书库 / KUAL 每点一次记一行，vd_notice 的原因）和停止时的自检
     tail -c 65536 /mnt/base-us/veradroid/logs/start.log > $d/start.log 2>/dev/null
     tail -c 32768 $VD/last-stop.log > $d/last-stop.log 2>/dev/null
+    # 电量记录（energy.sh：最多每 10 分钟一行 时间 / 电量 / 充电 / 状态）：“待机掉电快”的诊断包里一直没有它。只取最后 64 KB
+    tail -c 65536 $SYS/battery.log > $d/battery.log 2>/dev/null
     ls -la $VD/apps $VD/update 2>/dev/null > $d/kindle-apps-folder.txt
     # Full host-side picture, not a 300-line tail.
     dmesg > $d/kindle-dmesg.txt 2>/dev/null
@@ -126,7 +128,10 @@ diag_save() {
 do_exit() {
     touch $W/exit.ack 2>/dev/null       # action.sh exit_send：命令监听接到了
     # 同一时间只做一次（命令监听晚到的 exit 和 action.sh 的后备 --exit 可能都来）：锁里记着 pid，那个进程还在就不做
-    read -r de_me _ < /proc/self/stat
+    de_me=
+    [ -r /proc/self/stat ] && read -r de_me _ < /proc/self/stat
+    [ -n "$de_me" ] || de_me=$(sh -c 'echo $PPID' 2>/dev/null)
+    [ -n "$de_me" ] || de_me=$$
     if ! mkdir $W/exiting 2>/dev/null; then
         de_p=$(cat $W/exiting/pid 2>/dev/null)
         if [ -n "$de_p" ] && [ "$de_p" != "$de_me" ] && grep -q "veradroid.sh" /proc/$de_p/cmdline 2>/dev/null; then t "return to kindle already in progress (pid $de_p)"; exit 0; fi
@@ -143,9 +148,27 @@ do_exit() {
             cpu_gov_restore 2>/dev/null || true   # android_freeze 切到 powersave 是给屏保用的；回到 Kindle 界面要恢复原来的调速器
             input_release
             wifi_ps_restore 2>/dev/null || true   # 回到 Kindle：Wi-Fi 省电交还 Kindle（WIFI_PS=off / auto 临时关掉的）
-            type sleep_watch_stop >/dev/null 2>&1 && sleep_watch_stop
-            type usb_watch_stop >/dev/null 2>&1 && usb_watch_stop   # 回到 Kindle：插线由 Kindle 自己处理
-            for f in sleep lipc guard watchdog; do kill $(cat $W/$f.pid 2>/dev/null) 2>/dev/null; done
+            # 收集自身及祖先 PID：通过备用通道由 watchdog 自身调 do_exit() 时不能误杀自己（否则跳过 framework_start 导致 Kindle UI 卡死）
+            de_anc=" $de_me "
+            _ap=$de_me; _ai=0
+            while [ $_ai -lt 16 ]; do
+                _ap=$(awk '$1=="PPid:"{print $2; exit}' /proc/$_ap/status 2>/dev/null)
+                case "$_ap" in ''|0|1|*[!0-9]*) break ;; esac
+                de_anc="$de_anc$_ap "
+                _ai=$((_ai + 1))
+            done
+            _de_skip=; de_k=$(cat $W/sleep.pid 2>/dev/null)
+            [ -n "$de_k" ] && case "$de_anc" in *" $de_k "*) _de_skip=1 ;; esac
+            [ -n "$_de_skip" ] || { type sleep_watch_stop >/dev/null 2>&1 && sleep_watch_stop; }
+            _de_skip=; de_k=$(cat $W/usb.pid 2>/dev/null)
+            [ -n "$de_k" ] && case "$de_anc" in *" $de_k "*) _de_skip=1 ;; esac
+            [ -n "$_de_skip" ] || { type usb_watch_stop >/dev/null 2>&1 && usb_watch_stop; }   # 回到 Kindle：插线由 Kindle 自己处理
+            for f in sleep lipc guard watchdog; do
+                de_k=$(cat $W/$f.pid 2>/dev/null)
+                case "$de_k" in ''|*[!0-9]*) continue ;; esac
+                case "$de_anc" in *" $de_k "*) continue ;; esac
+                kill "$de_k" 2>/dev/null
+            done
             framework_start
             userstore_check freeze
             t "frozen, kindle ui back"
@@ -213,14 +236,55 @@ helpers_supervise() {
                 # 容器里的 /dev/input/event0、event1 是开机时绑进去的；Android 的 EventHub 在旧设备挂断时把它们删了，
                 # 只有目录里出现新文件（inotify）才会再打开。按新设备的设备号在容器的 /dev/input 里建两个新节点
                 ci=/proc/$(cat $W/pid 2>/dev/null)/root/dev/input   # 容器自己的 /dev（挂载命名空间里的 tmpfs），宿主的 $R/dev 看不到
-                rm -f $ci/event1[0-9] 2>/dev/null
-                k=0; for d in $KFB_TOUCH $KFB_KEYS_VIRT; do
+                # 只删上次重启时我们自己建的那几个（记在 $W/input.nodes）：event10–15 也是蓝牙键盘 / 翻页器的节点（bt.sh），
+                # 以前 rm event1[0-9] 会把它们一起删掉，触摸前端一重启蓝牙翻页器就失灵。新节点从 event20 起找没人用的名字。
+                for e in $(cat $W/input.nodes 2>/dev/null); do case "$e" in event2[0-9]|event3[0-9]) rm -f "$ci/$e" 2>/dev/null ;; esac; done
+                : > $W/input.nodes
+                j=20; for d in $KFB_TOUCH $KFB_KEYS_VIRT; do
                     dn=$(cat /sys/class/input/${d##*/}/dev 2>/dev/null)
-                    [ -n "$dn" ] && mknod -m 666 $ci/event1$((n * 2 + k)) c ${dn%%:*} ${dn##*:} 2>/dev/null   # 建出来就要是 666：EventHub 收到 inotify 立刻打开，晚一步 chmod 就是 Permission denied
-                    k=$((k + 1))
+                    while [ -e $ci/event$j ] && [ $j -lt 39 ]; do j=$((j + 1)); done
+                    # 建出来就要是 666：EventHub 收到 inotify 立刻打开，晚一步 chmod 就是 Permission denied
+                    [ -n "$dn" ] && mknod -m 666 $ci/event$j c ${dn%%:*} ${dn##*:} 2>/dev/null && echo event$j >> $W/input.nodes
+                    j=$((j + 1))
                 done
-                t "touch front end restarted: $KFB_TOUCH / $KFB_KEYS_VIRT handed to android as $(ls $ci | grep '^event1[0-9]' | tr '\n' ' ')"
+                t "touch front end restarted: $KFB_TOUCH / $KFB_KEYS_VIRT handed to android as $(tr '\n' ' ' < $W/input.nodes)"
             else t "touch front end: restart failed"; fi
+        fi
+    fi
+    # 蓝牙翻页桥（vdbtkeys）：以前没人看守，也不在 host_oom_protect 里——内存紧时被 OOM / lmk 杀掉，bt.pid 留着、进程没了，
+    # 蓝牙键盘 / 翻页器静默失灵，只能重启 Kindle。有意关掉时 bt_stop 会删 bt.pid，不会被拉起来。每次开机最多 3 次。
+    if [ -f $W/bt.pid ] && ! alive $W/bt.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && type bt_late_start >/dev/null 2>&1; then
+        n=$(cat $W/bt.restarts 2>/dev/null || echo 0)
+        if [ "$n" -lt 3 ]; then
+            echo $((n + 1)) > $W/bt.restarts
+            t "bluetooth key bridge (pid $(cat $W/bt.pid)) gone, restarting it ($((n + 1))/3); last log: $(tail -n 2 $W/bt.log 2>/dev/null | tr '\n' ' ')"
+            ( bt_late_start ) </dev/null >>${LOG:-/dev/null} 2>&1 &
+        fi
+    fi
+    # KINDLE_UI=stop 期间 vdkaf 顶替 com.lab126.kaf：异常退出后电源键会永久失灵，立即拉起
+    if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && type vdkaf_start >/dev/null 2>&1; then
+        n=$(cat $W/vdkaf.restarts 2>/dev/null || echo 0)
+        if [ "$n" -lt 5 ]; then
+            echo $((n + 1)) > $W/vdkaf.restarts
+            t "fw: vdkaf (pid $(cat $W/vdkaf.pid)) gone, restarting it ($((n + 1))/5)"
+            vdkaf_start
+            host_oom_protect
+        fi
+    fi
+    # vdmemd 异常退出（如被 OOM 杀掉）：兜底向所有残留 T 态容器进程发 SIGCONT 防止永久卡死，并拉起 vdmemd
+    if [ "${VDMEMD:-1}" != 0 ] && [ -x "$VD/bin/vdmemd" ] && [ -f $W/vdmemd.pid ] && ! alive $W/vdmemd.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ]; then
+        if [ ! -f $W/saver_frozen ] && [ ! -f $W/idlefz ]; then
+            for _vp in $(ns_pids 2>/dev/null); do
+                case "$(sed 's/.*) //' /proc/$_vp/stat 2>/dev/null)" in T*) kill -CONT "$_vp" 2>/dev/null ;; esac
+            done
+        fi
+        n=$(cat $W/vdmemd.restarts 2>/dev/null || echo 0)
+        if [ "$n" -lt 5 ]; then
+            echo $((n + 1)) > $W/vdmemd.restarts
+            t "vdmemd (pid $(cat $W/vdmemd.pid)) gone, thawed stopped apps and restarting ($((n + 1))/5)"
+            ( cd / && exec env VDMEMD_FREEZE="${VDMEMD_FREEZE:-1}" VDMEMD_PARASITE="${VDMEMD_PARASITE:-1}" VDMEMD_EXCLUDE="${VDMEMD_EXCLUDE:-}" IDLE_FREEZE_EXCLUDE="${IDLE_FREEZE_EXCLUDE:-}" "$VD/bin/vdmemd" -w "$W" -x "$X" ) </dev/null >>$W/vdmemd.log 2>&1 &
+            echo $! > "$W/vdmemd.pid"
+            host_oom_protect
         fi
     fi
 }
@@ -265,27 +329,74 @@ bat_poke_tick() {
 # 都很小（合计几 MB），给 -800。启动 / 解冻时（start_helpers）和看门狗每一轮各做一次。HOST_OOM_ADJ= 空 关掉。
 host_oom_protect() {
     [ -n "${HOST_OOM_ADJ--800}" ] || return 0
-    for ho_n in cmd watchdog guard sleep input epd slirp vdkaf shutw; do
+    for ho_n in cmd watchdog guard sleep input epd slirp vdkaf shutw bt usb vdmemd; do
         ho_p=$(cat $W/$ho_n.pid 2>/dev/null)
         case "$ho_p" in ''|*[!0-9]*) continue ;; esac
         [ "$(cat /proc/$ho_p/oom_score_adj 2>/dev/null)" = "${HOST_OOM_ADJ--800}" ] || echo "${HOST_OOM_ADJ--800}" > /proc/$ho_p/oom_score_adj 2>/dev/null
     done
     return 0
 }
+# system_server 重启以后 ActivityManager 到 systemReady 才把它挑的原厂大屏档写给 lmkd（PW4 实测重启后 +72 s，另一台 4 分钟内），
+# 上面 +20 s 那一次早于它、会被盖掉（GitHub #28/#42）。在重启后 +90 / +180 / +260 s 再补三次；Android 换了 / 又重启了就不补，
+# 冻着（屏保）时跳过（AM 也冻着，解冻后下面的定时补发会补）。只是后台 sleep，不设闹钟、不拿唤醒锁，不会把 Kindle 从休眠里叫醒。
+lmk_restart_steps() { # 重启后的 system_server pid
+    read -r lrs_0 _ < /proc/uptime; lrs_0=${lrs_0%%.*}; lrs_0=$((lrs_0 - 20))   # 发现重启后先 sleep 20 了
+    for lrs_t in 90 180 260; do
+        read -r lrs_n _ < /proc/uptime; lrs_n=${lrs_n%%.*}
+        [ $((lrs_0 + lrs_t - lrs_n)) -le 0 ] || sleep $((lrs_0 + lrs_t - lrs_n))
+        [ "$(cat $W/ss.pid 2>/dev/null)" = "$1" ] && kill -0 "$P" 2>/dev/null || return 0
+        [ -f $W/frozen ] || [ -f $W/saver_frozen ] || lmk_tune
+    done
+}
+# cmd_listen 在独立进程中写盘 $SYS/settings.conf，watchdog 按 mtime 检测变化并仅在变更时重载，
+# 避免 wifi_ps_tick / net_watch_tick 等继续沿用开机时的旧环境变量。
+wd_settings_sync() {
+    [ -n "$SYS" ] || return 0
+    _wm=
+    if [ -f "$SYS/settings.conf" ]; then
+        _wm=$(stat -c %Y "$SYS/settings.conf" 2>/dev/null || stat -f %m "$SYS/settings.conf" 2>/dev/null)
+    fi
+    if [ "$_wm" != "$wd_conf_mt" ]; then
+        wd_conf_mt=$_wm
+        type settings_load >/dev/null 2>&1 && settings_load
+    fi
+}
 watchdog() {
     # PERF: poll every 60s while frozen to cut host wakeups. FIFO cmd.sh still handles UI.
     # MEM: re-apply kernel LMK each tick (lab126 can reset minfree).
+    # 定时补发 lmkd 门槛（下面）只在：小内存、没有内核 LMK（只有 lmkd）、门槛不是原厂（LMK_MINFREE）
+    wd_lmkd=; [ ! -f "${LMK_SYS:-/sys/module/lowmemorykiller/parameters}/minfree" ] && lowmem_ram 2>/dev/null && type lmk_send >/dev/null 2>&1 && lmk_targets >/dev/null 2>&1 && wd_lmkd=1
+    read -r wd_lmk_t _ < /proc/uptime; wd_lmk_t=${wd_lmk_t%%.*}
+    wd_conf_mt=
+    [ -n "$SYS" ] && [ -f "$SYS/settings.conf" ] && wd_conf_mt=$(stat -c %Y "$SYS/settings.conf" 2>/dev/null || stat -f %m "$SYS/settings.conf" 2>/dev/null)
     wd_tick=0
     while :; do
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then sleep_for=60; else sleep_for=20; fi
         sleep $sleep_for
         kill -0 $P 2>/dev/null || { t "system exited"; log_release; sh $VD/boot/stop.sh >/dev/null 2>&1; break; }
         wd_tick=$((wd_tick + 1))
+        wd_settings_sync
         lmk_kernel_tune 2>/dev/null || true
         if [ $((wd_tick % 3)) -eq 1 ] || [ $sleep_for -ge 60 ]; then
             host_oom_protect
             var_guard; pm_pending_guard
             log_cap $W/epd.log 262144; log_cap $W/input.log 131072; log_cap $W/input.err 65536
+        fi
+        if [ ! -f $W/frozen ] && [ ! -f $W/restarting ]; then
+            if [ -f $W/sleep.pid ] && ! alive $W/sleep.pid && type sleep_watch >/dev/null 2>&1; then
+                t "sleep watch (pid $(cat $W/sleep.pid 2>/dev/null)) gone, restarting it"
+                sleep_watch &
+                echo $! > $W/sleep.pid
+                host_oom_protect
+            fi
+            if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && type vdkaf_start >/dev/null 2>&1; then
+                t "fw: vdkaf gone, restarting it"
+                vdkaf_start
+                host_oom_protect
+            fi
+            if [ ! -f $W/splash.on ] && { [ -f $W/saver_frozen ] || [ -f $W/saver_nofreeze ] || [ -f $X/ctl/sleep ]; } && type sleep_state >/dev/null 2>&1 && [ "$(sleep_state)" = active ]; then
+                sleep_reconcile
+            fi
         fi
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
             # 命令监听没了（FIFO 建不起来、被杀）：桌面的“返回 Kindle”、设置、手势全都没反应，只能重启 Kindle。重新起一个。
@@ -298,9 +409,22 @@ watchdog() {
             # system_server 重启（Watchdog 杀掉后软重启）以后 ActivityManager 会把 lmkd 的门槛写回原厂的大屏手机档，
             # 512 MB 机型上前台的微信读书又会被反复杀掉（用户诊断）。pid 变了就重新设一次。
             ss=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+            if [ -n "$ss" ]; then
+                case "$(sed 's/.*) //' /proc/$ss/stat 2>/dev/null)" in
+                    T*) t "watchdog: system_server ($ss) stuck in T state while unfrozen, sending SIGCONT"; kill -CONT $(ns_pids 2>/dev/null) 2>/dev/null ;;
+                esac
+            fi
             if [ -n "$ss" ] && [ "$ss" != "$(cat $W/ss.pid 2>/dev/null)" ]; then
-                [ -f $W/ss.pid ] && [ -f $W/booted ] && { t "system_server restarted ($(cat $W/ss.pid) -> $ss): re-tuning lmkd"; ( sleep 20; lmk_tune; i=0; while [ $i -lt 30 ] && [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" != 1 ]; do sleep 5; i=$((i+1)); done; trust_unlock ) </dev/null >>$LOG 2>&1 & }
-                echo "$ss" > $W/ss.pid
+                [ -f $W/ss.pid ] && [ -f $W/booted ] && { t "system_server restarted ($(cat $W/ss.pid) -> $ss): re-tuning lmkd"; ( sleep 20; lmk_tune; i=0; while [ $i -lt 30 ] && [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" != 1 ]; do sleep 5; i=$((i+1)); done; trust_unlock; lmk_restart_steps "$ss" ) </dev/null >>$LOG 2>&1 & }
+                { [ -f $W/booted ] || [ ! -f $W/ss.pid ]; } && echo "$ss" > $W/ss.pid   # a restart seen before booted is retried on the next tick (GitHub #42)
+            fi
+            # 兜底：只有 lmkd、没有内核 LMK 的 512 MB 机型（PW4 等 4.1 内核；有内核 LMK 的机型上面每轮的 lmk_kernel_tune 已经在纠正）
+            # 每 5 分钟把门槛再发一次给 lmkd：AM 在配置变化 / 上面几次都没赶上时写回的原厂档最多活 5 分钟（GitHub #28/#31/#42）。
+            # 只在这里（Android 在用、没冻结、开机完成）做：屏保 / 冻结 / 休眠时看门狗本身就不跑这段，不加任何唤醒。
+            # 解冻后第一轮离上次多半已经超过 5 分钟，这里马上就补一次。
+            if [ -n "$wd_lmkd" ] && [ -f $W/booted ]; then
+                read -r wd_up _ < /proc/uptime; wd_up=${wd_up%%.*}
+                [ $((wd_up - wd_lmk_t)) -ge 300 ] && { wd_lmk_t=$wd_up; ( LMK_QUIET=1 lmk_send ) </dev/null >>$LOG 2>&1 & }
             fi
         fi
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { { [ -f $X/home/settings.new ] || [ -f $X/ctl/settings.new ]; } && settings_apply; }
@@ -314,10 +438,21 @@ watchdog() {
         fi
         type bat_log >/dev/null 2>&1 && bat_log
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then BAT_POKE_T=0; else bat_poke_tick; fi
-        type wa_adb_tick >/dev/null 2>&1 && wa_adb_tick     # 无线调试到时间自动关（webadmin.sh）
+        # 无线调试到时间自动关（webadmin.sh）。冻结时跳过，解冻后立刻触发
+        [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || { type wa_adb_tick >/dev/null 2>&1 && wa_adb_tick; }
         # 系统盘快满了就自动扩（storage.sh）。冻结时不做。
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { type st_auto_tick >/dev/null 2>&1 && st_auto_tick; }
+        # 桌面的备用通道（fix/input-display-1126，同 pw6 / k49）：ctl/cmd 没人读时，桌面把用户点的 回 Kindle / 重启 / 关机 / 诊断 写成它自己
+        # 目录里的空文件（$X/home 只有桌面能写，ctl/ 它写不了），这里换成 ctl 里的同名请求，下面照常处理
+        for hr_f in diag stop restart exit; do
+            [ -f $X/home/$hr_f ] && [ ! -L $X/home/$hr_f ] || continue
+            rm -f $X/home/$hr_f; : > $X/ctl/$hr_f; t "desktop request '$hr_f' via the fallback file (command listener did not take it)"
+        done
+        if [ -f $X/home/fullupdate ] && [ ! -L $X/home/fullupdate ]; then
+            rm -f $X/home/fullupdate; : > $X/ctl/fullupdate; t "desktop request 'fullupdate' via the fallback file (command listener did not take it)"
+        fi
         if [ -f $X/ctl/diag ]; then rm -f $X/ctl/diag; ( diag_save; touch $X/ctl/diag.done && chmod 644 $X/ctl/diag.done 2>/dev/null ) </dev/null >>$LOG 2>&1 & fi
+        [ -f $X/ctl/fullupdate ] && { rm -f $X/ctl/fullupdate; type do_fullupdate >/dev/null 2>&1 && do_fullupdate; }
         [ -f $X/ctl/stop ] && { rm -f $X/ctl/stop; do_stop; }
         [ -f $X/ctl/restart ] && { rm -f $X/ctl/restart; do_restart; }
         [ -f $X/ctl/exit ] && { rm -f $X/ctl/exit; do_exit; }

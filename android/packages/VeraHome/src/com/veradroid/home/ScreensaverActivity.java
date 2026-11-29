@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -43,6 +44,8 @@ public class ScreensaverActivity extends Activity {
     private final List<Item> items = new ArrayList<Item>();
     private LinearLayout page, grid;
     private TextView modeText, foundText, pageLabel;
+    private Button transBtn;
+    private boolean transMode;
     /** 三个放图的地方，和宿主写进两个文件夹的“把屏保图片放这里.txt”说的一样。 */
     static final String WHERE =
             "图片（jpg / png / webp / bmp / gif，大小写都行，竖图最好）放在这三个地方都行：\n"
@@ -53,6 +56,7 @@ public class ScreensaverActivity extends Activity {
     private Blocks.Pager pager;
     private int pageNo;
     private String mode, file;   // 当前选择
+    private boolean hasSavedChoice;   // .vd-saver 是否已有显式选择
     private volatile int gen;    // 换页 / 重读时作废还在解码的上一批
 
     static final class Item {
@@ -98,6 +102,20 @@ public class ScreensaverActivity extends Activity {
             @Override public void onClick(View v) { choose("rotate", null); }
         }), weight());
         page.addView(modes);
+        LinearLayout transRow = new LinearLayout(this);
+        transRow.setOrientation(LinearLayout.HORIZONTAL);
+        transRow.setGravity(Gravity.CENTER_VERTICAL);
+        transRow.setPadding(0, dp(8), 0, dp(2));
+        LinearLayout transInfo = new LinearLayout(this);
+        transInfo.setOrientation(LinearLayout.VERTICAL);
+        transInfo.addView(Ui.text(this, "透明息屏", 15, true));
+        transInfo.addView(Ui.text(this, "保留当前阅读页面，叠加透明 PNG 屏保图", 13, false));
+        transRow.addView(transInfo, weight());
+        transBtn = Ui.button(this, "已关闭", 15, false, new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleTrans(); }
+        });
+        transRow.addView(transBtn);
+        page.addView(transRow);
         TextView hint = Ui.text(this, "点一张图：每次休眠都只用这一张。", 15, false);
         hint.setPadding(0, dp(10), 0, dp(4));
         page.addView(hint);
@@ -180,7 +198,8 @@ public class ScreensaverActivity extends Activity {
         File[] l = new File(dir).listFiles();
         if (l == null) return out;
         Arrays.sort(l, new Comparator<File>() { @Override public int compare(File a, File b) { return a.getName().compareToIgnoreCase(b.getName()); } });
-        for (File f : l) if (f.isFile() && isImage(f.getName()) && !f.getName().equalsIgnoreCase("default.png")) out.add(f);
+        boolean skipPlaceholder = VD_DIR.equals(dir);
+        for (File f : l) if (f.isFile() && isImage(f.getName()) && !(skipPlaceholder && f.getName().equalsIgnoreCase("default.png"))) out.add(f);
         return out;
     }
 
@@ -220,7 +239,7 @@ public class ScreensaverActivity extends Activity {
             items.add(it); nVd++;
         }
         elsewhere = elsewhere();
-        if (mode == null) mode = items.size() > 1 ? "rotate" : "kindle";   // 没选过：宿主照旧做法，有用户图就轮换
+        if (!hasSavedChoice) mode = items.size() > 1 ? "rotate" : "kindle";   // 没选过：宿主照旧做法，有用户图就轮换
         foundText.setText(found(nSd, nVd));
         pageNo = 0;
         showMode();
@@ -308,10 +327,30 @@ public class ScreensaverActivity extends Activity {
     }
 
     private void readChoice() {
-        mode = null; file = null;
+        mode = null; file = null; hasSavedChoice = false;
         java.util.Map<String, String> m = HostLink.kv(SEL);
         String md = m.get("mode");
-        if ("kindle".equals(md) || "rotate".equals(md) || "one".equals(md)) { mode = md; file = m.get("file"); }
+        if ("kindle".equals(md) || "rotate".equals(md) || "one".equals(md)) { mode = md; file = m.get("file"); hasSavedChoice = true; }
+        transMode = "1".equals(HostLink.kv(HostLink.KFB + "settings").get("KFB_SAVER_TRANS"));
+        updateTransBtn();
+    }
+
+    private void updateTransBtn() {
+        if (transBtn == null) return;
+        transBtn.setText(transMode ? "已开启" : "已关闭");
+        transBtn.setBackground(Ui.frame(this, transMode));
+        transBtn.setTextColor(transMode ? Color.WHITE : Color.BLACK);
+    }
+
+    private void toggleTrans() {
+        boolean next = !transMode;
+        if (!HostLink.settings("KFB_SAVER_TRANS=" + (next ? "1" : "0") + "\n")) {
+            VeraToast.show(this, "没能保存透明息屏设置");
+            return;
+        }
+        transMode = next;
+        updateTransBtn();
+        VeraToast.show(this, transMode ? "已开启透明息屏（对带透明通道的自定义 PNG 生效）" : "已关闭透明息屏");
     }
 
     private void showMode() {
@@ -335,7 +374,7 @@ public class ScreensaverActivity extends Activity {
             w.close();
             if (!tmp.renameTo(new File(SEL))) throw new java.io.IOException("rename");
             new File(SEL).setReadable(true, false);
-            mode = m; file = f;
+            mode = m; file = f; hasSavedChoice = true;
             if (f != null) urgent = f;   // 宿主画不了原图（webp 之类）时要靠转好的那张：先转它
         } catch (Exception e) {
             VeraToast.show(this, "没能保存选择：" + e.getMessage());
@@ -451,12 +490,17 @@ public class ScreensaverActivity extends Activity {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(f.getPath(), o);
-            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int sw = o.outWidth, sh = o.outHeight;
+            if (sw <= 0 || sh <= 0) return null;
             int s = 1;
-            while (o.outWidth / (s * 2) >= w && o.outHeight / (s * 2) >= h) s *= 2;
+            while (sw / (s * 2) >= w && sh / (s * 2) >= h) s *= 2;
+            while ((long) (sw / s) * (sh / s) > 2_000_000L || sw / s > 2048 || sh / s > 2048) {
+                if (s >= 1024) break;
+                s *= 2;
+            }
             o = new BitmapFactory.Options();
             o.inSampleSize = s;
-            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            o.inPreferredConfig = "png".equals(SaverFormat.sniff(f)) ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
             Bitmap bm = BitmapFactory.decodeFile(f.getPath(), o);
             return bm == null ? null : SaverImage.upright(bm, f);   // 照片的 EXIF 方向（和转好的屏保图一样）
         } catch (Throwable t) {

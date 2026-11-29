@@ -1,4 +1,5 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # VeraDroid: /system/bin/dex2oat inside the container (bound over the real one by container.sh, the real binary is
 # /dev/vdbin/dex2oat). Only compiles of an app's own code under /data (--dex-file=/data/..., DexClassLoader / plugin
 # frameworks such as ByteDance Mira) are changed: a compiling filter (speed, speed-profile, interpret-only, ...) becomes

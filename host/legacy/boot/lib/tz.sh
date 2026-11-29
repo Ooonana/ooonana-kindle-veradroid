@@ -131,7 +131,16 @@ tz_kindle_name() {
     n=$(sed -n 's/^KINDLE_TZ=\([A-Za-z_]*\/[A-Za-z_/+-]*\)$/\1/p' /var/local/system/tzVar 2>/dev/null | head -1)
     [ -n "$n" ] && tz_known "$n" && echo "$n"
 }
+# 用户在 VeraHome 里手动选的时区（TZ_OVERRIDE=Asia,Shanghai；设置值里不能有 /，用 , 代替）。Kindle 没登录 / 没有时区信息时 UTC 的补救。
+tz_override_name() {
+    case "${TZ_OVERRIDE:-auto}" in auto|'') return 1 ;; esac
+    to=$(printf '%s' "$TZ_OVERRIDE" | tr ',' '/' | tr -cd 'A-Za-z0-9_/+-')
+    case "$to" in */*) ;; *) return 1 ;; esac
+    tz_known "$to" || return 1
+    echo "$to"
+}
 tz_android_name() {
+    z=$(tz_override_name) && [ -n "$z" ] && { echo "$z"; return 0; }
     z=$(tz_kindle_name) && [ -n "$z" ] && { echo "$z"; return 0; }
     rule=$(tz_kindle_rule)
     if [ -n "$rule" ]; then
@@ -158,7 +167,7 @@ tz_prepare() {
         printf '%s' "$z" > $SYS/data/property/persist.sys.timezone && chmod 600 $SYS/data/property/persist.sys.timezone
     fi
     echo "$z" > $W/tz.android
-    t "timezone: kindle rule '$(tz_kindle_rule)' offset $(date +%z) -> $z"
+    t "timezone: kindle rule '$(tz_kindle_rule)' tzVar '$(head -c 60 /var/local/system/tzVar 2>/dev/null | tr -d '\n')' localtime '$(readlink /etc/localtime 2>/dev/null)' offset $(date +%z) override '${TZ_OVERRIDE:-auto}' -> $z"
     # 规则不在表里：后台扫 Android 的 tzdata，开机完成后（after_boot 调 tz_sync_live）换成准确的名字
     [ -f $W/tz.search ] && { rm -f $W/tz.search; ( tz_android_name search >/dev/null ) </dev/null >/dev/null 2>&1 & }
     return 0
@@ -167,7 +176,7 @@ tz_prepare() {
 tz_sync_live() {
     z=$(tz_android_name); [ -n "$z" ] || return 0
     [ "$z" = "$(cat $W/tz.android 2>/dev/null)" ] && return 0
-    adb_sh "service call alarm 3 s16 $z" >/dev/null 2>&1 && { echo "$z" > $W/tz.android; t "timezone changed on the Kindle -> $z"; }
+    adb_sh_t 20 "service call alarm 3 s16 $z" >/dev/null 2>&1 && { echo "$z" > $W/tz.android; t "timezone changed on the Kindle -> $z"; }
 }
 # 12 / 24 小时制：auto 时读 Kindle；开机完成后调用
 time_format_apply() {
@@ -176,5 +185,5 @@ time_format_apply() {
         *) v=$(lipc-get-prop com.lab126.kppsettings timeFormat 2>/dev/null); case "$v" in 12|24) ;; *) return 0 ;; esac ;;
     esac
     [ "$(cat $SYS/data/.vd-time1224 2>/dev/null)" = "$v" ] && return 0
-    adb_sh "settings put system time_12_24 $v" >/dev/null 2>&1 && echo "$v" > $SYS/data/.vd-time1224 && t "time format: ${v}h (${TIME_12_24:-auto})"
+    adb_sh_t 20 "settings put system time_12_24 $v" >/dev/null 2>&1 && echo "$v" > $SYS/data/.vd-time1224 && t "time format: ${v}h (${TIME_12_24:-auto})"
 }

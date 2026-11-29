@@ -447,7 +447,11 @@ framework_start() {
     if [ -n "$NOFW" ]; then
         ( cd / && setsid sh -c 'sleep 120; i=0; while [ $i -lt 50 ] && initctl status chroot 2>/dev/null | grep -q "start/"; do usleep 200000; i=$((i + 1)); done; for m in $(awk "\$2 ~ \"^/var/tmp/chroot/\" {print \$2}" /proc/mounts | sort | uniq -d); do awk -v d="$m/" "index(\$2, d) == 1 { f = 1 } END { exit !f }" /proc/mounts && continue; c=$(awk -v m="$m" "\$2 == m" /proc/mounts | wc -l); while [ "$c" -gt 1 ]; do umount -l "$m" 2>/dev/null || break; c=$((c - 1)); done; done' </dev/null >/dev/null 2>&1 & )
     fi
-    ( sleep 10; launcher_ensure; fw_tidy_crash
-      if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi ) >/dev/null 2>&1 &
+    if [ -f $W/usb.switched ]; then
+        rm -f $W/usb.switched
+        t "fw: usb switch active, skipping delayed post-resume tasks"
+    else
+        ( cd / && setsid sh -c 'sleep 10; [ -f "$1/usb.switched" ] && exit 0; [ -d /mnt/base-us/documents ] || exit 0; W=$1; VD=$2; SYS=$3; dm0=$4; dm1=$5; t() { :; }; [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && { launcher_ensure; fw_tidy_crash; }; if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi' _ "$W" "$VD" "$SYS" "$dm0" "$dm1" </dev/null >/dev/null 2>&1 & )
+    fi
     t "kindle ui resumed"
 }

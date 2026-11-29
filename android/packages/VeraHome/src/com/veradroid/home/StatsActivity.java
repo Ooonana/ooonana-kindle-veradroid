@@ -166,14 +166,18 @@ public class StatsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
         Stats.sampleBattery(this);
         render();
     }
     @Override protected void onPause() {
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
+    }
+    @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
+        super.onDestroy();
     }
 }

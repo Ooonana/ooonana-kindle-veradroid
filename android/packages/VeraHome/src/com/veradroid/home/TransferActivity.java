@@ -146,7 +146,7 @@ public class TransferActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
         HostLink.cmd("status");
         handler.removeCallbacks(tick);
@@ -155,9 +155,14 @@ public class TransferActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(tick);
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
+        super.onDestroy();
     }
 
     private int dp(int v) { return Ui.dp(this, v); }

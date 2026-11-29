@@ -28,7 +28,7 @@ for h in pw6 k49; do
     S=host/$h/boot/lib/settings.sh
     for k in $APPK BOOST_MS BOOST_KHZ SCROLL_PX; do
         grep -q "^    $k=" $S || fail "$S: no default for $k"
-        n=$(grep -c -E "GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE( USB_ASK)?( UPDATE_BACKUP)?( WEBVIEW)?; do" $S)
+        n=$(grep -c -E "GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE( USB_ASK)?( UPDATE_BACKUP)?( UPDATE_CHANNEL)?( WEBVIEW)?; do" $S)
         [ "$n" = 2 ] || fail "$S: BOOST_MS / SCROLL_PX not in the publish / apply lists ($n)"
     done
     for k in $APPK; do
@@ -40,7 +40,7 @@ for h in pw6 k49; do
     grep -q 'echo "BOOST_MS=' $S && grep -q 'echo "SCROLL_PX=' $S || fail "$S: gestures_write does not pass boost / scroll"
     grep -q -- '--scroll-delay ${KFB_SCROLLDELAY:-500}' host/$h/boot/lib/container.sh || fail "$h container.sh: no --scroll-delay"
     grep -q 'input_cpufreq_arg' host/$h/boot/lib/input.sh || fail "$h input.sh: no --cpufreq"
-    grep -q 'SCROLLDELAY|SCROLLSTYLE|GCN|NEWWIN|MONO|MAXDEFER' host/$h/boot/lib/cmd.sh || fail "$h cmd.sh: appdisp regex"
+    grep -q 'SCROLLDELAY|SCROLLSTYLE|SCROLLWFM|GCN|NEWWIN|MONO|MAXDEFER' host/$h/boot/lib/cmd.sh || fail "$h cmd.sh: appdisp regex"
     sh -n $S || fail "syntax $S"; sh -n host/$h/boot/lib/input.sh || fail "syntax $h input.sh"
     # follow-finger: early release, A2 scroll waveform, real-time priorities
     for k in PASS_PX KFB_SCROLLWFM EPD_RT INPUT_RT; do grep -q "^    $k=" $S || fail "$S: no default for $k"; done
@@ -82,7 +82,7 @@ run() {   # $1 = settings.conf line(s); prints what reached the bridge per step
         epd_send_smooth() { :; }
         . host/pw6/boot/lib/appprof.sh
         rm -f $X/epd.fifo; mkfifo $X/epd.fifo; ( cat $X/epd.fifo >> $W/epd.out & ) ; exec 3>$X/epd.fifo
-        step() { : > $W/epd.out; appprof_fg $1; sleep 0.2; echo "$1 $(grep -ac NEWWIN $W/epd.out) $(grep -ac "^SCROLLSTYLE 2" $W/epd.out) $(grep -a "^FLIPCOUNT" $W/epd.out | tr " " "=")"; }
+        step() { : > $W/epd.out; appprof_fg $1; sleep 0.2; echo "$1 $(grep -ac "^NEWWIN\$" $W/epd.out) $(grep -ac "^SCROLLSTYLE 2" $W/epd.out) $(grep -a "^FLIPCOUNT" $W/epd.out | tr " " "=")"; }
         step com.a; step com.b; step com.b; step com.c; step home
         appprof_publish; awk -F"|" "NF != 3 || \$1 !~ /^KFB_/ || \$3 !~ /=/ { bad++ } END { print \"KNOBS\", NR, bad + 0 }" $X/appknobs
         for k in $(cut -d"|" -f1 $X/appknobs); do printf "%s\n" "$k=1" | grep -Eq "$APPPROF_RE" || echo "KNOB NOT SAVABLE $k"; done'

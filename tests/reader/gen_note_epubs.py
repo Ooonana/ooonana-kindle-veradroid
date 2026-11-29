@@ -49,7 +49,7 @@ book('a-aside', [('Text/c1.xhtml',
     '<aside epub:type="footnote" id="n1"><p>注释甲：第一条脚注的文字。</p></aside>\n'
     '<aside epub:type="footnote" id="n2"><p>注释乙的第一段。</p><p>注释乙的第二段。</p></aside>' % (BODY, BODY))])
 expect('a-aside', 'c1:0', '注释甲：第一条脚注的文字。')
-expect('a-aside', 'c1:1', '注释乙的第一段。\n\n注释乙的第二段。')
+expect('a-aside', 'c1:1', '注释乙的第一段。\n注释乙的第二段。')   # one line break between paragraphs since VeraHome 169 (1.80, compact paragraph spacing)
 
 # b: [5] to a separate notes file, the note starts with its back link [5]; the back link itself jumps back
 book('b-notesfile', [

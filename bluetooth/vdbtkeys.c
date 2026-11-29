@@ -210,6 +210,22 @@ static void run_action(const char *a, const char *arg) {
     if (p == 0) { setsid(); execl("/bin/sh", "sh", action, a, arg, (char *)NULL); _exit(127); }
 }
 
+static void poke_powerd(void) {
+    static struct timespec last;
+    static int have_last;
+    if (!action) return;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return;
+    if (have_last) {
+        time_t dt = now.tv_sec - last.tv_sec;
+        if (now.tv_nsec < last.tv_nsec) dt--;
+        if (dt < 30) return;
+    }
+    last = now;
+    have_last = 1;
+    run_action("poke", NULL);
+}
+
 static int container_pid(void) {
     if (!pidfile) return 0;
     FILE *f = fopen(pidfile, "r"); int p = 0;
@@ -427,7 +443,7 @@ static void handle(struct dev *dv) {
     struct input_event e[32];
     for (;;) {
         ssize_t r = read(dv->fd, e, sizeof e);
-        if (r < 0) { if (errno == EAGAIN) return; dev_close(dv, strerror(errno)); return; }
+        if (r < 0) { if (errno == EAGAIN || errno == EINTR) return; dev_close(dv, strerror(errno)); return; }
         if (r == 0) { dev_close(dv, "eof"); return; }
         if (released || dropping()) { release_held_keys(dv); continue; }     /* Kindle UI in front, or Android frozen: never queue */
         int n = (int)(r / (ssize_t)sizeof e[0]);
@@ -435,19 +451,25 @@ static void handle(struct dev *dv) {
             if (dv->kbd) {
                 if (dv->ufd >= 0) {
                     if (write(dv->ufd, &e[i], sizeof e[i]) < 0) lg("kbd write: %s", strerror(errno));
-                    else if (e[i].type == EV_KEY) key_track(dv, e[i].code, e[i].value);
+                    else if (e[i].type == EV_KEY) {
+                        key_track(dv, e[i].code, e[i].value);
+                        if (e[i].value == 1) poke_powerd();
+                    }
                 }
                 continue;
             }
             if (e[i].type != EV_KEY) continue;
             int c = e[i].code, v = e[i].value;
-            if (c == KEY_BRIGHTNESSUP || c == KEY_BRIGHTNESSDOWN) { if (v == 1) run_action("light", c == KEY_BRIGHTNESSUP ? "+" : "-"); continue; }
+            if (c == KEY_BRIGHTNESSUP || c == KEY_BRIGHTNESSDOWN) {
+                if (v == 1) { poke_powerd(); run_action("light", c == KEY_BRIGHTNESSUP ? "+" : "-"); }
+                continue;
+            }
             if (c == KEY_POWER) continue;               /* Kindle Remote "sleep": Kindle's powerd owns sleep */
             int m = remap(c);
             if (v == 1) { int d = direction(c); if (d) epd_dir(swap_dir ? -d : d); }   /* before Android draws the new page */
             emit(btkeys, EV_KEY, m, v); emit(btkeys, EV_SYN, SYN_REPORT, 0);
             key_track(dv, m, v);
-            if (v == 1) lg("key %d -> %d", c, m);
+            if (v == 1) { poke_powerd(); lg("key %d -> %d", c, m); }
         }
     }
 }

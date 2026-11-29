@@ -467,7 +467,7 @@ final class Blocks {
         if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof StoreActivity || a instanceof FontStoreActivity || a instanceof InboxActivity
             || a instanceof TransferActivity || a instanceof HomeActivity || a instanceof LockSettingsActivity || a instanceof ScreensaverActivity
             || a instanceof WifiActivity || a instanceof BluetoothActivity || a instanceof HostSettingsActivity || a instanceof AppDisplayActivity || a instanceof FilePickerActivity) return 0;
-        try { if (!Store.prefs(a, "home").getBoolean("statusbar", true)) return 0; } catch (Throwable ignored) { }
+        try { if (!Store.prefs(a, "home").getBoolean("statusbar", false)) return 0; } catch (Throwable ignored) { }
         if (StatusBarService.reserving()) return 0;
         return StatusBarService.height(a);
     }
@@ -501,19 +501,31 @@ final class Blocks {
         LinearLayout.LayoutParams pp = match();
         pp.topMargin = dp(c, 6);
         box.addView(pager, pp);
-        final Runnable label = new Runnable() { @Override public void run() {
+        final int[] last = { -1, -1 };
+        final Runnable sync = new Runnable() { @Override public void run() {
+            if (sv.getHeight() <= 0) return;
             int n = sv.pages();
-            pager.set(sv.currentPage(), n);
+            int cur = sv.currentPage();
+            if (cur != last[0] || n != last[1]) {
+                last[0] = cur;
+                last[1] = n;
+                pager.set(cur, n);
+            }
             int vis = n > 1 ? View.VISIBLE : View.GONE;
             if (pager.getVisibility() != vis) pager.setVisibility(vis);
         } };
         pager.setVisibility(View.GONE);
-        sv.setOnPage(label);
+        sv.setOnPage(sync);
         final android.view.ViewTreeObserver.OnPreDrawListener pdl = new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 if (sv.getHeight() <= 0) return true;
                 int n = sv.pages();
-                pager.set(sv.currentPage(), n);
+                int cur = sv.currentPage();
+                if (cur != last[0] || n != last[1]) {
+                    last[0] = cur;
+                    last[1] = n;
+                    pager.set(cur, n);
+                }
                 int vis = n > 1 ? View.VISIBLE : View.GONE;
                 if (pager.getVisibility() != vis) {
                     pager.setVisibility(vis);
@@ -525,9 +537,20 @@ final class Blocks {
             }
         };
         sv.getViewTreeObserver().addOnPreDrawListener(pdl);
+        final View.OnLayoutChangeListener lcl = new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                    sv.removeCallbacks(sync);
+                    sv.post(sync);
+                }
+            }
+        };
+        sv.addOnLayoutChangeListener(lcl);
+        content.addOnLayoutChangeListener(lcl);
         sv.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) { }
             @Override public void onViewDetachedFromWindow(View v) {
+                sv.removeCallbacks(sync);
                 android.view.ViewTreeObserver vto = sv.getViewTreeObserver();
                 if (vto.isAlive()) vto.removeOnPreDrawListener(pdl);
             }

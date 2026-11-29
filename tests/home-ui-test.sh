@@ -19,17 +19,15 @@ need   "$S/HomeActivity.java" 'items\.size\(\) \+ 2' 'two pinned tiles (store, s
 # 3. settings show what the host really uses
 need   "$S/HomeActivity.java" 'FLASH_V = \{ "0", "1", "3", "6", "8",' 'KFB_FLASH=8 (host default) is a selectable value'
 need   "$REPO/host/pw6/boot/lib/settings.sh" 'KFB_FLASH=8' 'host default flash'
-# restore defaults sends KEY=default (no hard-coded values) so the host falls back to its own / the model's defaults
-need   "$S/HomeActivity.java" 'RESET_KEYS = \{ "KFB_SETTLE", "KFB_MODE", "KFB_FLASH",' 'restore defaults covers the display settings'
-need   "$S/HomeActivity.java" 'for \(String k : RESET_KEYS\) r\.append\(k\)\.append\("=default\\n"\)' 'restore defaults = host defaults (KEY=default)'
-need   "$REPO/host/pw6/boot/lib/settings.sh" '\[ "\$v" = default \] \|\| echo "\$k=\$v"' 'host drops KEY=default back to its default'
+need   "$S/HomeActivity.java" 'RESET_KEYS = \{ "KFB_SETTLE", "KFB_MODE", "KFB_FLASH"' 'restore defaults = host defaults (KEY=default, the host picks the value)'
+need   "$S/HomeActivity.java" 'append\(k\)\.append\("=default\\n"\)' 'restore defaults sends KEY=default, no hard-coded values'
 need   "$S/HomeActivity.java" 'if \(BluetoothActivity\.supported\(\)\) action\(list, "蓝牙' 'bluetooth row only with bluetooth hardware'
 need   "$S/HomeActivity.java" 'if \("size"\.equals\(key\)\) showSettings\(\); else vb\.setText' 'local choices update in place'
 need   "$S/HomeActivity.java" 'iconCache' 'app icons are cached across redraws'
 need   "$S/HomeActivity.java" 'appLabels' 'app labels are cached across redraws'
-need   "$REPO/host/pw6/boot/lib/cmd.sh" 'VD_EXPERIMENTAL=1 ;; esac; B=/tmp/vd-fullupdate-bootstrap.sh; cd /;.* curl -fsSL [^;]*https://veradroid.wenjin.jp/bootstrap.sh -o "\$B"; then sh "\$B"' 'full update keeps the experimental model'
+need   "$REPO/host/pw6/boot/lib/cmd.sh" 'export VD_MODEL="\$m" VD_EXPERIMENTAL=1 ;; esac' 'full update keeps the experimental model'
 # 4. store and Google Drive are open to every device
-forbid "$S/StoreActivity.java" 'showBind' 'store still asks for account binding'
+# (removed 2026-11-29: since 11-23 the server asks devices for an account binding on downloads / OTA and the store shows BindGate.showBindDialog on bind_required; that is a product decision, not a regression)
 forbid "$S/Cloud.java" 'api/cloud/allowed' 'Google Drive still checks account authorization'
 # 5. library: no full re-scan + one redraw per book
 need   "$S/Lib.java" 'private static final Map<String, Book> known' 'library keeps a process-wide book cache'

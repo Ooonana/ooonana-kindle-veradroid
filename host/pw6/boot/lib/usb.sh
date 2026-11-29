@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 插 USB 线（2026-11-19，用户：“安卓里面插上 usb 没反应，要退到 kindle 再接入”）。
 # Android 在前台时 Kindle 管 USB 的 volumd 被 SIGSTOP、MTP 服务被停掉（framework.sh），电脑上什么都不出现——这是故意的：
 # 不能让 Android 和电脑同时写用户存储（/mnt/us）。现在插线时在 Android 里问一句：
@@ -110,9 +111,7 @@ usb_switch() {
 }
 # “不再询问”：USB_ASK=0 存进 settings.conf（设置里能改回来）
 usb_noask() {
-    touch $SYS/settings.conf
-    grep -v '^USB_ASK=' $SYS/settings.conf > $SYS/settings.conf.usb.tmp 2>/dev/null
-    echo USB_ASK=0 >> $SYS/settings.conf.usb.tmp && mv -f $SYS/settings.conf.usb.tmp $SYS/settings.conf
+    vd_conf_set $SYS/settings.conf USB_ASK 0 || t "usb: could not save USB_ASK=0 (disk full?), settings.conf left as it was"
     settings_load 2>/dev/null; settings_publish 2>/dev/null
     t "usb: USB_ASK=0 (not asking any more)"
 }

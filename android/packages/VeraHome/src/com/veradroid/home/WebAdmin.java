@@ -571,7 +571,8 @@ final class WebAdmin {
         if (g.exists() && !sameInode(f, g)) return Transfer.obj("ok", false, "msg", "已经有同名的文件或文件夹");
         boolean ok = f.renameTo(g);
         if (ok) {
-            if (Lib.isBook(f.getName()) || Lib.isBook(g.getName())) BlocksFiles.migrateReaderPrefs(ctx, f.getAbsolutePath(), g.getAbsolutePath());
+            if (g.isDirectory()) BlocksFiles.migrateReaderPrefsDir(ctx, f, g);
+            else if (Lib.isBook(f.getName()) || Lib.isBook(g.getName())) BlocksFiles.migrateReaderPrefs(ctx, f.getAbsolutePath(), g.getAbsolutePath());
             Lib.scan(ctx, 0);
         }
         return Transfer.obj("ok", ok, "msg", "");

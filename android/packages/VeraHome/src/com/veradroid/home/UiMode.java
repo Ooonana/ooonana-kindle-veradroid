@@ -18,8 +18,42 @@ final class UiMode {
     static final String KEY_CHOSEN = "ui_mode_v";
     static final int CUR_VER = 2;
     private static boolean oobeShowing;
+    private static int oobeSeq;
+    /**
+     * 引导和宿主的提示框（HostService.notice，比如实验机型的“自检已完成”）不叠在一起（PW4 模拟器上两个框压在一起，2026-11-26）：
+     * 引导开着时来的提示等引导结束再弹（runAfterOobe）；提示框开着时轮到引导，就等提示框关了再出（noticeClosed）。
+     */
+    private static final java.util.ArrayList<Runnable> afterOobe = new java.util.ArrayList<Runnable>();
+    private static java.lang.ref.WeakReference<HomeActivity> askAfterNotice;
+    private static final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private UiMode() { }
+
+    static boolean oobeShowing() { return oobeShowing; }
+
+    /** 引导没在显示就马上做，否则引导三步都走完（或被关掉）以后再做。主线程调用。 */
+    static void runAfterOobe(Runnable r) {
+        if (!oobeShowing) { r.run(); return; }
+        afterOobe.add(r);
+    }
+
+    /** 一步引导框关掉了：下一步（如果有）会在这之前或紧接着把 oobeShowing 设回 true；过一会儿还是 false 才算引导结束。 */
+    private static void oobeMaybeDone() {
+        main.postDelayed(new Runnable() { @Override public void run() {
+            if (oobeShowing || afterOobe.isEmpty()) return;
+            java.util.ArrayList<Runnable> l = new java.util.ArrayList<Runnable>(afterOobe);
+            afterOobe.clear();
+            for (Runnable r : l) { try { r.run(); } catch (Throwable ignored) { } }
+        } }, 600);
+    }
+
+    /** 宿主的提示框关掉了（HostService）：之前因为它没弹的引导现在弹。 */
+    static void noticeClosed() {
+        final HomeActivity a = askAfterNotice == null ? null : askAfterNotice.get();
+        askAfterNotice = null;
+        if (a == null) return;
+        main.postDelayed(new Runnable() { @Override public void run() { if (!a.isFinishing()) maybeAsk(a); } }, 400);
+    }
 
     static boolean isExpert(Context c) {
         try { return Store.prefs(c, "home").getBoolean(KEY_EXPERT, false); } catch (Throwable t) { return false; }
@@ -29,8 +63,10 @@ final class UiMode {
         SharedPreferences p = Store.prefs(c, "home");
         p.edit().putBoolean(KEY_EXPERT, expert).putInt(KEY_CHOSEN, CUR_VER).commit();
         if (!expert && applyDefault) {
-            // 小白模式自动套用开箱即用推荐配置：均衡刷新 + 标准对比度 1.3 + 每 6 页清残影 + 8 小时锁屏自动回 Kindle（空闲冻结默认关，省电更稳）
-            HostLink.settings("KFB_SMOOTH=2\nKFB_CONTRAST=1.3\nKFB_LIGHTF=0\nKFB_DARKEN=0\nKFB_FLASH=6\nIDLE_FREEZE=0\nSAVER_EXIT_H=8\n");
+            // 小白模式自动套用开箱即用推荐配置：均衡刷新 + 标准对比度 1.3 + 每 6 页清残影（空闲冻结默认关，省电更稳）。
+            // 不再写 SAVER_EXIT_H=8：隔夜醒来直接退出 Android、重启 Kindle 界面要一两分钟，PW4 用户当成死机（2026-11-26）；宿主默认 0，
+            // 以前写进去的由宿主 settings_migrate_saverexit 删一次
+            HostLink.settings("KFB_SMOOTH=2\nKFB_CONTRAST=1.3\nKFB_LIGHTF=0\nKFB_DARKEN=0\nKFB_FLASH=6\nIDLE_FREEZE=0\n");
         }
     }
 
@@ -39,17 +75,23 @@ final class UiMode {
         if (a == null || a.standalone || a.isFinishing() || oobeShowing) return;
         SharedPreferences p = Store.prefs(a, "home");
         if (p.getInt(KEY_CHOSEN, 0) >= CUR_VER) return;
+        if (HostService.noticeShowing()) { askAfterNotice = new java.lang.ref.WeakReference<HomeActivity>(a); return; }
         showOobeStep(a, 1);
     }
 
     private static void showOobeStep(final HomeActivity a, final int step) {
-        if (a == null || a.isFinishing()) { oobeShowing = false; return; }
+        if (a == null || a.isFinishing()) { oobeSeq++; oobeShowing = false; oobeMaybeDone(); return; }
+        final int mySeq = ++oobeSeq;
         oobeShowing = true;
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         int dp8 = Ui.dp(a, 8), dp12 = Ui.dp(a, 12);
         final android.content.DialogInterface.OnDismissListener clearShowing = new android.content.DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(android.content.DialogInterface d) { oobeShowing = false; }
+            @Override public void onDismiss(android.content.DialogInterface d) {
+                if (mySeq != oobeSeq) return;
+                oobeShowing = false;
+                oobeMaybeDone();
+            }
         };
 
         if (step == 1) {
@@ -77,16 +119,17 @@ final class UiMode {
                 })
                 .show();
             if (d1 != null) d1.setOnDismissListener(clearShowing);
+            else if (mySeq == oobeSeq) { oobeShowing = false; oobeMaybeDone(); }
             return;
         }
 
         if (step == 2) {
-            TextView intro = Ui.text(a, "已为你默认开启最省电、防卡死的 Kindle 专属策略：", 15, true);
+            TextView intro = Ui.text(a, "省电与防卡死：", 15, true);
             intro.setPadding(0, 0, 0, dp12);
             box.addView(intro);
-            box.addView(modeCard(a, "自动省电与待机策略（已默认开启）",
-                "• 看书不动屏超过 30 秒自动冻结安卓省电，一碰屏瞬间唤醒（下载中自动跳过）\n"
-                + "• 锁屏放置超过 8 小时自动退回 Kindle 释放内存，避免隔夜耗电"));
+            box.addView(modeCard(a, "休眠与省电",
+                "• 按电源键休眠时安卓自动冻结，醒来接着用\n"
+                + "• 「我的 → 系统与性能 → 省电与待机」里可开：看书空闲自动冻结、长时间锁屏自动回 Kindle（默认都关）"));
             box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
             box.addView(modeCard(a, "随时回到 Kindle（防卡死逃生）",
                 "• 常规：顶部下滑面板点「回到 Kindle」\n"
@@ -102,6 +145,7 @@ final class UiMode {
                 })
                 .show();
             if (d2 != null) d2.setOnDismissListener(clearShowing);
+            else if (mySeq == oobeSeq) { oobeShowing = false; oobeMaybeDone(); }
             return;
         }
 
@@ -110,7 +154,7 @@ final class UiMode {
         box.addView(intro);
 
         LinearLayout c1 = modeCard(a, "墨水屏小白模式（推荐）",
-            "• 开箱即用：均衡刷新 + 30 秒空闲省电 + 8 小时锁屏回 Kindle + 常见阅读/浏览器专属预设\n"
+            "• 开箱即用：均衡刷新 + 每 6 页清残影 + 常见阅读/浏览器专属预设\n"
             + "• 界面清爽：只保留刷新、漂白、加黑、亮度、字号等常用项，不折腾");
         box.addView(c1);
         box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
@@ -156,6 +200,7 @@ final class UiMode {
             })
             .show();
         if (ref[0] != null) ref[0].setOnDismissListener(clearShowing);
+        else if (mySeq == oobeSeq) { oobeShowing = false; oobeMaybeDone(); }
     }
 
     private static LinearLayout modeCard(Context c, String title, String desc) {
@@ -198,15 +243,16 @@ final class UiMode {
         if ("KFB_INVERT".equals(key)) return "1".equals(val) ? "已开启黑底白字反色模式（夜间阅读更护眼）" : "已恢复白底黑字正常显示";
         if ("KFB_FLASH".equals(key)) return "0".equals(val) ? "已关闭按页自动闪刷：不再定时黑白闪屏（可随时手动清残影）" : "已设为" + label + "整屏闪刷一次：定期彻底清除累积残影";
         if ("KFB_HZ".equals(key)) return "60".equals(val) ? "已选 60 Hz 刷新节奏：重启安卓后生效，滑动更跟手（耗电略增）" : "已选 30 Hz 省电节奏：重启安卓后生效，续航更长";
-        if ("KFB_ROTATE".equals(key)) return "0".equals(val) ? "2.5 秒后恢复竖屏显示" : "180".equals(val) ? "2.5 秒后倒置 180° 显示" : "2.5 秒后自动重启安卓切换横屏（约 20 秒）";
+        if ("KFB_ROTATE".equals(key)) return "0".equals(val) ? "已切换为竖屏显示" : "180".equals(val) ? "已倒置 180° 显示" : "正在重启安卓切换横屏（约 20 秒）";
         if ("RETURN_MODE".equals(key)) return "freeze".equals(val) ? "回到 Kindle 设为挂起：1 秒切回原系统，再进安卓免重启" : "回到 Kindle 设为关闭：完全释放内存，最省电";
         if ("WIFI_PS".equals(key)) return "Wi-Fi 省电已设为「" + label + "」：下载或传书时自动提速，空闲省电";
         if ("KFB_MODE".equals(key)) return "局部刷新已设为「" + label + "」：" + ("2".equals(val) ? "黑白最快响应，停手 0.45 秒自动补刷清残影" : "1".equals(val) ? "16 级灰度最清晰，速度稍慢" : "兼顾速度与清晰度");
         if ("KFB_SCROLLWFM".equals(key)) return "1".equals(val) ? "已开启 A2 极速滚动：拖动更跟手，停手自动清残影" : "已切回标准 DU 滚动：拖动更清晰";
         if ("KFB_SCROLLDU".equals(key)) return "0".equals(val) ? "已关闭快速滑动：拖动列表保持高灰度" : "已开启快速滑动：拖动走黑白快刷，停手自动补刷高清";
-        if ("KFB_IMG".equals(key)) return "0".equals(val) ? "已关闭图片灰度增强：整页统一节奏刷新" : "已开启图片灰度：漫画与封面自动走 16 级灰度，文字照常快刷";
+        if ("KFB_IMG".equals(key)) return "0".equals(val) ? "已关闭图片二次清晰刷新：翻页不再对插图二次补刷" : "已开启图片二次清晰刷新：漫画与封面自动补刷 16 级灰度";
+        if ("KFB_NEWWIN".equals(key)) return "1".equals(val) ? "已开启打开软件时整屏刷新：切换应用首屏自动整屏清残影" : "已关闭打开软件时整屏刷新：切换应用不额外闪刷";
         if ("KFB_REAGL_MIN".equals(key)) return "整页判定阈值已设为「" + label + "」：单次变化超过此面积时走高清整页刷新";
-        if ("KFB_ANIM_MODE".equals(key)) return "0".equals(val) ? "已关闭硬件翻页滑动动画：翻页直出画面更快" : "已开启硬件翻页滑动动画";
+        if ("KFB_ANIM_MODE".equals(key)) return "0".equals(val) ? "已关闭硬件翻页滑动动画：翻页直出画面更快" : "翻页动画方向已设为「" + label + "」";
         if ("BG_FREEZE".equals(key)) return "1".equals(val) ? "已开启实验性后台冻结（切走 15 秒后冻结）：若遇后台下载中断或缓存丢失请改回关闭" : "已关闭自动冻结后台：后台应用正常保活，避免广播超时强杀与缓存丢失";
         if ("KLIB_BIND".equals(key)) return "ro".equals(val) ? "已设为只读挂载 Kindle 原机书库：重启 Android 后可安全查看与阅读原机书籍" : "1".equals(val) ? "已设为读写挂载 Kindle 原机书库：重启 Android 后生效" : "已关闭实验机型 Kindle 书库挂载：重启 Android 后生效";
         if ("IDLE_FREEZE".equals(key)) return "0".equals(val) ? "已关闭阅读空闲冻结：看书期间保持安卓常驻" : "已开启阅读空闲省电（" + label + "）：看书不动屏自动冻住安卓省电，一碰屏瞬间唤醒";

@@ -251,6 +251,12 @@ final class BlocksCards {
         return thumb;
     }
 
+    /** 退后台或内存紧张时丢弃缩略图静态引用（不 recycle），回前台按需从磁盘重新解码。 */
+    static void trimMemory() {
+        thumb = null;
+        thumbPkg = null;
+    }
+
     // ------------------------------------------------------------------ 天气（open-meteo，无需密钥）
 
     interface Changed { void changed(); }
@@ -605,7 +611,7 @@ final class BlocksCards {
                     Intent ci = new Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(pi.configure).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
                     a.pendingWidget = id; a.pendingWidgetDone = done;
                     try { a.startActivityForResult(ci, HomeActivity.REQ_WIDGET_CONFIG); return; }
-                    catch (Throwable t) { a.pendingWidget = 0; }
+                    catch (Throwable t) { a.pendingWidget = 0; a.pendingWidgetDone = null; try { host(a).deleteAppWidgetId(id); } catch (Throwable ignored) { } VeraToast.show(a, "无法打开小部件设置"); return; }
                 }
                 addWidget(a, id);
                 if (done != null) done.run();
@@ -624,6 +630,7 @@ final class BlocksCards {
         List<String> l = order(c);
         l.remove("w" + id);
         save(c, l);
+        Store.prefs(c, "home").edit().remove("wsz_" + id).apply();
         try { host(c).deleteAppWidgetId(id); } catch (Throwable ignored) { }
     }
 

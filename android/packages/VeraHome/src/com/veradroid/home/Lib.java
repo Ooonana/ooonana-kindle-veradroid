@@ -58,7 +58,7 @@ final class Lib {
         long recent() { return Math.max(lastRead, mtime); }
         boolean builtin() {
             String n = path.toLowerCase(Locale.US);
-            return n.endsWith(".txt") || n.endsWith(".epub") || n.endsWith(".pdf");
+            return n.endsWith(".txt") || n.endsWith(".epub") || n.endsWith(".pdf") || Mobi.isMobi(n);
         }
     }
 
@@ -69,7 +69,7 @@ final class Lib {
     private static final List<Listener> listeners = new ArrayList<Listener>();
     private static final ExecutorService worker = Ui.lowExecutor("lib");
     private static final Handler ui = new Handler(Looper.getMainLooper());
-    private static boolean loaded, scanning, scanAgain;
+    private static boolean loaded, scanning, rescanPending;
     private static long scannedAt;
     private static int version;
 
@@ -136,8 +136,18 @@ final class Lib {
         return ch;
     }
 
+    private static final String[] PROGRESS_PFX = { "p:", "t:", "c:", "o:", "e:", "ch:", "st:", "fl:" };
+
     static void markDone(Context c, Book b, boolean done) {
-        Store.prefs(c, "reader").edit().putBoolean("d:" + b.path, done).apply();
+        SharedPreferences p = Store.prefs(c, "reader");
+        SharedPreferences.Editor e = p.edit().putBoolean("d:" + b.path, done);
+        if (!done) {
+            int at = p.getInt("p:" + b.path, 0), total = p.getInt("t:" + b.path, 0);
+            if (total > 0 && (at + 1) * 100 / total >= 100) {
+                for (String pfx : PROGRESS_PFX) e.remove(pfx + b.path);
+            }
+        }
+        e.apply();
         b.done = done;
         if (done) b.percent = 100; else refreshProgress(c);
         changed(true);
@@ -151,77 +161,114 @@ final class Lib {
 
     // ------------------------------------------------------------------ scan (background)
 
-    /** 后台重新扫一遍书的目录；和手里的一样就不通知任何人。minAgeMs：离上次扫描不到这么久就不扫。 */
-    static void scan(Context c, long minAgeMs) {
+    /** 后台重新扫一遍书的目录；和手里的一样就不通知任何人。minAgeMs：离上次扫描不到这么久就不扫。任意线程可调。 */
+    static void scan(Context c, final long minAgeMs) {
+        if (c == null) return;
         final Context app = c.getApplicationContext();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(new Runnable() {
+                @Override public void run() { scanOnMain(app, minAgeMs); }
+            });
+            return;
+        }
+        scanOnMain(app, minAgeMs);
+    }
+
+    private static void scanOnMain(final Context app, long minAgeMs) {
         load(app);
-        if (scanning) { scanAgain = minAgeMs == 0; return; }
+        if (scanning) {
+            if (minAgeMs == 0) rescanPending = true;
+            return;
+        }
         if (minAgeMs > 0 && System.currentTimeMillis() - scannedAt < minAgeMs) return;
         scanning = true;
-        final Map<String, Book> snapshot = new HashMap<String, Book>(known);
-        worker.execute(new Runnable() {
-            @Override public void run() {
-                final List<Book> found = new ArrayList<Book>();
-                final List<Object[]> updates = new ArrayList<Object[]>();   // 旧书文件变了：{book, mtime, size, info}
-                final boolean[] differs = { false };
-                final java.util.HashSet<String> seen = new java.util.HashSet<String>();
-                try {
-                    File[] dirs = { new File(Transfer.BOOKS), new File("/data/media/0/Download"),
-                                    new File(Transfer.KINDLE), new File(Transfer.KINDLE + "/Downloads") };
-                    List<File[]> lists = new ArrayList<File[]>();
-                    for (File dir : dirs) lists.add(dir.listFiles());
-                    lists.add(history(app));   // 在“文件”里从别的文件夹打开读过的书也算书库里的书（不然“最近阅读”永远没有它）
-                    for (File[] fs : lists) {
-                        if (fs == null) continue;
-                        for (File f : fs) {
-                            if (!isBook(f.getName()) || !f.isFile()) continue;
-                            String key = f.getAbsolutePath();
-                            if (!seen.add(key)) continue;
-                            long mt = f.lastModified(), sz = f.length();
-                            Book b = snapshot.get(key);
-                            if (b == null) {
-                                b = new Book(key);
-                                b.mtime = mt; b.size = sz;
-                                Books.Info info = Books.info(f);
-                                if (info.title != null && info.title.length() > 0) b.title = info.title;
-                                b.author = info.author == null ? "" : info.author;
-                                differs[0] = true;
-                            } else if (b.mtime != mt || b.size != sz) {
-                                updates.add(new Object[] { b, mt, sz, Books.info(f) });
-                                differs[0] = true;
+        boolean submitted = false;
+        try {
+            final Map<String, Book> snapshot = new HashMap<String, Book>(known);
+            worker.execute(new Runnable() {
+                @Override public void run() {
+                    final List<Book> found = new ArrayList<Book>();
+                    final List<Object[]> updates = new ArrayList<Object[]>();   // 旧书文件变了：{book, mtime, size, info}
+                    final boolean[] differs = { false };
+                    try {
+                        final java.util.HashSet<String> seen = new java.util.HashSet<String>();
+                        File[] dirs = { new File(Transfer.BOOKS), new File("/data/media/0/Download"),
+                                        new File(Transfer.KINDLE), new File(Transfer.KINDLE + "/Downloads") };
+                        List<File[]> lists = new ArrayList<File[]>();
+                        for (File dir : dirs) lists.add(dir.listFiles());
+                        lists.add(history(app));   // 在“文件”里从别的文件夹打开读过的书也算书库里的书（不然“最近阅读”永远没有它）
+                        for (File[] fs : lists) {
+                            if (fs == null) continue;
+                            for (File f : fs) {
+                                if (!isBook(f.getName()) || !f.isFile()) continue;
+                                String key = f.getAbsolutePath();
+                                if (!seen.add(key)) continue;
+                                long mt = f.lastModified(), sz = f.length();
+                                Book b = snapshot.get(key);
+                                if (b == null) {
+                                    b = new Book(key);
+                                    b.mtime = mt; b.size = sz;
+                                    Books.Info info = Books.info(f);
+                                    if (info.title != null && info.title.length() > 0) b.title = info.title;
+                                    b.author = info.author == null ? "" : info.author;
+                                    differs[0] = true;
+                                } else if (b.mtime != mt || b.size != sz) {
+                                    updates.add(new Object[] { b, mt, sz, Books.info(f) });
+                                    differs[0] = true;
+                                }
+                                found.add(b);
                             }
-                            found.add(b);
                         }
-                    }
-                } catch (Throwable t) { android.util.Log.w("VeraHome", "lib scan: " + t); }
-                if (found.size() != snapshot.size()) differs[0] = true;
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        scanning = false;
-                        scannedAt = System.currentTimeMillis();
-                        if (differs[0]) {
-                            for (Object[] u : updates) {
-                                Book b = (Book) u[0];
-                                b.mtime = (Long) u[1]; b.size = (Long) u[2];
-                                Books.Info info = (Books.Info) u[3];
-                                if (info.title != null && info.title.length() > 0) b.title = info.title;
-                                b.author = info.author == null ? "" : info.author;
-                                b.noCover = false;
-                                covers.remove(b.path);
+                        if (found.size() != snapshot.size()) differs[0] = true;
+                    } catch (Throwable t) {
+                        android.util.Log.w("VeraHome", "lib scan: " + t);
+                        differs[0] = false;
+                    } finally {
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    scannedAt = System.currentTimeMillis();
+                                    if (differs[0]) {
+                                        for (Object[] u : updates) {
+                                            Book b = (Book) u[0];
+                                            b.mtime = (Long) u[1]; b.size = (Long) u[2];
+                                            Books.Info info = (Books.Info) u[3];
+                                            if (info.title != null && info.title.length() > 0) b.title = info.title;
+                                            b.author = info.author == null ? "" : info.author;
+                                            b.noCover = false;
+                                            covers.remove(b.path);
+                                        }
+                                        books.clear(); books.addAll(found);
+                                        known.clear();
+                                        for (Book b : found) known.put(b.path, b);
+                                        for (java.util.Iterator<String> it = covers.keySet().iterator(); it.hasNext(); ) if (!known.containsKey(it.next())) it.remove();
+                                        refreshProgress(app);
+                                        saveIndex(app);
+                                        changed(true);
+                                    }
+                                } catch (Throwable t) {
+                                    android.util.Log.w("VeraHome", "lib scan apply: " + t);
+                                } finally {
+                                    scanning = false;
+                                    if (rescanPending) {
+                                        rescanPending = false;
+                                        scanOnMain(app, 0);
+                                    }
+                                }
                             }
-                            books.clear(); books.addAll(found);
-                            known.clear();
-                            for (Book b : found) known.put(b.path, b);
-                            for (java.util.Iterator<String> it = covers.keySet().iterator(); it.hasNext(); ) if (!known.containsKey(it.next())) it.remove();
-                            refreshProgress(app);
-                            saveIndex(app);
-                            changed(true);
-                        }
-                        if (scanAgain) { scanAgain = false; scan(app, 0); }
+                        });
                     }
-                });
+                }
+            });
+            submitted = true;
+        } catch (Throwable t) {
+            android.util.Log.w("VeraHome", "lib scan submit: " + t);
+        } finally {
+            if (!submitted) {
+                scanning = false;
+                rescanPending = false;
             }
-        });
+        }
     }
 
     /** 阅读器读过（有上次阅读时间）、还在的书，不管在哪个文件夹。后台线程调。 */
@@ -248,6 +295,7 @@ final class Lib {
         } catch (Throwable ignored) { }
         books.add(b);
         known.put(b.path, b);
+        if (scanning) rescanPending = true;
         saveIndex(c);
         version++;   // 不通知页面（正要打开阅读器，主页这时别重画）；回到主页时按签名重搭
     }
@@ -318,6 +366,11 @@ final class Lib {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > capCovers; }
         // 挤出去的不 recycle：可能还挂在某个不可见的格子上，等它被换掉后由 GC 回收
     };
+
+    /** 退后台或系统内存紧张时清空静态封面缓存（不 recycle，交由 GC 回收，避免 View 绘制崩溃）。 */
+    static void trimMemory() {
+        covers.clear();
+    }
 
     private static File coverFile(Context c, Book b) {
         File dir = Store.cache("covers");
@@ -504,14 +557,19 @@ final class Lib {
         } catch (Throwable ignored) { }
     }
 
-    /** 文件已在后台删掉后，在主线程同步移除书库内存索引。 */
-    static void removeFromIndex(Context c, String path) {
-        if (path == null) return;
+    /** 文件已在后台删掉后，同步移除书库内存索引（任意线程可调，自动切回主线程）。 */
+    static void removeFromIndex(Context c, final String path) {
+        if (c == null || path == null) return;
+        final Context app = c.getApplicationContext();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(new Runnable() { @Override public void run() { removeFromIndex(app, path); } });
+            return;
+        }
         Book b = known.remove(path);
         if (b == null) return;
         books.remove(b);
         covers.remove(path);
-        saveIndex(c);
+        saveIndex(app);
         changed(true);
     }
 

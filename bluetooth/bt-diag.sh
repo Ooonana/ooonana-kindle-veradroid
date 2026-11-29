@@ -23,8 +23,12 @@ sec "bt stack conf"; ls -l /var/local/zbluetooth/ 2>&1; grep -v -E '^#|^$' /var/
 sec "daemon stderr"; tail -n 80 /tmp/btmanagerd.err /tmp/btfd-acs.err /tmp/input_manager.err 2>&1
 sec "syslog bt"; grep -i -E 'btfd|acsbt|btmanager|bluetooth|uhid|hidhost|bta_hh|input_manager|pageturn|page_turner' /var/log/messages 2>/dev/null | tail -n 300
 sec "dmesg bt/hid"; dmesg 2>/dev/null | grep -i -E 'uhid|hid|bluetooth|stp_bt|btif|wmt_cdev_bt|input:' | tail -n 120
-sec "veradroid"; cat /mnt/us/system/veradroid/version 2>/dev/null; ls -l /dev/shm/veradroid/bt.pid 2>&1; tail -n 100 /dev/shm/veradroid/bt.log 2>&1
-grep -E '^BT_' /mnt/us/system/veradroid/settings.conf 2>/dev/null
+sec "veradroid"
+for f in /mnt/base-us/veradroid/version /mnt/us/veradroid/version; do [ -f "$f" ] && { cat "$f"; break; }; done
+ls -l /dev/shm/veradroid/bt.pid 2>&1; tail -n 100 /dev/shm/veradroid/bt.log 2>&1
+for f in /mnt/base-us/system/veradroid/settings.conf /mnt/us/system/veradroid/settings.conf /dev/shm/veradroid/kfb/settings; do
+    [ -f "$f" ] && { grep -E '^BT_' "$f" 2>/dev/null; break; }
+done
 P=$(cat /dev/shm/veradroid/pid 2>/dev/null); [ -n "$P" ] && ls -l /proc/$P/root/dev/input/ 2>&1
 if [ "$1" = keys ]; then
     sec "key capture (read-only, no grab) — connect the page turner / keyboard in Kindle settings first, then press page forward / back"

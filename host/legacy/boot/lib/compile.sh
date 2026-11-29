@@ -77,9 +77,14 @@ compile_mode() {
         *) echo speed ;;
     esac
 }
-compile_done_filter() {
-    case "$1" in speed|everything) return 0 ;; esac
-    [ -n "$1" ] && [ "$1" = "$(compile_mode)" ] && return 0
+compile_done_filter() { # filter [target]
+    case "${2:-$(compile_mode)}" in
+        speed-profile) case "$1" in speed-profile|speed|everything) return 0 ;; esac ;;
+        quicken) case "$1" in quicken|speed-profile|speed|everything) return 0 ;; esac ;;
+        interpret-only|verify-at-runtime) [ -n "$1" ] && return 0 ;;
+        *) case "$1" in speed|everything) return 0 ;; esac
+           [ -n "$1" ] && [ "$1" = "${2:-$(compile_mode)}" ] && return 0 ;;
+    esac
     return 1
 }
 # 512 MB 机型上的大应用（dex >= COMPILE_BIG_DEX_MB，默认 120 MB）只编 verify-at-runtime（port of 70b67b0c，新机型 1.05）。
@@ -110,27 +115,38 @@ compile_dex_mb() { # pkg -> MB（读不出来返回 1）；按安装目录 + bas
     printf '%s\n%s\n' "$cdm_k" "$cdm_m" > "$cdm_c" 2>/dev/null
     echo "$cdm_m"
 }
-compile_big() { cb_m=$(compile_dex_mb "$1") && [ "$cb_m" -ge ${COMPILE_BIG_DEX_MB:-120} ]; }
+compile_timed_out() { # pkg filter：这个包（任何一次安装）用这个过滤器超时过
+    [ -f $CLOG ] && awk -v p="$1" -v m="$2" '$1 == p && $3 == "timeout" && $4 == m { f = 1 } END { exit !f }' $CLOG
+}
+compile_big() {
+    cb_m=$(compile_dex_mb "$1") && [ "$cb_m" -ge ${COMPILE_BIG_DEX_MB:-120} ] && return 0
+    compile_timed_out "$1" speed
+}
+compile_has_profile() { [ -s $SYS/data/misc/profiles/cur/0/$1/primary.prof ] || [ -s $SYS/data/misc/profiles/ref/$1/primary.prof ]; }
 compile_low_big() {
-    [ "${COMPILE_BIG_LOW:-on}" != off ] && lowmem_ram || return 1
+    lowmem_ram && [ "${COMPILE_BIG_LOW:-on}" != off ] || return 1
     compile_big "$1" && return 0
     clb_m=$(compile_dex_mb "$1") && [ "$clb_m" -ge ${COMPILE_LOW_BIG_DEX_MB:-60} ] && return 0
     clb_a=$(compile_apk_mb "$1") && [ "$clb_a" -ge ${COMPILE_LOW_BIG_APK_MB:-35} ] && return 0
     return 1
 }
-compile_pkg_mode() { if compile_low_big "$1"; then echo verify-at-runtime; else echo "$2"; fi; }   # pkg mode
+compile_light_filter() { if compile_low_big "$1"; then echo verify-at-runtime; else echo interpret-only; fi; }
+compile_pkg_mode() { # pkg mode
+    [ "$2" = speed ] && compile_low_big "$1" && { echo verify-at-runtime; return 0; }
+    [ "$2" = speed ] && compile_big "$1" || { echo "$2"; return 0; }
+    if compile_has_profile "$1" && ! compile_timed_out "$1" speed-profile; then echo speed-profile; else echo interpret-only; fi
+}
 # 这个包要不要编（$2=force 时只要装着就编）
 compile_needed() { # pkg [force]
     app_dir "$1" >/dev/null || return 1
     [ "$2" = force ] && return 0
-    compile_done_filter "$(odex_filter "$1")" && return 1
-    # 512 MB 的大应用：有 odex（安装时的 verify-at-runtime / 以前的 interpret-only）就算编好，不再为 speed 占几百 MB
-    compile_low_big "$1" && [ -n "$(odex_filter "$1")" ] && return 1
+    cn_m=$(compile_pkg_mode "$1" "$(compile_mode)")
+    compile_done_filter "$(odex_filter "$1")" "$cn_m" && return 1
     # 同一个安装 dex2oat 崩溃过（如加固包）或失败过两次就不再自动试（命令 compile <包> 仍然会强制编）
     grep -q "^$1 $(app_dir "$1") crash" $CLOG 2>/dev/null && return 1
     nf=$(grep -c "^$1 $(app_dir "$1") fail" $CLOG 2>/dev/null); [ "${nf:-0}" -ge 2 ] && return 1
     grep -q "^$1 $(app_dir "$1") capped" $CLOG 2>/dev/null && return 1
-    grep -q "^$1 $(app_dir "$1") timeout" $CLOG 2>/dev/null && return 1
+    grep -q "^$1 $(app_dir "$1") timeout $cn_m " $CLOG 2>/dev/null && return 1
     return 0
 }
 
@@ -142,6 +158,10 @@ compile_status() { # KEY=value...
 # 排队（去重）。$2=force：强制重编
 compile_enqueue() { # pkg [force]
     case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
+    # 桌面 / 输入法归 afterboot.sh 的 home_aot 编。桌面一直在跑（HostService），排进来的话工作进程要等它“退出”：
+    # 512 MB 机型上永远等不到（compile_runok 不给在跑的应用编），工作进程每 2 秒醒一次一直活到停止。更新后桌面装进
+    # /data/app，开机扫描每次都把它排进来（pw5-5192 模拟器 1.56：屏保时 pkg_busy 当成在编，整夜不冻结 Android）。
+    case "$1" in com.veradroid.home|com.veradroid.ime) return 1 ;; esac
     compile_needed "$1" "$2" || return 1
     grep -q "^$1\( \|\$\)" $CQ 2>/dev/null && return 0
     echo "$1${2:+ $2}" >> $CQ
@@ -417,24 +437,31 @@ compile_babysit_stop() { # 原因 包 日志
 # dex2oat 是 Android 的 installd 起的，不是我们的子进程：自己的 nice 管不到它。编译期间每 2 秒把所有
 # dex2oat 线程调成 nice 19 + IO 空闲（ionice -c3；没有 ionice 就只调 nice）。内存低到危险时直接杀掉 dex2oat：
 # 编译失败只是应用继续用解释执行，总比让 lowmemorykiller 杀前台应用或让机器换页卡死好。
+compile_light_run() { [ "${CBS_MODE:-}" = verify-at-runtime ]; }
 compile_babysit() { # cmd 的 pid [包]
-    killed=; cbs_miss=; t0=$(cut -d. -f1 /proc/uptime)
+    killed=; cbs_miss=; cbs_run=0; cbs_prev=$(cut -d. -f1 /proc/uptime)
     # 没有能用代码的应用（compile_nocode，开始编之前判断：-f 一开始就把旧 odex 删了）：到了前台 / 起了进程也不停
     nocode=; [ -n "$2" ] && [ -f $W/compile.nocode_now ] && nocode=1
     while kill -0 "$1" 2>/dev/null; do
-        # 容器冻结（屏保或回到 Kindle）时 dex2oat 也已暂停：低频休眠，跳过 /proc 扫描避免阻止深睡
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then
+        # 容器冻结（屏保、回到 Kindle 或空闲冻结）时 dex2oat 也已暂停：低频休眠，跳过 /proc 扫描避免阻止深睡；
+        # 冻结耗时不计入编译超时，醒来后刷新基准时间避免解冻首轮误杀
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then
             sleep 15
+            cbs_prev=$(cut -d. -f1 /proc/uptime)
             continue
         fi
+        cbs_now=$(cut -d. -f1 /proc/uptime)
+        cbs_dt=$((cbs_now - cbs_prev))
+        [ "$cbs_dt" -gt 0 ] && cbs_run=$((cbs_run + cbs_dt))
+        cbs_prev=$cbs_now
         # 已经决定停（killed 是原因）：cmd 还没返回时每一轮都再停一次这个包的 dex2oat / patchoat，不记日志
         [ -n "$2" ] && [ -n "$killed" ] && [ "$killed" != memory ] && compile_preempt_pkg "$2"
         # 正在编的应用被打开到了前台：停掉，等它离开前台再编（compile_one 重新排队）
-        if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && [ "$(compile_fg)" = "$2" ]; then
+        if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && ! compile_light_run && [ "$(compile_fg)" = "$2" ]; then
             compile_babysit_stop foreground "$2" "compile: $2 came to the foreground, stopping its dexopt (will finish after it leaves the foreground)"
         fi
         # 编着的时候这个应用起了进程（点开了 / 后台服务被拉起）：它拿到的是没写完的 odex，停掉，等它退出再编
-        if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && compile_app_running "$2"; then
+        if [ -n "$2" ] && [ -z "$killed" ] && [ -z "$nocode" ] && ! compile_light_run && compile_app_running "$2"; then
             compile_babysit_stop running "$2" "compile: $2 started while it was being compiled, stopping its dexopt (will finish after it exits)"
         fi
         # 用户在用、内存紧：停掉，等空闲再编
@@ -447,7 +474,7 @@ compile_babysit() { # cmd 的 pid [包]
         # （pw5-5182 模拟器两次："Blocked in handler on PackageManager"，PackageManager 线程停在 InstallerConnection 上，
         # 持锁的正是微信读书 653 / 679 秒的 speed 编译；用户看到的是用着应用突然回到开机画面）。以前默认 40 分钟。
         # 不管前面停没停过（以前 killed 了就不查：停了个空的那次 dex2oat 一直编到 590 秒），过了时间还有 dex2oat 就每一轮都杀。
-        if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -ge ${COMPILE_MAX_S:-540} ]; then
+        if [ "$cbs_run" -ge ${COMPILE_MAX_S:-540} ]; then
             cbs_k=
             for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do
                 compile_match_pid "$p" "$2" || continue
@@ -521,8 +548,8 @@ compile_keep_divert() { # dir ext
 # 时按路径删的）也马上放回。cmd 结束后按结果收尾（compile_keep_end）。
 compile_keep_guard() { # cmd 的 pid  oat 目录  输出文件
     while kill -0 "$1" 2>/dev/null; do
-        # 容器冻结（屏保或回到 Kindle）时 installd/dex2oat 也已暂停：低频休眠，避免 5Hz 空转阻止深睡
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then
+        # 容器冻结（屏保、空闲冻结或回到 Kindle）时 installd/dex2oat 也已暂停：低频休眠，避免 5Hz 空转阻止深睡
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then
             sleep 10
             continue
         fi
@@ -592,7 +619,7 @@ compile_light() { # pkg [timeout]
     [ "$2" = timeout ] && [ -s "$SYS/data/misc/profiles/cur/0/$1/primary.prof" ] && rf=speed-profile
     compile_low_big "$1" && rf=verify-at-runtime      # 512 MB 的大应用：只补 verify-at-runtime（见 compile_low_big）
     compile_pm_start "$1" $W/compile.light.out -m $rf -f "$1"
-    compile_babysit $cp_ "$1"; compile_pm_wait
+    CBS_MODE=$rf; compile_babysit $cp_ "$1"; CBS_MODE=; compile_pm_wait
 }
 # 被停掉（到了前台 / 起了进程 / 在用且内存紧）以后 odex 已经没了的应用（compile.restore，compile_one 记）：应用退出了、
 # 条件满足（工作进程挑包时，和别的编译同样的规矩）先补一个 interpret-only，speed 的重排照旧。
@@ -661,7 +688,7 @@ compile_one() { # pkg mode force
     cs_ts=$(date +%s)
     if compile_nocode "$pkg"; then : > $W/compile.nocode_now; else rm -f $W/compile.nocode_now; fi
     compile_pm_start "$pkg" $W/compile.out -m $mode -f $pkg
-    compile_babysit $cp_ "$pkg"
+    CBS_MODE=$mode; compile_babysit $cp_ "$pkg"; CBS_MODE=
     compile_pm_wait; rc=$?
     sec=$(( $(cut -d. -f1 /proc/uptime) - s ))
     f=$(odex_filter "$pkg")
@@ -740,8 +767,8 @@ compile_worker() {
         last=$(cat $W/compile.last 2>/dev/null)
         # 有安装 / 卸载在等 PackageManager 的锁：先让它做完
         if compile_held; then compile_status state=waiting reason=install "index=$idx" "total=$(cat $W/compile.total 2>/dev/null)" "last=$last"; compile_nap 5 || break; continue; fi
-        # 冻结（回到 Kindle / 屏保）时 Android 里的命令会一直卡住：等解冻
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then compile_status state=waiting reason=frozen "index=$idx" "total=$(cat $W/compile.total)" "last=$last"; compile_nap 30 || break; continue; fi
+        # 冻结（回到 Kindle / 屏保 / 空闲冻结）时 Android 里的命令会一直卡住：等解冻
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then compile_status state=waiting reason=frozen "index=$idx" "total=$(cat $W/compile.total)" "last=$last"; compile_nap 30 || break; continue; fi
         if ! compile_battery_ok; then compile_status state=paused reason=battery "index=$idx" "total=$(cat $W/compile.total)" "last=$last" "msg=电量低，应用优化暂停：充电或电量回到 $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20) % 以上会继续（没优化完的应用会慢一些）"; t "compile: paused (battery $(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)%, not charging, need $( [ "$COMPILE_CHARGING_ONLY" = 1 ] && echo ${COMPILE_BATT_MIN:-40} || echo 20)%)"; compile_nap 300 || break; continue; fi
         tot=$(cat $W/compile.total 2>/dev/null)
         # 上次因为“在用 + 内存紧”停过：等用户不用了（COMPILE_IDLE_S 秒没摸屏）再开始，免得开了又停
@@ -802,8 +829,14 @@ compile_worker() {
         rm -f $W/compile.runwait.$pkg
         compile_user_active || rm -f $W/compile.needidle
         idx=$((idx + 1)); echo $idx > $W/compile.index
-        compile_status state=running "pkg=$pkg" "index=$idx" "total=$tot" "last=$last"
-        compile_one "$pkg" "$(compile_pkg_mode "$pkg" "$mode")"
+        pmode=$(compile_pkg_mode "$pkg" "$mode")
+        if { [ "$pmode" = interpret-only ] || [ "$pmode" = verify-at-runtime ]; } && [ -n "$(odex_filter "$pkg")" ] && [ ! -f $W/compile.nocode.$pkg ]; then
+            t "compile: $pkg is large ($(compile_dex_mb "$pkg" || echo ?) MB dex), kept at $(odex_filter "$pkg")"
+            continue
+        fi
+        [ "$pmode" != "$mode" ] && t "compile: $pkg is large ($(compile_dex_mb "$pkg" || echo ?) MB dex), using $pmode instead of $mode"
+        compile_status state=running "pkg=$pkg" "index=$idx" "total=$tot" "last=$last" "filter=$pmode"
+        compile_one "$pkg" "$pmode"
     done
     [ -n "$gaveup" ] && return 0
     compile_status state=idle "last=$(cat $W/compile.last 2>/dev/null)" "done=$idx"

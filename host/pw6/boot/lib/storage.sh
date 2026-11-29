@@ -21,8 +21,8 @@ ST_LOCK=/dev/shm/veradroid/resize.lock             # 正在调整（tmpfs：重�
 ST_KEEP=256          # 至少给 Kindle 留这么多 MB
 ST_LOW=200           # 镜像里可用空间低于这么多 MB 就自动扩
 ST_STEP=512          # 自动扩容一次扩多少 MB
-ST_FATCAP=4095       # FAT 上单个文件的上限（4 GB - 1 字节）
-ST_HARDMAX=32768     # 再大没有意义
+ST_FATCAP=3968       # FAT32 单文件安全上限（留余量防触碰 4 GiB - 1 边界，64 MB 整数倍）
+ST_HARDMAX=65536     # 非 FAT（ext4/f2fs/exfat 等魔改大盘）允许扩到 64 GB
 ST_MINIMUM=768       # 不管用了多少，最小也不低于这个
 
 st_log() { echo "[$(date '+%F %T')] $*" >> $ST_LOG 2>/dev/null; type t >/dev/null 2>&1 && t "storage: $*" >&2; return 0; }
@@ -36,8 +36,12 @@ st_num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ ${#1} -le 6 ]; }
 st_img_mb() { stat -c %s "$SYSTEM_IMG" 2>/dev/null | awk '{ printf "%d", $1 / 1048576 }'; }
 st_img_kb() { stat -c %s "$SYSTEM_IMG" 2>/dev/null | awk '{ printf "%d", $1 / 1024 }'; }
 st_alloc_mb() { du -k "$SYSTEM_IMG" 2>/dev/null | awk '{ printf "%d", $1 / 1024 }'; }   # 真正占掉的（ext4 上镜像是稀疏文件）
-st_kfs() { stat -f -c %T /mnt/base-us 2>/dev/null; }
-st_isfat() { case "$(st_kfs)" in vfat|msdos|fat) return 0 ;; esac; return 1; }
+st_kfs() {
+    _fs=$(awk '$2 == "/mnt/base-us" { print $3 }' /proc/mounts 2>/dev/null | tail -1)
+    [ -n "$_fs" ] || _fs=$(stat -f -c %T /mnt/base-us 2>/dev/null)
+    echo "$_fs"
+}
+st_isfat() { case "$(st_kfs)" in vfat|msdos|fat|fat32) return 0 ;; esac; return 1; }
 st_mounted() { grep -q " $SYS " /proc/mounts; }
 # 超级块里的一个 32 位小端字段（偏移从超级块开头算）。直接读镜像文件，不需要 dumpe2fs。
 st_sb() { dd if="$SYSTEM_IMG" bs=1 skip=$((1024 + $1)) count=4 2>/dev/null | od -An -tu4 2>/dev/null | tr -d ' \n'; }
@@ -132,7 +136,9 @@ st_notify_flush() {
 st_check() { # MB（先 st_calc）
     st_num "$1" || { echo nan; return 1; }
     d=$(($1 - ST_IMG)); [ $d -lt 0 ] && d=$((-d))
-    [ $d -ge 16 ] || { echo same; return 1; }
+    if [ $d -lt 16 ]; then
+        if [ "$1" -eq "$ST_IMG" ] && st_needs_fill; then :; else echo same; return 1; fi
+    fi
     if [ "$1" -lt "$ST_IMG" ]; then
         [ "$1" -ge "$ST_MIN" ] || { echo small; return 1; }
         return 0
@@ -384,10 +390,10 @@ st_cmd() {
             mv -f "$X/ctl/storage.result.tmp.$_sc_p" $X/ctl/storage.result 2>/dev/null
             st_cmd info ;;
     auto)   case "$2" in on|1) v=1 ;; off|0) v=0 ;; *) return 0 ;; esac
-            touch $SYS/settings.conf
-            grep -v "^STORAGE_AUTO=" $SYS/settings.conf > $SYS/settings.conf.tmp 2>/dev/null
-            echo "STORAGE_AUTO=$v" >> $SYS/settings.conf.tmp; mv -f $SYS/settings.conf.tmp $SYS/settings.conf
+            vd_conf_set $SYS/settings.conf STORAGE_AUTO "$v" || st_log "could not save STORAGE_AUTO (disk full?), settings.conf left as it was"
             [ $v = 0 ] && rm -f $ST_PENDING
+            type settings_load >/dev/null 2>&1 && settings_load
+            type settings_publish >/dev/null 2>&1 && settings_publish
             st_log "auto grow $v"; st_cmd info ;;
     esac
 }

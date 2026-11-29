@@ -19,9 +19,9 @@ trap 'st_unlock' EXIT
 st_calc
 FROM=$ST_IMG
 e=$(st_check "$TO")
-[ -z "$e" ] || { st_last refused resize "$FROM" "$TO" "$e"; exit 4; }
-[ "$TO" -gt "$FROM" ] && OP=grow || OP=shrink
-RES=$(st_tool resize2fs) || { st_last failed $OP "$FROM" "$TO" notool; exit 5; }
+[ -z "$e" ] || { rm -f $ST_STATE; st_last refused resize "$FROM" "$TO" "$e"; st_notify_last; st_unlock; trap - EXIT; st_cmd info; exit 4; }
+[ "$TO" -ge "$FROM" ] && OP=grow || OP=shrink
+RES=$(st_tool resize2fs) || { rm -f $ST_STATE; st_last failed $OP "$FROM" "$TO" notool; st_notify_last; st_unlock; trap - EXIT; st_cmd info; exit 5; }
 WAS=; P=$(cat $W/pid 2>/dev/null); [ -n "$P" ] && kill -0 "$P" 2>/dev/null && WAS=1
 st_log "offline $OP $FROM -> $TO MB (android ${WAS:+running}${WAS:-stopped}, used $ST_FS_USED, kindle free $ST_KFREE)"
 show() { [ -n "$WAS" ] && splash "$1" 36; st_log "step: $1"; }
@@ -53,7 +53,7 @@ if [ -n "$WAS" ]; then
       i=0; while pgrep -f "$SYSTEM_IMG" >/dev/null 2>&1 && [ $i -lt 900 ]; do sleep 2; i=$((i + 1)); done
       st_unlock
       restart_after ) </dev/null >/dev/null 2>&1 &
-    [ -f $W/frozen ] || touch $X/ctl/sleep 2>/dev/null      # 显示桥别再画 Android 的帧
+    touch $X/ctl/sleep 2>/dev/null                          # 显示桥别再画 Android 的帧（冻结态也先置上，防 stop.sh 解冻期间残帧盖屏）
     splash "正在调整存储空间（1/4）：关闭 Android…" 36
     touch $W/restarting                                     # stop.sh：不要把 Kindle 界面放出来
     sh "$VD/boot/stop.sh" >/dev/null 2>&1
@@ -74,11 +74,11 @@ finish() { # result reason
     st_last "$1" $OP "$FROM" "$(st_img_mb)" "$2"
     st_notify_last
     st_unlock; trap - EXIT; unset ST_OWNER
-    touch $RDONE          # 守护进程：正常收尾，不用它管
     if [ -n "$WAS" ]; then
         case "$1" in ok) splash "存储空间已调整为 $(st_img_mb) MB，正在启动…" 36 ;; *) splash "存储空间没有调整（数据没有变化），正在启动…" 36 ;; esac
         restart_after       # Android 起不来就把 Kindle 界面放出来，别停在开机画面上
     fi
+    touch $RDONE            # 守护进程：重启收尾完成，不用它管
     exit 0
 }
 if st_mounted || [ -n "$(img_loops)" ]; then st_log "image still busy"; finish failed busy; fi

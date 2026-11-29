@@ -2,7 +2,7 @@
 # 网络：Kindle 内核没有 veth，容器有自己的 net 命名空间，用 slirp4netns（用户态 NAT，官方静态二进制）经 /dev/net/tun
 # 在里面造 eth0。容器内网段刻意避开常见的 10.0.2.0/24、198.18/15（Clash）、100.64/10（Tailscale）、172.17（Docker）、10.233（K8s）。
 # 系统里的 Wi-Fi 是假的：真正的 Wi-Fi 连接由 Kindle 管，系统只看到一块 eth0。
-NET=10.157.43
+NET=10.168.77
 SLIRP=$VD/bin/slirp4netns
 
 net_setup() {
@@ -40,16 +40,19 @@ wifi_ps_off() {
     [ "$(wifi_ps_state)" = on ] && wifi_ps_set off && touch $W/wifi.ps && t "wifi: power saving off (${WIFI_PS:-auto})"
     return 0
 }
-wifi_ps_restore() { [ -f $W/wifi.ps ] && rm -f $W/wifi.ps && wifi_ps_set on && t "wifi: power saving restored"; return 0; }
+wifi_ps_restore() { [ -f $W/wifi.ps ] && { wifi_ps_set on || [ "$(wifi_ps_state)" = on ]; } && rm -f $W/wifi.ps && t "wifi: power saving restored"; return 0; }
 # 看门狗每轮调一次（冻结 / 屏保时不调，那时已经恢复）
 wifi_ps_tick() {
     case "${WIFI_PS:-auto}" in
         on)  wifi_ps_restore ;;
         off) wifi_ps_off ;;
         *)
-            d=$(wifi_dev); now=$(cut -d. -f1 /proc/uptime)
-            rx=$(cat /sys/class/net/$d/statistics/rx_bytes 2>/dev/null || echo 0)
-            set -- $(cat $W/wifi.rx 2>/dev/null); prx=${2:-$rx}; pt=${1:-$now}
+            # 看门狗每轮都跑：uptime / 计数 / 上次的值用 read 读，不再开 cut / cat 子进程（GitHub #30）
+            d=$(wifi_dev); read -r now _ < /proc/uptime; now=${now%%.*}
+            rx=; [ -r /sys/class/net/$d/statistics/rx_bytes ] && read -r rx < /sys/class/net/$d/statistics/rx_bytes
+            case "$rx" in ''|*[!0-9]*) rx=0 ;; esac
+            pt=; prx=; [ -r $W/wifi.rx ] && read -r pt prx _ < $W/wifi.rx
+            prx=${prx:-$rx}; pt=${pt:-$now}
             echo "$now $rx" > $W/wifi.rx
             busy=
             [ -f $W/fwd.id ] && busy=fwd                                  # 传书网页开着
@@ -66,7 +69,9 @@ wifi_ps_tick() {
             fi
             dt=$((now - pt)); [ $dt -gt 0 ] && [ $(( (rx - prx) / dt )) -ge ${WIFI_BUSY_BPS:-16384} ] && busy=rx   # ≥ 16 KB/s 下载/同步时临时关省电，避免后台心跳误唤醒射频
             if [ -n "$busy" ]; then echo $now > $W/wifi.busy; wifi_ps_off
-            elif [ -f $W/wifi.ps ] && [ $((now - $(cat $W/wifi.busy 2>/dev/null || echo 0))) -ge 60 ]; then wifi_ps_restore
+            elif [ -f $W/wifi.ps ]; then
+                wb=; [ -r $W/wifi.busy ] && read -r wb < $W/wifi.busy; case "$wb" in ''|*[!0-9]*) wb=0 ;; esac
+                [ $((now - wb)) -ge 60 ] && wifi_ps_restore
             fi ;;
     esac
 }
@@ -133,7 +138,7 @@ net_start() {
 # “解析域名 + 连 80 端口”（Android 自己的解析器和路由，toybox nc）。不通而 Kindle 通：先刷新 slirp 的 DNS 再试，还不通就重启
 # slirp（Android 的 eth0 重建、重新 DHCP，旧连接全部断开重连）；chroot 模式下 netd 卡死就结束它（init 会拉起来）。每一步记日志。
 # 用着的时候（没冻结、没屏保）每 NET_CHECK_S 秒（默认 600，0 = 不查）也查一次；平时看门狗只比较几个 /sys、/proc 里的值，不发包。
-NET_PROBE_HOSTS=${NET_PROBE_HOSTS:-"connect.rom.miui.com www.baidu.com www.qq.com"}
+NET_PROBE_HOSTS=${NET_PROBE_HOSTS:-"connect.rom.miui.com www.baidu.com www.qq.com cp.cloudflare.com"}   # 最后一个不在国内：国外 / 屏蔽了国内站的网络上，前三个全不通不等于没网（每个最多 12 秒）
 net_sig() { # Kindle 现在的网络：默认路由的网卡 + 它的 ifindex + IPv4 地址 + 网关 + DNS（变了就要查一次）
     set -- $(ip route 2>/dev/null | awk '$1 == "default" { d=""; g=""; for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); else if ($i == "via") g = $(i + 1) } if (d != "") { print d, g; exit } }')
     ns_dev=$1; ns_gw=$2
@@ -169,6 +174,7 @@ net_slirp_dns() { # slirp 的上游 DNS 换成 Kindle 现在的（同一个文�
     rm -f $W/resolv.new
 }
 net_slirp_restart() {
+    type settings_load >/dev/null 2>&1 && settings_load
     sp=$(cat $W/slirp.pid 2>/dev/null)
     for p in $(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null) $sp; do kill -CONT $p 2>/dev/null; kill $p 2>/dev/null; done
     i=0; while [ $i -lt 20 ] && [ -n "$(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null)" ]; do usleep 100000; i=$((i + 1)); done
@@ -191,7 +197,9 @@ net_slirp_restart() {
                 P=$_dp; $(vd_in) /system/bin/ip -4 addr show dev eth0 2>/dev/null | grep -q 'inet ' && break
                 sleep 1; _di=$((_di + 1))
             done
+            [ -n "$_dp" ] && kill -0 "$_dp" 2>/dev/null || exit 0
             sleep 2
+            [ -n "$_dp" ] && kill -0 "$_dp" 2>/dev/null || exit 0
             dns_apply
         ) </dev/null >/dev/null 2>&1 &
     fi
@@ -222,6 +230,7 @@ net_heal() {
     i=0; while ! net_host_up && ! net_frozen && [ $i -lt 45 ]; do sleep 2; i=$((i + 1)); done
     net_frozen && { t "net check ($nh_why): android frozen/saver while waiting, skipping"; return 0; }
     net_host_up || { t "net check ($nh_why): kindle has no network itself, nothing to do"; return 0; }
+    net_sig > $W/netheal.sig 2>/dev/null     # 这次检查开始时的网络：探测失败后和现在比，变了就是 Wi-Fi 在探测的时候被重建，不是真断网
     # chroot：给 Android 的那份（DNS 等）按 Kindle 现在的重写，但只在默认路由还在同一块网卡上时（Wi-Fi 断着、走 USB 网络的那一刻
     # 写进去的 iface=usb0 会让以太网服务一直等一块它不跟踪的网卡：模拟器实测）
     if [ "$(cat $W/mode 2>/dev/null)" = chroot ]; then
@@ -229,9 +238,23 @@ net_heal() {
     else net_slirp_dns; fi
     sleep ${NET_SETTLE_S:-3}
     net_frozen && { t "net check ($nh_why): android frozen/saver before probe, skipping"; return 0; }
-    net_probe && { [ "$nh_why" = periodic ] || t "net check ($nh_why): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) ok" > $W/net.last; return 0; }
+    net_probe; nh_pr=$?
+    [ $nh_pr = 0 ] && { [ "$nh_why" = periodic ] || t "net check ($nh_why): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) ok" > $W/net.last; rm -f $W/net.fail; return 0; }
+    # 2 = Android 没在跑（崩溃 / 正在停止）：不是网络的问题，别去“修”（以前走到下面重启 slirp，$P 是空的）
+    [ $nh_pr = 2 ] && { t "net check ($nh_why): android is not running, skipping"; return 0; }
     net_frozen && { t "net check ($nh_why): android frozen/saver during probe, skipping repair"; return 0; }
     net_host_up || { t "net check ($nh_why): kindle lost network during probe, skipping repair"; return 0; }
+    # 探测的这十几秒里 Kindle 的网络又变了（醒来后 wlan0 被重建：用户诊断里“resume 检查失败、紧接着 change 检查通过”）：
+    # 失败多半是探测打在了旧网卡上，重启 slirp / 杀 netd 只会把刚连上的网络再打断一次。不修，按新网络再查一次。
+    if [ "$(net_sig)" != "$(cat $W/netheal.sig 2>/dev/null)" ]; then
+        t "net check ($nh_why): the kindle network changed during the probe, checking again instead of repairing"
+        echo change > $W/netheal.again; return 0
+    fi
+    # 同一个网络上已经修过一次还是不通（网页认证、只放行部分站点的网络）：定时检查不再每 10 分钟重启一次 slirp 把下载打断
+    if [ "$nh_why" = periodic ] && [ "$(cat $W/net.fail 2>/dev/null)" = "$(net_sig)" ]; then
+        echo "$(cut -d. -f1 /proc/uptime) fail" > $W/net.last
+        return 1
+    fi
     t "net check ($nh_why): android cannot reach the internet but the kindle is online ($(net_sig)): repairing"
     if [ "$(cat $W/mode 2>/dev/null)" = chroot ]; then
         hostnet_fix_rules
@@ -248,22 +271,48 @@ net_heal() {
         net_slirp_restart; sleep 12
     fi
     net_frozen && { t "net check ($nh_why): android frozen/saver during repair, skipping"; return 0; }
-    if net_probe; then t "net: repaired ($nh_why): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) repaired" > $W/net.last; return 0; fi
+    if net_probe; then t "net: repaired ($nh_why): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) repaired" > $W/net.last; rm -f $W/net.fail; return 0; fi
     sleep 15
     net_frozen && { t "net check ($nh_why): android frozen/saver during repair retry, skipping"; return 0; }
-    if net_probe; then t "net: repaired ($nh_why, slow): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) repaired" > $W/net.last; return 0; fi
+    if net_probe; then t "net: repaired ($nh_why, slow): ok ($NP_OK)"; echo "$(cut -d. -f1 /proc/uptime) repaired" > $W/net.last; rm -f $W/net.fail; return 0; fi
     net_frozen && { t "net check ($nh_why): android frozen/saver after repair, skipping"; return 0; }
     net_host_up || { t "net check ($nh_why): kindle lost network during repair, skipping"; return 0; }
+    net_sig > $W/net.fail 2>/dev/null
+    if [ "$(net_sig)" != "$(cat $W/netheal.sig 2>/dev/null)" ]; then   # 修的时候网络又变了：不算这个网络修不好，换新网络再查
+        t "net check ($nh_why): the kindle network changed during the repair, checking again"
+        rm -f $W/net.fail; echo change > $W/netheal.again; return 0
+    fi
     t "net: still no network in android after repair ($nh_why); kindle: $(net_sig)"
     echo "$(cut -d. -f1 /proc/uptime) fail" > $W/net.last
     vd_slog "network: android had no network after $nh_why and the automatic repair did not help (kindle: $(net_sig))"
     return 1
 }
-net_heal_kick() { # 后台查一次（已经在查就不再起）
+# 后台查一次（已经在查就不再起）。三个入口（看门狗、醒来、解冻）在不同进程里：以前先看 netheal.pid 再起、最后才写 pid，
+# 两个同时进来会各起一份，先结束的删掉 netheal.pid，另一份 stop.sh 就杀不到了（GitHub #6）。现在 mkdir 锁，拿到锁才起。
+# 锁在、进程不在：刚 mkdir 还没写 pid（10 秒内）当它在跑；更老的是被杀掉（freeze.sh / stop.sh）留下的，收回来。
+net_heal_kick() {
     [ "${NET_CHECK:-1}" = 1 ] || return 0
-    alive $W/netheal.pid && return 0
-    ( net_heal "$1"; rm -f $W/netheal.pid ) </dev/null >>$LOG 2>&1 &
+    if ! mkdir $W/netheal.lock 2>/dev/null; then
+        nk_p=$(cat $W/netheal.lock/pid 2>/dev/null)
+        if [ -n "$nk_p" ] && kill -0 "$nk_p" 2>/dev/null; then
+            # 正在查：Kindle 的网络和它开始时不一样了（换 Wi-Fi / wlan0 重建）就让它跑完后再查一次，别把这次变化丢掉
+            # （以前直接返回：用户诊断里 resume 检查正在修的时候 change 被丢掉，要等 10 分钟后的定时检查才再看）
+            [ "$(net_sig 2>/dev/null)" != "$(cat $W/netheal.sig 2>/dev/null)" ] && echo "$1" > $W/netheal.again
+            return 0
+        fi
+        if [ -z "$nk_p" ]; then     # pid 还没写 / 正在写（空文件）
+            nk_t=$(stat -c %Y $W/netheal.lock 2>/dev/null)
+            case "$nk_t" in ''|*[!0-9]*) return 0 ;; esac
+            [ $(( $(date +%s) - nk_t )) -lt 10 ] && return 0
+        fi
+        rm -f $W/netheal.lock/pid; rmdir $W/netheal.lock 2>/dev/null
+        mkdir $W/netheal.lock 2>/dev/null || return 0
+    fi
+    ( net_heal "$1"; nk_r=0
+      while [ -f $W/netheal.again ] && [ $nk_r -lt 2 ]; do nk_w=$(cat $W/netheal.again 2>/dev/null); rm -f $W/netheal.again; nk_r=$((nk_r + 1)); net_heal "${nk_w:-change}"; done
+      rm -f $W/netheal.again $W/netheal.pid $W/netheal.lock/pid; rmdir $W/netheal.lock 2>/dev/null ) </dev/null >>$LOG 2>&1 &
     echo $! > $W/netheal.pid
+    { echo $! > $W/netheal.lock/pid; } 2>/dev/null   # 已经查完、锁也删了：不要紧
 }
 # 看门狗每轮（没冻结时）调：Kindle 的网络变了 → 查；用着的时候每 NET_CHECK_S 秒查一次（屏保 / 冻结时不查）
 net_watch_tick() {

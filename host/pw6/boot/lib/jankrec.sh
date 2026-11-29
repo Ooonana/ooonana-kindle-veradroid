@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 卡顿记录（JANKREC=1 才开，默认关；docs/jank.md）：机主觉得“卡”的那一刻按一下手势（动作 jank）或发命令 jankdump，
 # 把之前十几秒的情况存成一个文件，事后就能看出那次卡在哪（CPU 被谁占、在不在换页 / 读盘、显示桥那几次刷新各用了多久）。
 #   每 2 秒：一行系统计数（/proc/stat 的 CPU、vmstat 里换页 / 读盘 / 回收、CPU 频率、可用内存），只留最后 12 行；

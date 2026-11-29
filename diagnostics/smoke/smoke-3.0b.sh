@@ -37,13 +37,13 @@ $FBINK -q -y 30 -t regular=$KFONT,px=32 "${HOLD} 秒后自动恢复"
 sleep 3
 H1=$(fbhash)
 echo "fb hash after draw: $H1"
-sleep $((HOLD - 3))
+[ "$HOLD" -gt 3 ] 2>/dev/null && sleep $((HOLD - 3))
 H2=$(fbhash)
 echo "fb hash before resume: $H2  (same=$([ "$H1" = "$H2" ] && echo yes || echo NO))"
 
 echo; echo "== resume"
 $FW start
-trap - EXIT
+trap - EXIT INT TERM HUP
 sleep 20
 echo; echo "== after resume (+20s)"
 $FW status

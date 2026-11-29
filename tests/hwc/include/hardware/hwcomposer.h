@@ -14,12 +14,14 @@ enum { HWC_BACKGROUND_LAYER_SUPPORTED = 0, HWC_VSYNC_PERIOD = 1, HWC_DISPLAY_TYP
 enum { HWC_DISPLAY_NO_ATTRIBUTE = 0, HWC_DISPLAY_VSYNC_PERIOD = 1, HWC_DISPLAY_WIDTH = 2, HWC_DISPLAY_HEIGHT = 3,
        HWC_DISPLAY_DPI_X = 4, HWC_DISPLAY_DPI_Y = 5 };
 typedef struct hwc_rect { int left, top, right, bottom; } hwc_rect_t;
+typedef struct hwc_region { size_t numRects; hwc_rect_t const *rects; } hwc_region_t;
 typedef struct hwc_layer_1 {
     int32_t compositionType; uint32_t hints, flags;
     buffer_handle_t handle;
     uint32_t transform; int32_t blending;
     hwc_rect_t sourceCropi;
     hwc_rect_t displayFrame;
+    hwc_region_t visibleRegionScreen;
     int acquireFenceFd, releaseFenceFd;
     uint8_t planeAlpha;
 } hwc_layer_1_t;

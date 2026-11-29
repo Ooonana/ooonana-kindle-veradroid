@@ -16,7 +16,7 @@ for h in pw6 k49; do
     grep -q '^    webview_prepare ' $c || fail "$c: container_start does not call webview_prepare"
     grep -q '^        webview_mount ' $c || fail "$c: run_in_ns does not call webview_mount"
     grep -q '^    WEBVIEW=stock ' $s || fail "$s: WEBVIEW default is not stock"
-    grep -q 'USB_ASK UPDATE_BACKUP WEBVIEW; do eval' $s || fail "$s: settings_publish does not publish WEBVIEW"
+    grep -q 'USB_ASK UPDATE_BACKUP UPDATE_CHANNEL WEBVIEW; do eval' $s || fail "$s: settings_publish does not publish WEBVIEW"
     grep -q 'IDLE_FREEZE_EXCLUDE USB_ASK WEBVIEW; do$' $s || fail "$s: settings_apply does not accept WEBVIEW"
     grep -q 'WEBVIEW=stock|WEBVIEW=alt|WEBVIEW=default) ;;' $s || fail "$s: WEBVIEW values not validated"
     grep -q "WEBVIEW_ALT_OK=" $s || fail "$s: WEBVIEW_ALT_OK not published"

@@ -86,6 +86,43 @@ for I in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
     CASE=reinstall; run "$I"
     has "fonts/我的字体.ttf" user; has "fonts/家族/Bold.otf" user; has "screensaver/my photo.jpg" user; has fonts/DroidSansFallback.ttf new
     [ -e "$K" ] && bad "$I $CASE: backup/user-files left behind ($(find "$K" | tr '\n' ' '))"
+
+    # 4b. 模拟 vfat：ln 失败且 cp -a/-p 因不支持 chown/chmod 返回非零，验证普通文件与目录都能完整迁回且不误删已有文件
+    CASE=vfat-fallback
+    VF=$T/vfat; rm -rf "$VF"; mkdir -p "$VF/bin" "$VF/src/fonts/家族" "$VF/src/extra_dir" "$VF/dst/fonts"
+    echo keep-existing > "$VF/dst/fonts/existing.ttf"
+    echo should-not-overwrite > "$VF/src/fonts/existing.ttf"
+    echo vfat-font > "$VF/src/fonts/my.ttf"
+    echo vfat-sub > "$VF/src/fonts/家族/Sub.otf"
+    echo vfat-dir-file > "$VF/src/extra_dir/inner.txt"
+    ln -s "$VF/src/extra_dir" "$VF/src/fonts/linked_dir"
+    cat > "$VF/bin/ln" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+    cat > "$VF/bin/cp" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+    case "$a" in
+        -*a*|-*p*) /bin/cp "$@"; exit 1 ;;
+    esac
+done
+exec /bin/cp "$@"
+EOF
+    chmod +x "$VF/bin/ln" "$VF/bin/cp"
+    {
+        echo 'set -eu'
+        echo "PATH='$VF/bin':\"\$PATH\"; export PATH"
+        blk "$I" vd_user_carry
+        echo "n=\$( ( cd '$VF/src/fonts' && find . ) | vd_user_carry1 '$VF/src/fonts' '$VF/dst/fonts' '$VF/no-bundled' '' )"
+        echo 'echo "carried=$n"'
+    } > "$T/vfat.sh"
+    ( $SH "$T/vfat.sh" ) > "$T/out" 2>"$T/err" || bad "$I $CASE: rc=$? $(tail -3 "$T/err" | tr '\n' ' ')"
+    grep -qx 'carried=3' "$T/out" || bad "$I $CASE: $(cat "$T/out")"
+    [ "$(cat "$VF/dst/fonts/my.ttf" 2>/dev/null)" = vfat-font ] || bad "$I $CASE: my.ttf missing/corrupt"
+    [ "$(cat "$VF/dst/fonts/家族/Sub.otf" 2>/dev/null)" = vfat-sub ] || bad "$I $CASE: Sub.otf missing/corrupt"
+    [ "$(cat "$VF/dst/fonts/linked_dir/inner.txt" 2>/dev/null)" = vfat-dir-file ] || bad "$I $CASE: linked_dir missing/corrupt"
+    [ "$(cat "$VF/dst/fonts/existing.ttf" 2>/dev/null)" = keep-existing ] || bad "$I $CASE: existing.ttf clobbered"
 done
 
 # 5. 同一份代码

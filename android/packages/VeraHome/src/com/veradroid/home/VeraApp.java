@@ -16,6 +16,7 @@ import android.widget.FrameLayout;
 public class VeraApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
+        HostLink.init(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { clearTopShadow(a); }
             @Override public void onActivityStarted(Activity a) { clearTopShadow(a); }
@@ -25,6 +26,18 @@ public class VeraApp extends Application {
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
             @Override public void onActivityDestroyed(Activity a) { }
         });
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN
+                || level == TRIM_MEMORY_RUNNING_LOW
+                || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            Lib.trimMemory();
+            Theme.trimMemory();
+            BlocksCards.trimMemory();
+            SwitcherActivity.ICONS.clear();
+        }
     }
 
     static void clearTopShadow(Activity a) {

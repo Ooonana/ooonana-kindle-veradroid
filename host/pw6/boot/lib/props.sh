@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Per-model Android properties (stage 2 of the image optimisation; docs/slim-android.md "按机型").
 # The image flavours stay generic (pw6 / k49); what differs per model is data in models/<model>.conf, in the section
 #   # >>> android props

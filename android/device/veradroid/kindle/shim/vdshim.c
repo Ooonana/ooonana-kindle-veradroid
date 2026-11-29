@@ -24,10 +24,12 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef __NR_memfd_create
@@ -408,4 +410,83 @@ int fallocate64(int fd, int mode, off64_t offset, off64_t len)
         return -1;
     }
     return rc;
+}
+
+/*
+ * Optional async fsync (inspired by libeatmydata):
+ * When /dev/kfb/fastio exists (host KFB_FASTIO=1), fsync/fdatasync/syncfs on valid fds return 0
+ * immediately instead of stalling 10-80ms on slow eMMC + loop ext4 double-journal commits.
+ * Host mounts with commit=60 and runs sync before sleep/stop/shutdown to preserve data safety.
+ * Set VDSHIM_FASTIO_FLAG in tests to override the flag path without the 10s cache.
+ */
+static const char *g_fastio_flag_path = NULL;
+
+__attribute__((constructor))
+static void vdshim_init(void)
+{
+    const char *env = getenv("VDSHIM_FASTIO_FLAG");
+    g_fastio_flag_path = (env && env[0]) ? env : NULL;
+}
+
+static int fastio_enabled(void)
+{
+    int saved = errno;
+    if (g_fastio_flag_path) {
+        int on = ((int)syscall(__NR_faccessat, AT_FDCWD, g_fastio_flag_path, F_OK, 0) == 0);
+        errno = saved;
+        return on;
+    }
+    static volatile long last_sec = -100;
+    static volatile int cached = 0;
+    struct timespec ts;
+    long now = (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) ? (long)ts.tv_sec : 0;
+    if (last_sec == -100 || now - last_sec >= 10 || now < last_sec) {
+        cached = ((int)syscall(__NR_faccessat, AT_FDCWD, "/dev/kfb/fastio", F_OK, 0) == 0);
+        last_sec = now;
+    }
+    errno = saved;
+    return cached;
+}
+
+static int fastio_check_fd(int fd)
+{
+    int saved = errno;
+    if (fd < 0 || (int)syscall(__NR_fcntl, fd, F_GETFD) < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    errno = saved;
+    return 0;
+}
+
+int fsync(int fd)
+{
+    if (fastio_enabled()) return fastio_check_fd(fd);
+    static int (*real_fn)(int);
+    if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
+    if (real_fn) return real_fn(fd);
+    return (int)syscall(__NR_fsync, fd);
+}
+
+int fdatasync(int fd)
+{
+    if (fastio_enabled()) return fastio_check_fd(fd);
+    static int (*real_fn)(int);
+    if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");
+    if (real_fn) return real_fn(fd);
+    return (int)syscall(__NR_fdatasync, fd);
+}
+
+int syncfs(int fd)
+{
+    if (fastio_enabled()) return fastio_check_fd(fd);
+    static int (*real_fn)(int);
+    if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "syncfs");
+    if (real_fn) return real_fn(fd);
+#ifdef __NR_syncfs
+    return (int)syscall(__NR_syncfs, fd);
+#else
+    errno = ENOSYS;
+    return -1;
+#endif
 }

@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
@@ -112,6 +113,8 @@ final class Panel {
     private View lightRow, warmRow, sleepRow;
     private Check autoLight;
     private final LinearLayout[] pages = new LinearLayout[4];
+    private final View[] pageContainers = new View[4];
+    private final ScrollView[] pageScrolls = new ScrollView[4];
     private static final int P_MAIN = 0, P_DISPLAY = 1, P_MORE = 2, P_NOTES = 3;
     private static final String[] PAGE_TITLE = { "", "显示", "更多", "通知" };
     private int current = P_MAIN;
@@ -142,7 +145,7 @@ final class Panel {
     private int animOn = 0;          // 宿主的 KFB_ANIM_MODE：0 = 关，1–5 = 开（跟随手势 / 左右上下滑）
     private int animLast = 1;        // 上次打开时用的模式，重新打开时恢复它（不再一律改成 1）
     private String seenStatus = null;  // 上次画面板时 status + settings 的原文：没变就不再画一遍（墨水屏）
-    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0;
+    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0, lastModeSetAt = 0;
     private boolean offArmed;
 
     private static final String[] CONTRAST = { "1.0", "1.3", "1.6", "1.9", "2.2" };
@@ -198,8 +201,21 @@ final class Panel {
         for (int i = 0; i < pages.length; i++) {
             LinearLayout p = new LinearLayout(ctx);
             p.setOrientation(LinearLayout.VERTICAL);
-            p.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
-            content.addView(p, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            if (i == P_NOTES) {
+                p.setVisibility(View.GONE);
+                content.addView(p, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                pageContainers[i] = p;
+            } else {
+                ScrollView sv = new ScrollView(ctx);
+                sv.setFillViewport(true);
+                sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                sv.setVerticalScrollBarEnabled(false);
+                sv.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+                sv.addView(p, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                content.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                pageScrolls[i] = sv;
+                pageContainers[i] = sv;
+            }
             pages[i] = p;
         }
         // 面板底边：一条粗黑线，和下面的应用明确分开
@@ -209,10 +225,14 @@ final class Panel {
         build(P_MAIN);
     }
 
-    /** 高度固定为半屏多一点：换到“显示”“更多”时面板不变大变小。 */
+    /** 高度固定：竖屏半屏多一点，横屏或矮屏放宽到 80%（仍留出底部点击收起区），换页时不变大变小。 */
     private WindowManager.LayoutParams params() {
+        android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        boolean compact = dm.heightPixels < dm.widthPixels || dm.heightPixels < dp(640);
+        float ratio = compact ? 0.80f : 0.56f;
+        int panelH = Math.min((int) (dm.heightPixels * ratio), Math.max(dp(240), dm.heightPixels - dp(64)));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.56),
+            ViewGroup.LayoutParams.MATCH_PARENT, panelH,
             WindowManager.LayoutParams.TYPE_SYSTEM_ALERT,      // 比状态栏那条（TYPE_PHONE）高一层，盖在它上面，不用先把它撤掉
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.OPAQUE);
@@ -230,6 +250,7 @@ final class Panel {
         showing = true;
         HostLink.epdHint(PANEL_HINT_MS, PANEL_HINT_PCT);
         if (attached) Perf.measure(root, "panel (reused)");
+        if (pageScrolls[current] != null) pageScrolls[current].scrollTo(0, 0);
         paintClock();
         readStatus();
         if (!attached) {
@@ -254,6 +275,7 @@ final class Panel {
         HostLink.epdHint(PANEL_HINT_MS, PANEL_HINT_PCT);
         frame.setVisibility(View.GONE);
         if (current != P_MAIN) show(P_MAIN);
+        else if (pageScrolls[P_MAIN] != null) pageScrolls[P_MAIN].scrollTo(0, 0);
     }
 
     private void destroy() {
@@ -452,7 +474,8 @@ final class Panel {
         clock.setVisibility(main ? View.VISIBLE : View.GONE);
         info.setVisibility(main ? View.VISIBLE : View.INVISIBLE);
         bellBtn.setVisibility(idx == P_NOTES ? View.INVISIBLE : View.VISIBLE);
-        for (int i = 0; i < pages.length; i++) pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < pages.length; i++) pageContainers[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+        if (pageScrolls[idx] != null) pageScrolls[idx].scrollTo(0, 0);
         if (fresh) { seenStatus = null; readStatus(); }   // 新搭的控件按当前状态填一次
         if (idx == P_DISPLAY) readLocal();
         if (idx == P_NOTES) loadNotes();
@@ -575,7 +598,7 @@ final class Panel {
         else if ("switch".equals(id)) { startActivity(new Intent(ctx, SwitcherActivity.class)); finish(); }
         else if ("restart".equals(id)) { HostLink.cmd("restart"); finish(); }
         else if ("stop".equals(id)) HostLink.cmd("stop");
-        else if ("clean".equals(id)) { final String prev = Cleaner.previousApp(ctx); finish(); cleanNow(ctx, prev); }
+        else if ("clean".equals(id)) { final String prev = Cleaner.foregroundApp(ctx); finish(); cleanNow(ctx, prev); }
     }
 
     /** 面板的“清后台”：除了前台那个，后台的用户应用都停掉，在屏幕下方提示清了几个、多出多少内存。 */
@@ -625,7 +648,7 @@ final class Panel {
     /** “显示”：墨水屏相关的显示设置。全部即时生效。 */
     private void buildDisplay(LinearLayout p) {
         mode = new Seg(ctx, new String[] { "均衡", "灰度最准", "最快" }, 15, new Seg.Listener() {
-            @Override public void onPick(int i) { HostLink.settings("KFB_SMOOTH=0\nKFB_MODE=" + MODE_V[i] + "\n"); }
+            @Override public void onPick(int i) { lastModeSetAt = android.os.SystemClock.uptimeMillis(); HostLink.settings("KFB_SMOOTH=0\nKFB_MODE=" + MODE_V[i] + "\n"); }
         });
         p.addView(labeled("刷新方式", mode, 76));
         flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页" }, 15, new Seg.Listener() {
@@ -652,7 +675,7 @@ final class Panel {
         two.addView(Ui.text(ctx, "对比度", 16, false));
         two.addView(cr);
         two.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1));
-        two.addView(Ui.text(ctx, "翻页动画", 16, false));
+        two.addView(Ui.text(ctx, HostLink.animExperimental(ctx) ? "翻页动画(实验)" : "翻页动画", 16, false));
         animToggle = new Icons.Toggle(ctx, animOn > 0, new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { animOn = on ? animLast : 0; HostLink.settings("KFB_ANIM_MODE=" + animOn + "\n"); paintToggles(); }
         });
@@ -665,7 +688,7 @@ final class Panel {
         // 每个应用单独一套显示效果：针对打开面板前正在用的那个应用
         p.addView(nav("当前应用的优化", "刷新、全刷、对比度、字号，只对这一个应用生效", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                String pkg = Cleaner.previousApp(ctx);
+                String pkg = Cleaner.foregroundApp(ctx);
                 if (pkg == null) { hint("现在前台是桌面：长按桌面上的应用图标，选“应用优化”"); return; }
                 String label = pkg;
                 try { label = String.valueOf(ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(pkg, 0))); } catch (Throwable ignored) { }
@@ -708,7 +731,7 @@ final class Panel {
         cleanLabel = (TextView) bigButton("清理后台", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 cleanLabel.setText("清理中…");
-                String prev = Cleaner.previousApp(ctx);   // 打开面板前正在用的应用，清理时保留
+                String prev = Cleaner.foregroundApp(ctx);   // 打开面板前正在用的应用，清理时保留
                 Cleaner.run(ctx, prev, new Cleaner.Done() {
                     @Override public void done(int stopped, long freedMb) {
                         cleanLabel.setText(stopped == 0 ? "没有后台应用" : "已清理 " + stopped + " 个");
@@ -730,7 +753,7 @@ final class Panel {
         final TextView opt = (TextView) bigButton("优化机器状态（清后台 · 提速 · 省电）", null);
         opt.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             opt.setText("正在优化…");
-            Optimizer.run(ctx, Cleaner.previousApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
+            Optimizer.run(ctx, Cleaner.foregroundApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
                 StringBuilder sb = new StringBuilder(r.summary());
                 for (Optimizer.Suggestion s : r.tips) sb.append("\n建议：").append(s.text);
                 opt.setText(sb.toString());
@@ -753,7 +776,7 @@ final class Panel {
                     NotifService s = NotifService.instance;
                     if (s != null && n.isClearable()) s.cancelNotification(n.getKey());
                 }
-                loadNotes();
+                handler.postDelayed(new Runnable() { @Override public void run() { if (showing) loadNotes(); } }, 150);
             }
         });
         p.addView(clearNotesBtn);
@@ -788,7 +811,8 @@ final class Panel {
         Map<String, String> st = HostLink.status(ctx);
         Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
         long nowMs = android.os.SystemClock.uptimeMillis();
-        boolean guarded = (nowMs - lastLightSetAt <= 1500L) || (nowMs - lastWarmSetAt <= 1500L) || (nowMs - lastBtSetAt <= 5000L);
+        boolean guarded = (nowMs - lastLightSetAt <= 1500L) || (nowMs - lastWarmSetAt <= 1500L)
+            || (nowMs - lastBtSetAt <= 5000L) || (nowMs - lastModeSetAt <= 3000L);
         Transfer xfer = Transfer.get(ctx);
         String key = new java.util.TreeMap<String, String>(st).toString() + new java.util.TreeMap<String, String>(cfg).toString()
             + "|" + xfer.running() + ":" + xfer.port() + ":" + xfer.pin();
@@ -818,7 +842,7 @@ final class Panel {
         lightfOn = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_LIGHTF", 0)));
         if (lightfOn > 0) lightfLast = lightfOn;
         paintToggles();
-        if (mode != null) pick(mode, MODE_V, cfg.get("KFB_MODE"), 0);
+        if (mode != null && nowMs - lastModeSetAt > 3000L) pick(mode, MODE_V, cfg.get("KFB_MODE"), 0);
         if (flash != null) pick(flash, FLASH_V, cfg.get("KFB_FLASH"), 0);
         String c = cfg.get("KFB_CONTRAST");
         contrastIdx = nearest(CONTRAST, c, 1);
@@ -911,7 +935,7 @@ final class Panel {
                     @Override public void onClick(View v) {
                         NotifService s = NotifService.instance;
                         if (s != null) s.cancelNotification(sbn.getKey());
-                        loadNotes();
+                        handler.postDelayed(new Runnable() { @Override public void run() { if (showing) loadNotes(); } }, 150);
                     }
                 }));
             }

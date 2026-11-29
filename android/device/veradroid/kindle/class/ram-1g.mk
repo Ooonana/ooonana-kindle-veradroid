@@ -10,3 +10,5 @@ PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.heapmaxfree=8m \
     ro.config.low_ram=true \
     ro.vd.ram=1g
+
+$(call inherit-product, device/veradroid/kindle/swiftshader.mk)

@@ -2,6 +2,7 @@
 # 1 GB heap defaults. The per-class products (veradroid_pw6, veradroid_k49_*, veradroid_a9_*, veradroid_a7_512) inherit
 # veradroid_base.mk directly and take their properties from class/*.mk instead.
 $(call inherit-product, device/veradroid/kindle/veradroid_base.mk)
+$(call inherit-product, device/veradroid/kindle/swiftshader.mk)
 
 PRODUCT_NAME := veradroid_kindle
 PRODUCT_DEVICE := kindle

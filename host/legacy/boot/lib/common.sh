@@ -27,14 +27,16 @@ SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系�
 # （PW3 5.16 的会）。没有它时 Android 的 PackageManager 每次开机给 /data/user_de/0 打 user.serial 失败（getxattr ENOTSUP），
 # 当成“用户目录坏了”整个删掉——而 user_de/0 是指向 /data/data 的链接，于是所有应用的数据都被删光
 # （pw2-5122 模拟器实测：DownloadProvider 打不开数据库、android.process.media 反复崩溃、错误对话框挡住返回键）。
-LOOPOPT=rw,noatime; case "$(uname -r)" in 3.*) LOOPOPT=rw,noatime,user_xattr ;; esac
+LOOPOPT_BASE=rw,noatime
+LOOPOPT=rw,noatime,nodiratime,commit=60
+case "$(uname -r)" in 3.*) LOOPOPT_BASE=rw,noatime,user_xattr; LOOPOPT=rw,noatime,nodiratime,commit=60,user_xattr ;; esac
 loop_mount() { # img dir
-    mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null && return 0
+    { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null; } && return 0
     for d in /dev/loop/[0-9]* /dev/loop[0-9]*; do
         [ -b "$d" ] || continue
         losetup "$d" >/dev/null 2>&1 && continue      # 已占用
         losetup "$d" "$1" 2>/dev/null || continue
-        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
+        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
         losetup -d "$d" 2>/dev/null
     done
     return 1
@@ -139,6 +141,9 @@ storage_mount() {
         echo "-- $(date) e2fsck rc=$rc" >>/mnt/base-us/veradroid/logs/fsck.log
     fi
     loop_mount "$SYSTEM_IMG" "$SYS" || return 1
+    for l in $(img_loops); do
+        [ -w "/sys/block/$l/queue/read_ahead_kb" ] && echo "${LOOP_READAHEAD_KB:-64}" > "/sys/block/$l/queue/read_ahead_kb" 2>/dev/null || true
+    done
 }
 # 停完 Android 以后还开着系统盘里东西（工作目录 / 根目录 / 打开的文件，比如继承来的写 $LOG 的输出）的 VeraDroid 宿主进程：
 # 预编译工作进程留下的 sleep、看守循环等。不杀掉系统盘就卸不掉（rl-pw4：返回 Kindle 后系统盘一直挂着）。
@@ -150,9 +155,9 @@ sys_link_hit() { grep -q -- "-> $SYS\(/\|\$\)"; }
 # 这台机器的 grep 能不能在 /proc/*/cmdline（参数之间是 NUL）里找到后面参数里的字符串。结果记在 SK_GREP_NUL
 sk_grep_nul() {
     if [ -z "${SK_GREP_NUL:-}" ]; then
-        SK_GREP_NUL=no; sk_t=/tmp/.vd-nulprobe.$$
-        printf 'sh\000%s/boot/x.sh\000' "$VD" > $sk_t 2>/dev/null && grep -q -e "$VD/boot/" $sk_t 2>/dev/null && SK_GREP_NUL=yes
-        rm -f $sk_t
+        SK_GREP_NUL=no; _vd_uniq sk_u; sk_t=/tmp/.vd-nulprobe.$sk_u
+        printf 'sh\000%s/boot/x.sh\000' "$VD" > "$sk_t" 2>/dev/null && grep -q -e "$VD/boot/" "$sk_t" 2>/dev/null && SK_GREP_NUL=yes
+        rm -f "$sk_t"
     fi
     [ "$SK_GREP_NUL" = yes ]
 }
@@ -184,6 +189,7 @@ sys_holders_kill() {
     return 0
 }
 storage_umount() {
+    sync 2>/dev/null || true
     # Host-ns leftovers under $SYS (notably after_boot binder_repair bind on
     # $R/dev/binder, or binderfs) keep umount(SYS) busy → Kindle cannot drop
     # userstore (/mnt/us) at shutdown (mntus EBUSY/32) and loop0 needs journal
@@ -268,6 +274,99 @@ wifi_set() { # 0|1
     else lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
 }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+# 当前（子）shell 的唯一临时后缀（写入变量 $1）：BusyBox ash / POSIX sh 的子 shell 共享父 $$，
+# 优先读 /proc/self/stat 首字段（当前子 shell 真实 PID，零 fork），无 /proc 时退化为随机字节或子进程 PID，再拼递增序号。
+_vd_uniq() { # out_var
+    _vu_p=
+    if [ -r /proc/self/stat ]; then
+        read -r _vu_p _ < /proc/self/stat 2>/dev/null
+        case "$_vu_p" in ''|*[!0-9]*) _vu_p= ;; esac
+    fi
+    if [ -z "$_vu_p" ]; then
+        if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
+            _vu_p=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+        fi
+        [ -n "$_vu_p" ] || _vu_p=$(sh -c 'echo $$' 2>/dev/null || echo $$)
+    fi
+    _VD_SEQ=$(( ${_VD_SEQ:-0} + 1 ))
+    eval "$1=\"\$\$.\${_vu_p}.\${_VD_SEQ}\""
+}
+# 轻量文件互斥锁（原子 mkdir "$1.lock"，兼容 Kindle BusyBox ash，不依赖 flock）。
+# 拿到锁返回 0（写当前真实 PID 到 lock/pid，便于检测死亡持有者）；超时返回 1，绝不永久卡死。
+vd_file_lock() { # target_file
+    _vl_d="$1.lock"
+    case "$1" in */*) [ -d "${1%/*}" ] || return 1 ;; esac
+    _vl_p=
+    if [ -r /proc/self/stat ]; then
+        read -r _vl_p _ < /proc/self/stat 2>/dev/null
+        case "$_vl_p" in ''|*[!0-9]*) _vl_p= ;; esac
+    fi
+    if [ -z "${_VD_SL:-}" ]; then
+        if usleep 1000 2>/dev/null; then _VD_SL=u
+        elif sleep 0.01 2>/dev/null; then _VD_SL=f
+        else _VD_SL=s; fi
+    fi
+    _vl_max=250; [ "$_VD_SL" = s ] && _vl_max=5
+    _vl_i=0; _vl_empty=0
+    while ! mkdir "$_vl_d" 2>/dev/null; do
+        _vl_i=$((_vl_i + 1))
+        [ "$_vl_i" -ge "$_vl_max" ] && return 1
+        # 陈旧锁清理：仅在 Linux（/proc 存在、能拿到真实子 shell PID）且等待 >= 200ms 后检查持有者是否已死
+        if [ -n "$_vl_p" ] && [ "$_vl_i" -ge 10 ]; then
+            _vl_hp=$(cat "$_vl_d/pid" 2>/dev/null)
+            case "$_vl_hp" in
+                '')
+                    _vl_empty=$((_vl_empty + 1))
+                    if [ "$_vl_empty" -ge 50 ]; then
+                        rm -f "$_vl_d/pid" 2>/dev/null; rmdir "$_vl_d" 2>/dev/null
+                        _vl_empty=0; continue
+                    fi ;;
+                *[!0-9]*) _vl_empty=0 ;;
+                *)
+                    _vl_empty=0
+                    if ! kill -0 "$_vl_hp" 2>/dev/null; then
+                        rm -f "$_vl_d/pid" 2>/dev/null; rmdir "$_vl_d" 2>/dev/null
+                        continue
+                    fi ;;
+            esac
+        fi
+        case "$_VD_SL" in u) usleep 20000 ;; f) sleep 0.02 ;; *) sleep 1 ;; esac
+    done
+    printf '%s\n' "${_vl_p:-$$}" > "$_vl_d/pid" 2>/dev/null
+    return 0
+}
+vd_file_unlock() { # target_file
+    rm -f "$1.lock/pid" 2>/dev/null
+    rmdir "$1.lock" 2>/dev/null
+    return 0
+}
+# 改 settings.conf 之类的 KEY=value 文件（vd_conf_set <文件> <KEY> [值]；不给值 = 删掉这个键）：写临时文件，写满 / 写失败就保留原文件。
+# 以前各处是 `grep -v ... > x.tmp; echo >> x.tmp; mv x.tmp settings.conf`：系统盘（或 Kindle 的分区）写满时 grep 写出来的是被截断的一份，
+# mv 照样把它换成 settings.conf，一次“旋转 / DNS / 不再询问”就丢掉所有设置。现在换之前核对：grep 没报错、行数对、最后一行完整。
+vd_conf_set() {
+    vc_f=$1; vc_k=$2; _vd_uniq vc_u; vc_t="$vc_f.vc.$vc_u"
+    vc_lk=0; vd_file_lock "$vc_f" && vc_lk=1
+    vc_rc=1
+    if [ -f "$vc_f" ] || : > "$vc_f" 2>/dev/null; then
+        grep -v "^$vc_k=" "$vc_f" > "$vc_t" 2>/dev/null
+        if [ $? -le 1 ]; then
+            vc_ok=1
+            if [ $# -ge 3 ]; then
+                printf '%s=%s\n' "$vc_k" "$3" >> "$vc_t" 2>/dev/null || vc_ok=0
+            fi
+            if [ "$vc_ok" = 1 ]; then
+                vc_add=0; [ $# -ge 3 ] && vc_add=1
+                vc_want=$(( $(grep -c '' "$vc_f" 2>/dev/null) - $(grep -c "^$vc_k=" "$vc_f" 2>/dev/null) + vc_add ))
+                if [ "$(grep -c '' "$vc_t" 2>/dev/null)" = "$vc_want" ] && [ -z "$(tail -c1 "$vc_t" 2>/dev/null)" ]; then
+                    mv -f "$vc_t" "$vc_f" && vc_rc=0
+                fi
+            fi
+        fi
+    fi
+    [ "$vc_rc" = 0 ] || rm -f "$vc_t"
+    [ "$vc_lk" = 1 ] && vd_file_unlock "$vc_f"
+    return $vc_rc
+}
 # 给显示桥发命令。显示桥不在了就不写：往没有读端的 FIFO 里 echo 会永远卡在 open()，
 # 命令监听、看门狗、唤醒流程以前都可能这样被拖死（显示桥崩过：tmpfs 写满时 SIGBUS）。
 # timeout 的写法随固件里的 busybox 变：5.14 以后 `timeout N cmd`，PW2 5.12 / Voyage 5.13 的旧 busybox 只认 `timeout -t N cmd`
@@ -316,8 +415,11 @@ VD_START_LOG=/mnt/base-us/veradroid/logs/start.log
 # 启动过程的关键一步记一行到 start.log（系统盘外面，USB 里 veradroid/logs/start.log 能看到；PW5 等机型的 veradroid.log 在系统盘镜像里，电脑上看不到）
 vd_slog() {
     mkdir -p "${VD_START_LOG%/*}" 2>/dev/null
-    [ "$(wc -c < "$VD_START_LOG" 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 "$VD_START_LOG" > "$VD_START_LOG.tmp" 2>/dev/null && mv -f "$VD_START_LOG.tmp" "$VD_START_LOG"; }
-    echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$(cut -d' ' -f1 /proc/uptime)] $*" >> "$VD_START_LOG" 2>/dev/null
+    if [ "$(wc -c 2>/dev/null < "$VD_START_LOG" || echo 0)" -gt 65536 ]; then
+        _vd_uniq _vsl_u; _vsl_t="$VD_START_LOG.tmp.$_vsl_u"
+        tail -c 32768 "$VD_START_LOG" > "$_vsl_t" 2>/dev/null && mv -f "$_vsl_t" "$VD_START_LOG" || rm -f "$_vsl_t"
+    fi
+    echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$(cut -d' ' -f1 /proc/uptime)] $*" 2>/dev/null >> "$VD_START_LOG"
     return 0
 }
 vd_notice() { # 中文 英文 [秒数，默认 15]
@@ -491,7 +593,8 @@ userstore_check() {
     else uc_line="$uc_line clean (volumd running, nothing of VeraDroid left on the user store)"; fi
     t "$uc_line"
     if [ -d "$VD" ]; then
-        { tail -n 60 "$VD/last-stop.log" 2>/dev/null; echo "$uc_line"; } > "$VD/last-stop.log.tmp" 2>/dev/null && mv -f "$VD/last-stop.log.tmp" "$VD/last-stop.log" 2>/dev/null
+        _vd_uniq uc_u; uc_t="$VD/last-stop.log.tmp.$uc_u"
+        { tail -n 60 "$VD/last-stop.log" 2>/dev/null; echo "$uc_line"; } > "$uc_t" 2>/dev/null && mv -f "$uc_t" "$VD/last-stop.log" 2>/dev/null || rm -f "$uc_t"
     fi
     [ -z "$uc_bad" ]
 }

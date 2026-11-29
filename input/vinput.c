@@ -113,6 +113,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -130,6 +131,7 @@ static const char *LOGF = "/dev/null", *ACT = "", *FLAGF = NULL, *INJECT = NULL,
 static int G_EDGE_BACK = 1, G_EDGE_PANEL = 1, G_TWO_TAP = 1, G_TWO_LONG = 1, G_TWO_BACK = 1, G_TWO_SLIDE = 1;
 static int G_TAP = 1, G_TAP_KEY = KEY_VOLUMEDOWN;   /* bezel double tap (gesture_tap) -> this key, see the header */
 static int tapfd = -1;
+static long long last_poke = 0;   /* CLOCK_MONOTONIC ms of the last powerd poke (shared by touch and bezel tap) */
 static int BOOST_MS = 150, BOOST_KHZ = 0, SCROLL_PX = 20, PASS_PX = 12;
 static int TAP_PX = 28;       /* gconf TAP_PX: tap dead zone (px on a 1272 px wide panel, scaled), see dz_forward; 0 = off */
 static int HELD_REPLAY = 0;   /* gconf HELD_REPLAY=1: held frames replayed as read (before 1.04 / 1.12), see flush_held */
@@ -352,8 +354,10 @@ static void emit(int fd, int type, int code, int value)
     if (write(fd, &e, sizeof(e)) < 0) { /* device gone */ }
 }
 
+static void touch_ts_bump(void);
 static void key_tap(int code)
 {
+    touch_ts_bump();
     emit(kfd, EV_KEY, code, 1); emit(kfd, EV_SYN, SYN_REPORT, 0);
     emit(kfd, EV_KEY, code, 0); emit(kfd, EV_SYN, SYN_REPORT, 0);
 }
@@ -470,7 +474,7 @@ static int new_touch_over_active(const struct input_event *fr, int n)
 enum mode { IDLE, PENDING, PASS, EDGE_B, EDGE_T, TWO, SWALLOW, EDGE_FWD, EDGE_ARM };
 static enum mode md = IDLE;
 static enum mode edge_kind = IDLE;     /* which edge strip (EDGE_B / EDGE_T) an EDGE_FWD touch started in */
-static int EDGE_HOLD_MS = 60;          /* how long a touch in the edge strip is held before Android gets it (a back swipe fits inside) */
+static int EDGE_HOLD_MS = 100;         /* how long a touch in the edge strip is held before Android gets it (a back swipe fits inside) */
 static int EDGE_SWIPE = 80;            /* vertical distance that turns an edge touch into back / panel */
 static struct input_event held[MAXEV];
 static int nheld = 0;
@@ -715,6 +719,35 @@ static void boost_end(void)
     boost_on = 0; boost_until = 0; boost_t0 = 0;
 }
 
+/* ---- zero-syscall shared touch/key timestamp for vdmemd 600ms sprint pulse ---- */
+static const char *TOUCH_TS_PATH = "/dev/shm/veradroid/kfb/touch_ts";   /* --touch-ts */
+static volatile uint64_t *touch_ts_ptr = NULL;
+static long long touch_ts_retry_ms = -10000;
+static void touch_ts_init(void)
+{
+    if (touch_ts_ptr || !TOUCH_TS_PATH || !TOUCH_TS_PATH[0]) return;
+    int fd = open(TOUCH_TS_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && st.st_size < (off_t)sizeof(uint64_t)) {
+        if (ftruncate(fd, (off_t)sizeof(uint64_t)) < 0) { close(fd); return; }
+    }
+    void *p = mmap(NULL, sizeof(uint64_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p != MAP_FAILED) touch_ts_ptr = (volatile uint64_t *)p;
+}
+static void touch_ts_bump(void)
+{
+    long long t = now_ms();
+    if (!touch_ts_ptr) {
+        if (t - touch_ts_retry_ms < 5000) return;
+        touch_ts_retry_ms = t;
+        touch_ts_init();
+        if (!touch_ts_ptr) return;
+    }
+    if (t > 0) *touch_ts_ptr = (uint64_t)t;
+}
+
 /* ---- idle freeze: thaw on touch (see the header) ---- */
 static const char *IDLE_MARK = NULL, *IDLE_FZ = NULL, *SLIRP_PID = NULL, *TOUCH_STAMP = NULL;
 static unsigned long n_thaw = 0;
@@ -761,8 +794,24 @@ static int release_android(int all, const char *why)
     if (n && why) logf_("release: %d contact(s) lifted in Android (%s)", n, why);
     return n;
 }
-/* tell Android every finger is up (used when a gesture takes over after events were already forwarded) */
-static void cancel_to_android(void) { release_android(1, NULL); }
+/* tell Android every finger is up (used when a gesture takes over after events were already forwarded):
+   move active contacts off-screen first so Android View/StatusBar won't treat the lift as an in-place tap or pull-down */
+static void cancel_to_android(void)
+{
+    int moved = 0;
+    for (int i = 0; i < MAXSLOT; i++)
+        if (out_act[i]) {
+            emit(ufd, EV_ABS, ABS_MT_SLOT, i);
+            emit(ufd, EV_ABS, ABS_MT_POSITION_X, -200);
+            emit(ufd, EV_ABS, ABS_MT_POSITION_Y, -200);
+            moved = 1;
+        }
+    if (moved) {
+        if (src_proto == PROTO_B) emit(ufd, EV_ABS, ABS_MT_SLOT, hw_slot);
+        emit(ufd, EV_SYN, SYN_REPORT, 0);
+    }
+    release_android(1, NULL);
+}
 /* after every frame: in the modes that hold or swallow a touch Android must have no contact at all; in the others (the
    touch goes to Android) only contacts the panel still has */
 static void android_check(void)
@@ -930,6 +979,7 @@ static int pending_moved(void)
 
 static void handle_frame(struct input_event *fr, int n)
 {
+    touch_ts_bump();
     /* update state from the frame's events */
     int down_edge = 0;
     for (int i = 0; i < n; i++) {
@@ -976,16 +1026,19 @@ static void handle_frame(struct input_event *fr, int n)
     case IDLE:
         dz_on = 0;
         if (active >= 1) {
-            int sx = sl[cur_slot].sx >= 0 ? sl[cur_slot].sx : sl[cur_slot].x, sy = sl[cur_slot].sy >= 0 ? sl[cur_slot].sy : sl[cur_slot].y;
+            int as = active_slot();
+            if (as < 0 || as >= MAXSLOT) as = 0;
+            int sx = sl[as].sx >= 0 ? sl[as].sx : sl[as].x, sy = sl[as].sy >= 0 ? sl[as].sy : sl[as].y;
             gconf_load();
             /* bottom-edge back: its own switch, and off while an excluded app (WeRead: swipe-up = toolbar) is in front */
             int eb = EDGE_BACK && G_EDGE_BACK && active == 1 && sy > H - EDGE && !back_excluded();
+            long long now = now_ms();
+            /* keep the Kindle from sleeping while the screen is being used; defer fork/exec until lift so touch-down has 0 delay */
+            if (now - last_poke > 20000) { last_poke = now; poke_due = 1; }
             /* gestures off: everything goes to Android except a swipe that starts in the bottom edge (back stays) */
             if (!gest && !eb) { for (int i = 0; i < n; i++) forward(&fr[i]); break; }
-            t_down = now_ms();
+            t_down = now;
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
-            /* keep the Kindle from sleeping while the screen is being used; defer fork/exec until lift so touch-down has 0 delay */
-            { static long long last_poke = 0; if (t_down - last_poke > 20000) { last_poke = t_down; poke_due = 1; } }
             corner_fired = 0;
             two_done = 0;
             eb_third = -1;
@@ -1040,9 +1093,9 @@ static void handle_frame(struct input_event *fr, int n)
             if (!corner_fired && sl[cur_slot].sx >= 0 && now_ms() - t_down < 800) {
                 int dx = sl[cur_slot].x - sl[cur_slot].sx;
                 int dy = sl[cur_slot].y - sl[cur_slot].sy;
-                if (abs(dx) > 80 && abs(dx) > abs(dy)) epd_dir(dx < 0 ? 2 : 3);
-                else if (abs(dy) > 80 && abs(dy) > abs(dx)) epd_dir(dy < 0 ? 1 : 0);
-                else if (abs(dx) < 40 && abs(dy) < 40) epd_dir(sl[cur_slot].sx > W / 2 ? 2 : 3);
+                if (abs(dy) > 80 && abs(dy) > abs(dx) * 2) epd_dir(dy < 0 ? 1 : 0);
+                else if (abs(dx) > 80 && abs(dx) > abs(dy)) epd_dir(dx < 0 ? 2 : 3);
+                else epd_dir(sl[cur_slot].sx > W / 2 ? 2 : 3);
             }
             md = IDLE;
             break;
@@ -1113,15 +1166,18 @@ static void handle_frame(struct input_event *fr, int n)
         int sy = sl[as].sy >= 0 ? sl[as].sy : sl[as].y;
         int dx = sl[as].x - sx;
         int dy = sl[as].y - sy;
-        dz_forward(fr, n);
-        if (active == 0) { md = IDLE; break; }
-        if (!corner_fired && ((edge_kind == EDGE_B && dy < -EDGE_SWIPE) || (edge_kind == EDGE_T && dy > EDGE_SWIPE)) && abs(dy) > abs(dx)) {
+        int swipe = !corner_fired && ((edge_kind == EDGE_B && dy < -EDGE_SWIPE) || (edge_kind == EDGE_T && dy > EDGE_SWIPE)) && abs(dy) > abs(dx);
+        if (swipe) {
             corner_fired = 1;               /* the swipe turned out to be a gesture after all: take the touch back from Android */
             cancel_to_android();
-            md = SWALLOW;
-            if (edge_kind == EDGE_B) eb_swipe(0);   /* may arm (md = EDGE_ARM) */
+            md = active == 0 ? IDLE : SWALLOW;
+            if (edge_kind == EDGE_B) eb_swipe(active == 0);   /* may arm (md = EDGE_ARM) when still down */
             else action("panel", NULL);
-        } else {
+            break;
+        }
+        dz_forward(fr, n);
+        if (active == 0) { md = IDLE; break; }
+        {
             /* corner long press also for touches that started inside the top/bottom edge strip (they are in EDGE_FWD,
                not PASS): same rule as below -- one finger, held >= CORNER_MS, moved < 40 px */
             const char *ecn;
@@ -1153,12 +1209,15 @@ static void handle_frame(struct input_event *fr, int n)
     }
     /* scroll hint: one finger that Android is getting moved past the slop */
     if (!scroll_sent && !dz_on && SCROLL_PX > 0 && active == 1 && (md == PASS || md == EDGE_FWD || md == IDLE)) {
-        int sx = sl[cur_slot].sx, sy = sl[cur_slot].sy;
-        int thr = SCROLL_PX * PW / 1272;
-        if (thr < 4) thr = 4;
-        if (sx >= 0 && sy >= 0 && (abs(sl[cur_slot].x - sx) > thr || abs(sl[cur_slot].y - sy) > thr)) {
-            epd_cmd("SCROLL 1\n"); scroll_sent = 1; n_scroll++;
-            if (TOUCH_DEBUG) logf_("scroll begin (%d,%d -> %d,%d)", sx, sy, sl[cur_slot].x, sl[cur_slot].y);
+        int as = active_slot();
+        if (as >= 0 && as < MAXSLOT && sl[as].active) {
+            int sx = sl[as].sx, sy = sl[as].sy;
+            int thr = SCROLL_PX * PW / 1272;
+            if (thr < 4) thr = 4;
+            if (sx >= 0 && sy >= 0 && (abs(sl[as].x - sx) > thr || abs(sl[as].y - sy) > thr)) {
+                epd_cmd("SCROLL 1\n"); scroll_sent = 1; n_scroll++;
+                if (TOUCH_DEBUG) logf_("scroll begin (%d,%d -> %d,%d)", sx, sy, sl[as].x, sl[as].y);
+            }
         }
     }
     if (scroll_sent && (active == 0 || active >= 2 || md == SWALLOW || md == TWO || md == EDGE_ARM)) { epd_cmd("SCROLL 0\n"); scroll_sent = active ? 2 : 0; }
@@ -1471,9 +1530,11 @@ static void tap_read(void)
             gconf_load();
             if (paused || !G_TAP || (FLAGF && access(FLAGF, F_OK) == 0)) { logf_("tap key %d ignored", ev.code); continue; }
             logf_("bezel tap (key %d) -> key %d", ev.code, G_TAP_KEY);
+            touch_ts_bump();
             idle_thaw();
             epd_cmd("TOUCH\n");
             key_tap(G_TAP_KEY);
+            { long long now = now_ms(); if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); } }
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
@@ -1514,6 +1575,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--idle-freezer") && i + 1 < argc) IDLE_FZ = argv[++i];
         else if (!strcmp(argv[i], "--slirp-pid") && i + 1 < argc) SLIRP_PID = argv[++i];
         else if (!strcmp(argv[i], "--touch-stamp") && i + 1 < argc) TOUCH_STAMP = argv[++i];
+        else if (!strcmp(argv[i], "--touch-ts") && i + 1 < argc) TOUCH_TS_PATH = argv[++i];
         else if (!strcmp(argv[i], "--cpufreq") && i + 1 < argc) {   /* cpufreq dir of the CPU(s) to boost, e.g. /sys/devices/system/cpu/cpu0/cpufreq */
             const char *d = argv[++i];
             snprintf(CPUFREQ_MIN, sizeof(CPUFREQ_MIN), "%s/scaling_min_freq", d);
@@ -1570,6 +1632,7 @@ int main(int argc, char **argv)
     EDGE_BASE = EDGE; EDGE_TOP_BASE = EDGE_TOP; EDGE_SWIPE_BASE = EDGE_SWIPE;
     int ifd = -1;
     if (INJECT) { mkfifo(INJECT, 0600); ifd = open(INJECT, O_RDWR | O_NONBLOCK | O_CLOEXEC); }
+    touch_ts_init();
     gconf_load();
     logf_("started: dev=%s %dx%d edge=%d window=%dms corner=%d/%dms gestures=%d", dev, W, H, EDGE, WINDOW_MS, CORNER, CORNER_MS, GESTURES);
     if (src_proto != PROTO_B) logf_("source is %s: converted to slots", src_proto == PROTO_A ? "multitouch protocol A" : "single touch");
@@ -1670,8 +1733,18 @@ int main(int argc, char **argv)
         /* read everything that is queued in one call: one event per read() kept a starved single-core reader even further
            behind the 64-event evdev buffer of the 3.0 kernels */
         static struct input_event rb[64];
+        static int eio_retries = 0;
         ssize_t n = read(tfd, rb, sizeof(rb));
-        if (n < (ssize_t)sizeof(rb[0])) { if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue; break; }
+        if (n < (ssize_t)sizeof(rb[0])) {
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (n < 0 && (errno == EIO || errno == ENODEV) && eio_retries < 10) {
+                eio_retries++;
+                usleep(100000);
+                continue;
+            }
+            break;
+        }
+        eio_retries = 0;
         last_hw_ms = now_ms();
         if (paused) { nf = 0; dropping = 0; continue; }
         for (int k = 0; k < (int)(n / (ssize_t)sizeof(rb[0])); k++) {
@@ -1713,6 +1786,7 @@ int main(int argc, char **argv)
         }
     }
     boost_end();
+    if (touch_ts_ptr) { munmap((void *)touch_ts_ptr, sizeof(uint64_t)); touch_ts_ptr = NULL; }
     ioctl(tfd, EVIOCGRAB, 0);
     if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0);
     ioctl(ufd, UI_DEV_DESTROY);

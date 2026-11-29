@@ -32,7 +32,10 @@ grep -q '在书库里点“VeraDroid 离线安装”\|再点“VeraDroid 离线�
 for B in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
     grep -q '^vd_launch_backup()' "$B" 2>/dev/null || continue
     grep -q "Name: VeraDroid 启动（备用，可拷进 documents）" "$B" || F "$B: backup entry title"
-    grep -q "sed 's/^# Name: .\*/# Name: VeraDroid 启动/' \"\$TMP/veradroid-pw6/VeraDroid-Launch.sh\" > \"\$D/VeraDroid 启动.sh\"" "$B" || F "$B: library entry not written with the VeraDroid 启动 title"
+    # written directly, or (1.4x) through a temp file that also gets trap '' PIPE and is copied only when it changed
+    { grep -q "sed 's/^# Name: .\*/# Name: VeraDroid 启动/' \"\$TMP/veradroid-pw6/VeraDroid-Launch.sh\" > \"\$D/VeraDroid 启动.sh\"" "$B" ||
+      { grep -q "sed 's/^# Name: .\*/# Name: VeraDroid 启动/' \"\$TMP/veradroid-pw6/VeraDroid-Launch.sh\" > \"\$_vl_out\"" "$B" &&
+        grep -q 'cp "$_vl_out" "$_vl_dst"' "$B"; }; } || F "$B: library entry not written with the VeraDroid 启动 title"
     # 函数要在增量更新（patch）用到之前定义
     [ "$(grep -n '^vd_launch_backup()' "$B" | cut -d: -f1)" -lt "$(grep -n '^    vd_launch_backup$' "$B" | head -1 | cut -d: -f1)" ] || F "$B: vd_launch_backup used before it is defined"
 done
@@ -156,7 +159,7 @@ done
 [ -n "$NEWF" ] && [ -d host/pw6/kual ] && { diff -r host/pw6/kual host/k49/kual >/dev/null || F "host/pw6/kual differs from host/k49/kual"; }
 for B in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
     [ -n "$(blk "$B" 2>/dev/null)" ] || continue
-    grep -q 'chmod 755 .*/extensions/VeraDroid/restore-entry.sh' "$B" || F "$B: KUAL restore-entry.sh not made executable"
+    grep -q 'chmod 755 .*/extensions/VeraDroid/restore-entry.sh\|chmod 755 .*"$_kd/restore-entry.sh"' "$B" || F "$B: KUAL restore-entry.sh not made executable"
 done
 
 # ---- 5. Android Screensaver folder + VeraHome page ----
@@ -167,7 +170,7 @@ for v in pw6 k49 legacy; do
     grep -q 'type saver_dir_fix >/dev/null 2>&1 && saver_dir_fix' host/$v/boot/lib/afterboot.sh || F "$v: after_boot does not create Screensaver"
     D=$T/sd-$v; mkdir -p "$D/data/media/0"
     SYS=$D sh -eu -c ". $sv; saver_dir_fix; saver_dir_fix; echo done" | grep -q done || F "$v: saver_dir_fix fails under sh -eu"
-    [ "$(stat -f %Lp "$D/data/media/0/Screensaver" 2>/dev/null || stat -c %a "$D/data/media/0/Screensaver")" = 777 ] || F "$v: Screensaver not 777"
+    [ "$(stat -c %a "$D/data/media/0/Screensaver" 2>/dev/null || stat -f %Lp "$D/data/media/0/Screensaver")" = 777 ] || F "$v: Screensaver not 777"
     grep -q 'veradroid/screensaver' "$D/data/media/0/Screensaver/把屏保图片放这里.txt" 2>/dev/null || F "$v: Android screensaver note missing"
     grep -q 'chown 1023:1023 "$sdd/Screensaver"' "$sv" || F "$v: Screensaver not given to media_rw"
     D=$T/sd2-$v; mkdir -p "$D/data/media/0"; echo user > "$D/data/media/0/Screensaver"

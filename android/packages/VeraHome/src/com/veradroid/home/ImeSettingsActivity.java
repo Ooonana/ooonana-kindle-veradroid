@@ -98,15 +98,21 @@ public class ImeSettingsActivity extends Activity {
             })
             .show();
 
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override public void onDismiss(DialogInterface dialog) {
-                if (!handled && !isFinishing()) {
-                    setResult(RESULT_CANCELED);
-                    finish();
-                    overridePendingTransition(0, 0);
+        if (d != null) {
+            d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                @Override public void onDismiss(DialogInterface dialog) {
+                    if (!handled && !isFinishing()) {
+                        setResult(RESULT_CANCELED);
+                        finish();
+                        overridePendingTransition(0, 0);
+                    }
                 }
-            }
-        });
+            });
+        } else if (!isFinishing()) {
+            setResult(RESULT_CANCELED);
+            finish();
+            overridePendingTransition(0, 0);
+        }
     }
 
     private void selectIme(ContentResolver cr, List<InputMethodInfo> list,

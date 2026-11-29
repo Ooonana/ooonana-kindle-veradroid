@@ -11,7 +11,7 @@ forbid() { grep -qE "$2" "$1" && { echo "FAIL $(basename "$1"): $3"; fail=1; } |
 forbid "$S/ReaderTurn.java" 'import android\.' 'ReaderTurn.java must stay plain Java (tests-jvm)'
 need   "$S/ReaderActivity.java" 'pages\.isEmpty\(\) && provChapter != null\) \{' 'prev() handles the provisional page (no page table yet)'
 need   "$S/ReaderActivity.java" 'private void provPrev\(\)' 'provisional previous page'
-need   "$S/ReaderActivity.java" 'ReaderTurn\.prevStart\(provChapter\.text, provStart' 'previous page within the chapter'
+need   "$S/ReaderActivity.java" 'ReaderTurn\.prevStart(Near)?\(provChapter\.text, provStart' 'previous page within the chapter'
 need   "$S/ReaderActivity.java" 'if \(preChapters == null\) waitForBook\(1\)' 'chapter end before the book is read: wait, do not drop the tap'
 need   "$S/ReaderActivity.java" 'preChapters = chs;' 'book read'
 need   "$S/ReaderActivity.java" 'provBookReady\(\);' 'pending turn applied once the book is read'
@@ -25,7 +25,7 @@ need   "$S/ReaderActivity.java" 'turned\(-1\);' 'prev() turns backwards'
 need   "$S/ReaderActivity.java" 'turned\(1\);' 'next() turns forwards'
 need   "$S/ReaderActivity.java" 'HostLink\.epd\("SWIPE " \+ d \+ " "' 'slide sent as a bridge SWIPE one-shot'
 need   "$S/ReaderActivity.java" 'ReaderTurn\.slideDir\(HostLink\.num\(cfg, "KFB_ANIM_MODE", 0\), "0"\.equals\(cfg\.get\("KFB_SWIPE"\)\)' 'slide follows KFB_ANIM_MODE and KFB_SWIPE'
-grep -A2 'protected void onPause() {' "$S/ReaderActivity.java" | grep -q 'flipCount(false);' || { echo "FAIL ReaderActivity.java: page counting off when the reader leaves"; fail=1; }
+grep -A4 'protected void onPause() {' "$S/ReaderActivity.java" | grep -q '^        flipCount(false);' || { echo "FAIL ReaderActivity.java: page counting off when the reader leaves"; fail=1; }
 forbid "$S/ReaderActivity.java" 'if \(start >= provChapter\.text\.length\(\)\) return;' 'old silent return at the end of a chapter'
 if command -v javac >/dev/null 2>&1 && javac -version >/dev/null 2>&1; then
     o=${TMPDIR:-/tmp}/vd-turn-jvm.$$; rm -rf $o; mkdir -p $o

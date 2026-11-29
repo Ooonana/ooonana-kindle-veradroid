@@ -53,7 +53,18 @@ display_prepare() {
     vdshim_prepare
     chown 0:0 $X $X/ctl 2>/dev/null || true
     chmod 0755 $X $X/ctl
-    chmod 0644 $X/info $X/model $X/hwc.off $X/hz $X/hwc.dim $X/onepage $X/rgb565 $X/noaudio 2>/dev/null || true
+    : > $X/page
+    chown 1000:1000 $X/page 2>/dev/null || true
+    chmod 0644 $X/page 2>/dev/null || true
+    : > $X/fb2
+    chown 1000:1000 $X/fb2 2>/dev/null || true
+    chmod 0666 $X/fb2 2>/dev/null || true
+    if y8_enabled; then
+        : > $X/fb.y8
+        chown 1000:1000 $X/fb.y8 2>/dev/null || true
+        chmod 0666 $X/fb.y8 2>/dev/null || true
+    fi
+    chmod 0644 $X/info $X/model $X/hwc.off $X/hz $X/hwc.dim $X/onepage $X/rgb565 $X/y8 $X/noaudio $X/fastio 2>/dev/null || true
     kfb_home_chown
 }
 # 仅限 VeraHome（com.veradroid.home）写入的控制项：独立 0700 目录 $X/home（供 settings.new）与属主文件 $X/fg
@@ -73,6 +84,7 @@ kfb_home_chown() {
 # libwebviewbytedance.so）把共享内存设成只读后检查不过，每次启动 SIGTRAP，应用随后进自己的“安全模式”
 # （用户诊断 PW6 5.17.1，2026-11-19）。先写 .new 再 mv：镜像里的文件和回退用的旧镜像是硬链接，不能原地改。
 vdshim_prepare() {
+    if [ "${KFB_FASTIO:-1}" = 1 ]; then touch $X/fastio; else rm -f $X/fastio; fi
     vs_dst=$R/system/lib/libvdshim.so
     [ -f "$VD/bin/libvdshim.so" ] && [ -f "$vs_dst" ] || return 0
     cmp -s "$VD/bin/libvdshim.so" "$vs_dst" && return 0
@@ -90,14 +102,22 @@ hwc_prepare() {
         fi
     fi
     if [ "$KFB_HWC" = 1 ] && [ -f "$R/system/lib/hw/hwcomposer.kindle.so" ]; then rm -f $X/hwc.off; else touch $X/hwc.off; fi
-    case "$KFB_HZ" in 60|20|15) echo $KFB_HZ > $X/hz ;; *) echo 30 > $X/hz ;; esac
+    case "$KFB_HZ" in 60|20|15|12) echo $KFB_HZ > $X/hz ;; *) echo 30 > $X/hz ;; esac
     # 对话框遮罩（hwcomposer.kindle 的 hwc.dim，0-255）：KFB_DIM 是百分比，off = -1（遮罩帧交给 GLES）
     case "${KFB_DIM:-20}" in off) echo -1 > $X/hwc.dim ;; ''|*[!0-9]*) echo 51 > $X/hwc.dim ;;
         *) d=${KFB_DIM}; [ "$d" -gt 100 ] && d=100; echo $((d * 255 / 100)) > $X/hwc.dim ;; esac
     # framework 项目（docs/framework-project.md）：只有 project/framework 分支的镜像认这些开关文件，老镜像看不见它们
     if [ "$KFB_HWC" = 1 ] && [ "${KFB_ONEPAGE:-0}" = 1 ]; then touch $X/onepage; else rm -f $X/onepage; fi
     if [ "${KFB_RGB565:-0}" = 1 ]; then touch $X/rgb565; else rm -f $X/rgb565; fi
+    if y8_enabled; then touch $X/y8; else rm -f $X/y8; fi
     if [ "${VD_AUDIO:-1}" = 0 ]; then touch $X/noaudio; else rm -f $X/noaudio; fi
+}
+# 非彩屏 Y8 (1B/px) 灰度直通：Colorsoft 彩屏（model=cs 或 32bpp 面板）始终禁用，确保彩色管线零影响
+y8_enabled() {
+    [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_Y8:-1}" = 1 ] || return 1
+    [ "$(cat "$SYS/model" 2>/dev/null)" = cs ] && return 1
+    [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ] && return 1
+    return 0
 }
 # 屏幕旋转 KFB_ROTATE=0|90|180|270（docs/rotation.md）：Android 永远正着画，显示桥（veradroid-epd）转画面，
 # 触摸前端（veradroid-input）转坐标和边缘手势区。0 时两个程序的命令行和以前完全一样。
@@ -115,7 +135,7 @@ display_start() {
     [ -x "$VD/bin/veradroid-epd" ] || { t "display: veradroid-epd missing"; return 0; }
     epd_pd=-1; case "$KFB_PWRDOWN" in ""|*[!0-9]*) ;; *) epd_pd=$KFB_PWRDOWN ;; esac   # 面板掉电延时，没设 / off = 不碰
     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
-    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --color ${KFB_COLOR:-1} --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --pace ${KFB_PACE:-0} --clean ${KFB_CLEAN:-0} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 ${KFB_SCROLLWFM:-0} --scroll-du ${KFB_SCROLLDU:-0} --img-gray ${KFB_IMG:-0} --gcn ${KFB_GCN:-0} --mono ${KFB_MONO:-0} --max-defer ${KFB_MAXDEFER:-1200} --flip-input ${KFB_FLIPINPUT:-1000} --reagl-min ${KFB_REAGL_MIN:-35} --anim-mode ${KFB_ANIM_MODE:-1} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --swipe ${KFB_SWIPE:-1} --pwrdown $epd_pd --rt ${EPD_RT:-0} $(rot_args) >>$W/epd.log 2>&1 &
+    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --color ${KFB_COLOR:-1} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --pace ${KFB_PACE:-0} --clean ${KFB_CLEAN:-0} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 ${KFB_SCROLLWFM:-0} --scroll-du ${KFB_SCROLLDU:-0} --img-gray ${KFB_IMG:-0} --gcn ${KFB_GCN:-0} --mono ${KFB_MONO:-0} --max-defer ${KFB_MAXDEFER:-1200} --flip-input ${KFB_FLIPINPUT:-1000} --reagl-min ${KFB_REAGL_MIN:-35} --anim-mode ${KFB_ANIM_MODE:-1} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --swipe ${KFB_SWIPE:-1} --pwrdown $epd_pd --rt ${EPD_RT:-0} $(rot_args) >>$W/epd.log 2>&1 &
     echo $! > $W/epd.pid
     rot_deg > $W/rotate
     # 以后能不能当场转 180：0 度启动时没传 --vw，可见宽 != 行宽（PW5 无 FBInk）的机器转了会偏 12 像素，只能重启
@@ -154,6 +174,32 @@ chroot_pids() { # 容器的进程（没有 PID 命名空间时）
         stat -L -c '%d %i %n' /proc/[0-9]*/root 2>/dev/null | awk -v devs="$cp_devs" -v r="$cp_r" '
             { split($3, a, "/"); if (index(devs, " " $1 " ") > 0 || (r != "" && ($1 ":" $2) == r)) print a[3] }'
     } | sort -un
+}
+# VeraHome / VeraIME 自己的数据目录主人不是 packages.list 里的 uid（系统重装后应用 uid 变了、或目录被 root 动过）：
+# installd 的 create_app_data 用 fs_prepare_dir_strict，主人 / 权限不对就直接失败（日志里 “Failed to prepare /data/data/com.veradroid.home: No data available”，
+# errno 是上一个调用残留的），PackageManager 再试一次还是失败 → 这个应用没有数据目录，写不了偏好、请求文件和设置
+# （用户反馈：备份关不掉、上传日志“系统服务未响应”、设置不保存；logcat 里 ContextImpl “Failed to ensure …/files: EACCES”）。
+# 开机前按 packages.list 把它们交还给当前的 uid（只改这两个自己的目录，不跟随软链）。
+appdata_owner_fix() {
+    for ad_p in com.veradroid.home com.veradroid.ime; do
+        ad_u=$(awk -v p="$ad_p" '$1 == p { print $2; exit }' $SYS/data/system/packages.list 2>/dev/null)
+        case "$ad_u" in ''|*[!0-9]*) continue ;; esac
+        for ad_d in $SYS/data/data/$ad_p $SYS/data/user_de/0/$ad_p; do
+            [ ! -L "$ad_d" ] && [ -d "$ad_d" ] || continue
+            # installd（这版系统）要求目录、cache、code_cache 都是 uid:uid（模拟器 logcat：“Expected path … with owner 10006:10006 but found 10006:20006”）
+            ad_bad=
+            for ad_x in "$ad_d" "$ad_d/cache" "$ad_d/code_cache"; do
+                [ ! -L "$ad_x" ] && [ -d "$ad_x" ] || continue
+                ad_o=$(stat -c '%u:%g' "$ad_x" 2>/dev/null)
+                [ "$ad_o" = "$ad_u:$ad_u" ] || ad_bad="$ad_bad $ad_x(${ad_o:-?})"
+            done
+            [ -n "$ad_bad" ] || continue
+            find "$ad_d" -exec chown -h "$ad_u:$ad_u" {} + 2>/dev/null
+            chmod 0700 "$ad_d" 2>/dev/null
+            t "app data: $ad_d had wrong owners:$ad_bad -> $ad_u:$ad_u"
+        done
+    done
+    return 0
 }
 # vold 的 fstrim 在没有 fstab 的容器里必然段错误（TrimTask::addFromFstab 解引用空指针），vold 重启的那几秒里
 # PackageManager 准备用户 0 的存储失败，就会删掉用户 0 的全部数据（2026-11-13 事故：/data/data 全没了，documents 也被清空）。
@@ -532,6 +578,7 @@ container_start() {
     alarmfix_prepare      # AlarmManager 的 timerfd（run_in_ns 绑进去）
     sysfont_prepare       # 系统字体：生成 $W/sysfont（run_in_ns 绑进去）
     fstrim_defuse
+    appdata_owner_fix      # VeraHome 的数据目录属主要和 packages.list 一致，否则 installd 不让它有数据目录
     docs_snapshot         # 开机完成后 after_boot 拿它核对 Kindle 书库（docs_verify）
     if [ -f $SYS/data/system/uiderrors.txt ]; then wc -l < $SYS/data/system/uiderrors.txt | tr -d ' ' > $W/uiderr.lines; else echo 0 > $W/uiderr.lines; fi
     if hostns; then
@@ -671,7 +718,7 @@ run_in_ns() {
     [ -n "$KFB_BTKEYS" ] && [ -c "$KFB_BTKEYS" ] && { touch $R/dev/input/event3; mount --bind "$KFB_BTKEYS" $R/dev/input/event3; }   # 蓝牙翻页器桥 veradroid-btkeys（bt.sh）
     mount --bind $X $R/dev/kfb
     # 墨水屏：系统里的显示后端直接写 Kindle 的帧缓冲、发刷新
-    [ -e /dev/fb0 ] && { touch $R/dev/epd $R/dev/fb0; mount --bind /dev/fb0 $R/dev/epd; mount --bind /dev/fb0 $R/dev/fb0; }   # FBInk 认 /dev/fb0，系统里的显示后端用 /dev/epd
+    [ -e /dev/fb0 ] && { touch $R/dev/fb0; mount --bind /dev/fb0 $R/dev/fb0; }
     mount -t devpts -o mode=620,ptmxmode=666,newinstance devpts $R/dev/pts && ln -s pts/ptmx $R/dev/ptmx
 
     mount -t proc proc $R/proc || exit 1

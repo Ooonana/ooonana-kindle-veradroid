@@ -41,10 +41,98 @@ PATCHES = [
     ("system/core/init/service.cpp",
      "        if (!seclabel_.empty()) {\n            if (setexeccon(seclabel_.c_str()) < 0) {",
      "        if (!seclabel_.empty() && is_selinux_enabled() > 0) {\n            if (setexeccon(seclabel_.c_str()) < 0) {"),
-    # 没有 GPU：EGL 加载器在非模拟器上永远跳过软件渲染器 libGLES_android.so，直接 LOG_ALWAYS_FATAL。这里始终用它
+    # 没有 GPU：EGL 加载器默认使用软件渲染器 libGLES_android.so；仅对白名单进程（且系统安装了 SwiftShader）
+    # 按需分流到 CPU GLES 2.0（SwiftShader Subzero），非白名单进程 100% 保持原 libGLES_android + libGLESv2_vdnull 路径。
+    ("frameworks/native/opengl/libs/EGL/Loader.cpp",
+     "#include <dirent.h>\n",
+     "#include <dirent.h>\n#include <pthread.h>\n#include <unistd.h> // VeraDroid: vdUseSwiftShader\n"),
+    ("frameworks/native/opengl/libs/EGL/Loader.cpp",
+     "namespace android {\n// ----------------------------------------------------------------------------\n",
+     "namespace android {\n// ----------------------------------------------------------------------------\n\n"
+     "// VeraDroid: per-process opt-in CPU GLES 2.0 (SwiftShader Subzero). Zero overhead for non-allowlisted processes.\n"
+     "bool vdUseSwiftShader() {\n"
+     "    static pthread_mutex_t s_swgl_mu = PTHREAD_MUTEX_INITIALIZER;\n"
+     "    static pid_t cached_pid = -1;\n"
+     "    static bool cached_val = false;\n"
+     "    pid_t pid = getpid();\n"
+     "    pthread_mutex_lock(&s_swgl_mu);\n"
+     "    if (cached_pid == pid) {\n"
+     "        bool res = cached_val;\n"
+     "        pthread_mutex_unlock(&s_swgl_mu);\n"
+     "        return res;\n"
+     "    }\n"
+     "    bool hit = false;\n"
+     "#if defined(__LP64__)\n"
+     "    const char* swgl_so = \"/system/lib64/egl/libGLESv2_swiftshader.so\";\n"
+     "#else\n"
+     "    const char* swgl_so = \"/system/lib/egl/libGLESv2_swiftshader.so\";\n"
+     "#endif\n"
+     "    if (access(swgl_so, R_OK) == 0) {\n"
+     "        char proc[256] = {0};\n"
+     "        FILE* cf = fopen(\"/proc/self/cmdline\", \"re\");\n"
+     "        if (cf) {\n"
+     "            size_t n = fread(proc, 1, sizeof(proc) - 1, cf);\n"
+     "            proc[n] = '\\0';\n"
+     "            fclose(cf);\n"
+     "        }\n"
+     "        if (proc[0] != '\\0') {\n"
+     "            FILE* lf = fopen(\"/data/local/tmp/vd_swgl.list\", \"re\");\n"
+     "            if (!lf) lf = fopen(\"/system/etc/vd_swgl.list\", \"re\");\n"
+     "            if (lf) {\n"
+     "                char line[256];\n"
+     "                while (fgets(line, sizeof(line), lf)) {\n"
+     "                    char* s = line;\n"
+     "                    while (*s == ' ' || *s == '\\t') s++;\n"
+     "                    size_t len = strlen(s);\n"
+     "                    while (len > 0 && (s[len - 1] == '\\n' || s[len - 1] == '\\r' || s[len - 1] == ' ' || s[len - 1] == '\\t')) {\n"
+     "                        s[--len] = '\\0';\n"
+     "                    }\n"
+     "                    if (len == 0 || s[0] == '#') continue;\n"
+     "                    if (strcmp(proc, s) == 0 || (strncmp(proc, s, len) == 0 && proc[len] == ':')) {\n"
+     "                        hit = true;\n"
+     "                        break;\n"
+     "                    }\n"
+     "                }\n"
+     "                fclose(lf);\n"
+     "            }\n"
+     "        }\n"
+     "    }\n"
+     "    cached_val = hit;\n"
+     "    cached_pid = pid;\n"
+     "    pthread_mutex_unlock(&s_swgl_mu);\n"
+     "    if (hit) ALOGI(\"VeraDroid: SwiftShader GLES 2.0 enabled for pid %d\", (int)pid);\n"
+     "    return hit;\n"
+     "}\n"),
+    ("frameworks/native/opengl/libs/EGL/Loader.cpp",
+     "            int emulationStatus = 0; // VeraDroid: always the software renderer (libGLES_android)",
+     "            if (vdUseSwiftShader()) {\n"
+     "                if (!strcmp(kind, \"GLES\")) {\n"
+     "                    result.clear();\n"
+     "                    return result;\n"
+     "                }\n"
+     "#if defined(__LP64__)\n"
+     "                result.appendFormat(\"/system/lib64/egl/lib%s_swiftshader.so\", kind);\n"
+     "#else\n"
+     "                result.appendFormat(\"/system/lib/egl/lib%s_swiftshader.so\", kind);\n"
+     "#endif\n"
+     "                return result;\n"
+     "            }\n"
+     "            int emulationStatus = 0; // VeraDroid: default software renderer (libGLES_android)", "optional"),
     ("frameworks/native/opengl/libs/EGL/Loader.cpp",
      "            int emulationStatus = checkGlesEmulationStatus();",
-     "            int emulationStatus = 0; // VeraDroid: always the software renderer (libGLES_android)"),
+     "            if (vdUseSwiftShader()) {\n"
+     "                if (!strcmp(kind, \"GLES\")) {\n"
+     "                    result.clear();\n"
+     "                    return result;\n"
+     "                }\n"
+     "#if defined(__LP64__)\n"
+     "                result.appendFormat(\"/system/lib64/egl/lib%s_swiftshader.so\", kind);\n"
+     "#else\n"
+     "                result.appendFormat(\"/system/lib/egl/lib%s_swiftshader.so\", kind);\n"
+     "#endif\n"
+     "                return result;\n"
+     "            }\n"
+     "            int emulationStatus = 0; // VeraDroid: default software renderer (libGLES_android)"),
     # AlarmManagerService 的 ALARM_EVENT 处理对没有 PendingIntent 的（监听器型）闹钟直接 send()，NPE 会让 system_server 反复崩溃
     ("frameworks/base/services/core/java/com/android/server/AlarmManagerService.java",
      "                        try {\n                            alarm.operation.send();\n                        } catch (PendingIntent.CanceledException e) {\n                            if (alarm.repeatInterval > 0) {",
@@ -227,9 +315,32 @@ PATCHES = [
      "    case 9:\n        pixelFormat = GGL_PIXEL_FORMAT_RGBA_8888;\n        depthFormat = GGL_PIXEL_FORMAT_Z_16;\n        break;\n    default:"),
     # 只有 ES2-only 配置上的上下文用 GLESv2 表（空 GLES2）；其余（libagl 原有配置，SurfaceFlinger 也在其中）一律用 GLESv1 表，
     # 两张表原来都从 libagl 按同一份函数名填，所以这些上下文的行为和以前完全一样。
+    # 当白名单进程启用 SwiftShader 时跳过此降级，保留真正的 GLESv2 函数表。
+    ("frameworks/native/opengl/libs/EGL/eglApi.cpp",
+     "namespace android {\n",
+     "namespace android {\nbool vdUseSwiftShader(); // VeraDroid: defined in Loader.cpp\n"),
+    ("frameworks/native/opengl/libs/EGL/eglApi.cpp",
+     "            if (version == egl_connection_t::GLESv2_INDEX) {\n"
+     "                // VeraDroid: no GPU. GLESv2 table = null GLES2, only for libagl's ES2-only configs\n"
+     "                EGLint rt = 0;\n"
+     "                if (cnx->egl.eglGetConfigAttrib(dp->disp.dpy, config, EGL_RENDERABLE_TYPE, &rt) &&\n"
+     "                        (rt & EGL_OPENGL_ES_BIT)) {\n"
+     "                    version = egl_connection_t::GLESv1_INDEX;\n"
+     "                }\n"
+     "            }\n"
+     "            egl_context_t* c = new egl_context_t(dpy, context, config, cnx,\n                    version);",
+     "            if (version == egl_connection_t::GLESv2_INDEX && !vdUseSwiftShader()) {\n"
+     "                // VeraDroid: no GPU. GLESv2 table = null GLES2, only for libagl's ES2-only configs\n"
+     "                EGLint rt = 0;\n"
+     "                if (cnx->egl.eglGetConfigAttrib(dp->disp.dpy, config, EGL_RENDERABLE_TYPE, &rt) &&\n"
+     "                        (rt & EGL_OPENGL_ES_BIT)) {\n"
+     "                    version = egl_connection_t::GLESv1_INDEX;\n"
+     "                }\n"
+     "            }\n"
+     "            egl_context_t* c = new egl_context_t(dpy, context, config, cnx,\n                    version);", "optional"),
     ("frameworks/native/opengl/libs/EGL/eglApi.cpp",
      "            egl_context_t* c = new egl_context_t(dpy, context, config, cnx,\n                    version);",
-     "            if (version == egl_connection_t::GLESv2_INDEX) {\n"
+     "            if (version == egl_connection_t::GLESv2_INDEX && !vdUseSwiftShader()) {\n"
      "                // VeraDroid: no GPU. GLESv2 table = null GLES2, only for libagl's ES2-only configs\n"
      "                EGLint rt = 0;\n"
      "                if (cnx->egl.eglGetConfigAttrib(dp->disp.dpy, config, EGL_RENDERABLE_TYPE, &rt) &&\n"
@@ -239,12 +350,27 @@ PATCHES = [
      "            }\n"
      "            egl_context_t* c = new egl_context_t(dpy, context, config, cnx,\n                    version);"),
     ("frameworks/native/opengl/libs/EGL/Loader.cpp",
-     "    if (mask & GLESv2) {\n      init_api(dso, gl_names,\n            (__eglMustCastToProperFunctionPointerType*)\n"
-     "                &cnx->hooks[egl_connection_t::GLESv2_INDEX]->gl,\n            getProcAddress);\n    }",
      "    if (mask & GLESv2) {\n"
      "      // VeraDroid: no GPU. The GLESv2 table is a null GLES2 (libGLESv2_vdnull) when it is installed;\n"
      "      // eglCreateContext only gives it to contexts on libagl's ES2-only configs (Chromium WebView's GPU thread).\n"
      "      void* vdnull = dlopen(\"libGLESv2_vdnull.so\", RTLD_NOW | RTLD_LOCAL);\n"
+     "      getProcAddressType vdget = vdnull ? (getProcAddressType)dlsym(vdnull, \"vdnull_gles2_get_proc\") : NULL;\n"
+     "      init_api(vdget ? vdnull : dso, gl_names,\n            (__eglMustCastToProperFunctionPointerType*)\n"
+     "                &cnx->hooks[egl_connection_t::GLESv2_INDEX]->gl,\n            vdget ? vdget : getProcAddress);\n    }",
+     "    if (mask & GLESv2) {\n"
+     "      // VeraDroid: when SwiftShader is active for this process, bind its real GLESv2 table;\n"
+     "      // otherwise use null GLES2 (libGLESv2_vdnull) for libagl's ES2-only configs (Chromium WebView).\n"
+     "      void* vdnull = vdUseSwiftShader() ? NULL : dlopen(\"libGLESv2_vdnull.so\", RTLD_NOW | RTLD_LOCAL);\n"
+     "      getProcAddressType vdget = vdnull ? (getProcAddressType)dlsym(vdnull, \"vdnull_gles2_get_proc\") : NULL;\n"
+     "      init_api(vdget ? vdnull : dso, gl_names,\n            (__eglMustCastToProperFunctionPointerType*)\n"
+     "                &cnx->hooks[egl_connection_t::GLESv2_INDEX]->gl,\n            vdget ? vdget : getProcAddress);\n    }", "optional"),
+    ("frameworks/native/opengl/libs/EGL/Loader.cpp",
+     "    if (mask & GLESv2) {\n      init_api(dso, gl_names,\n            (__eglMustCastToProperFunctionPointerType*)\n"
+     "                &cnx->hooks[egl_connection_t::GLESv2_INDEX]->gl,\n            getProcAddress);\n    }",
+     "    if (mask & GLESv2) {\n"
+     "      // VeraDroid: when SwiftShader is active for this process, bind its real GLESv2 table;\n"
+     "      // otherwise use null GLES2 (libGLESv2_vdnull) for libagl's ES2-only configs (Chromium WebView).\n"
+     "      void* vdnull = vdUseSwiftShader() ? NULL : dlopen(\"libGLESv2_vdnull.so\", RTLD_NOW | RTLD_LOCAL);\n"
      "      getProcAddressType vdget = vdnull ? (getProcAddressType)dlsym(vdnull, \"vdnull_gles2_get_proc\") : NULL;\n"
      "      init_api(vdget ? vdnull : dso, gl_names,\n            (__eglMustCastToProperFunctionPointerType*)\n"
      "                &cnx->hooks[egl_connection_t::GLESv2_INDEX]->gl,\n            vdget ? vdget : getProcAddress);\n    }"),
@@ -372,6 +498,48 @@ PATCHES = [
      "            return false;\n"
      "        }\n"
      "        update();"),
+    # 按需进程级 CPU GLES 2.0（SwiftShader Subzero）：仅当调用方进程命中白名单（/data/local/tmp/vd_swgl.list 优先或 /system/etc/vd_swgl.list）
+    # 且 /system/lib/egl/libGLESv2_swiftshader.so 存在时，向该进程上报 reqGlEsVersion = 0x20000；不改全局 ro.opengles.version，绝不误伤其他应用。
+    ("frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java",
+     "            config.reqGlEsVersion = GL_ES_VERSION;\n        }\n        return config;\n    }",
+     "            config.reqGlEsVersion = GL_ES_VERSION;\n        }\n"
+     "        if (config.reqGlEsVersion < 0x20000) {\n"
+     "            String callingProc = null;\n"
+     "            synchronized (mPidsSelfLocked) {\n"
+     "                ProcessRecord proc = mPidsSelfLocked.get(Binder.getCallingPid());\n"
+     "                if (proc != null) callingProc = proc.processName;\n"
+     "            }\n"
+     "            if (vdUseSwiftShaderForProcess(callingProc)) {\n"
+     "                config.reqGlEsVersion = 0x20000;\n"
+     "            }\n"
+     "        }\n"
+     "        return config;\n"
+     "    }\n\n"
+     "    private static boolean vdUseSwiftShaderForProcess(String procName) {\n"
+     "        if (procName == null || procName.isEmpty()) return false;\n"
+     "        if (!new File(\"/system/lib/egl/libGLESv2_swiftshader.so\").exists()) return false;\n"
+     "        String[] paths = new String[] { \"/data/local/tmp/vd_swgl.list\", \"/system/etc/vd_swgl.list\" };\n"
+     "        for (String path : paths) {\n"
+     "            File listFile = new File(path);\n"
+     "            if (!listFile.isFile() || !listFile.canRead()) continue;\n"
+     "            java.io.BufferedReader br = null;\n"
+     "            try {\n"
+     "                br = new java.io.BufferedReader(new java.io.FileReader(listFile));\n"
+     "                String line;\n"
+     "                while ((line = br.readLine()) != null) {\n"
+     "                    line = line.trim();\n"
+     "                    if (line.isEmpty() || line.startsWith(\"#\")) continue;\n"
+     "                    if (procName.equals(line) || procName.startsWith(line + \":\")) return true;\n"
+     "                }\n"
+     "                return false;\n"
+     "            } catch (IOException ignored) {\n"
+     "                // Fallback to next list path on permission denied / read failure.\n"
+     "            } finally {\n"
+     "                if (br != null) { try { br.close(); } catch (IOException ignored) {} }\n"
+     "            }\n"
+     "        }\n"
+     "        return false;\n"
+     "    }"),
 ]
 for patch in PATCHES:
     rel, old, new = patch[:3]

@@ -19,6 +19,7 @@ done
 [ -f kual/VeraDroid/config.xml ] && grep -q '<menu type="json"' kual/VeraDroid/config.xml || { echo 'FAIL KUAL config.xml (KUAL hides extensions without it)'; fail=1; }
 [ -x kual/VeraDroid/install.sh ] || { echo 'FAIL KUAL install.sh'; fail=1; }
 python3 -c "import json;json.load(open('kual/VeraDroid/menu.json'))" 2>/dev/null || { echo 'FAIL KUAL menu.json is not valid JSON'; fail=1; }
+unzip -l cloud/static/veradroid-kual.zip 2>/dev/null | grep -q 'extensions/VeraDroid/config.xml' || { echo 'FAIL KUAL zip'; fail=1; }
 grep -q 'KUAL is an alternative' "$B" || { echo 'FAIL KUAL install'; fail=1; }
 [ "$fail" = 0 ] && echo 'JAILBREAK COMPAT OK' || echo 'JAILBREAK COMPAT FAILURES'
 exit "$fail"

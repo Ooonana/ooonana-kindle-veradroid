@@ -415,6 +415,39 @@ def held_compact_cases(new):
     if '-k' not in sys.argv: subprocess.call(['rm', '-rf', r['dir']])
 
 
+def tap_train_cases(new):
+    """fix/input-display-1126 (KT6, 多看: a tap on a book did nothing and the next tap somewhere else opened the book;
+    tap-to-turn jumped pages): a train of taps on a pt_mt panel (no BTN_TOUCH, pressure, 1072x1448) with jitter, in the
+    middle, in the bottom / top edge strips and in quick succession. Every tap must reach Android as its own down + up
+    at its own place, the up before the next tap's down, nothing left down at the end."""
+    shim = sys.argv[2]
+    print('== tap trains (fix/input-display-1126)')
+    kt6 = ['--w', '1072', '--h', '1448']
+    spots = [(300, 600), (800, 1400), (536, 1440), (200, 30), (900, 700), (100, 1380), (536, 724), (1000, 1420)]
+    def train(gap, hold, jitter, gextra=''):
+        fr, t = [], 0
+        for i, (x, y) in enumerate(spots):
+            fr.append((t, [(0, x, y)]))
+            for k in range(1, hold // 12 + 1):
+                fr.append((t + 12 * k, [(0, x + (jitter * k) // 3, min(1447, y + (jitter * k) // 4))]))
+            fr.append((t + hold, []))
+            t += hold + gap
+        r = run(new, shim, 'B', 'tap', frames=fr, enc=EncoderPT(), extra=kt6, gextra=gextra, env_extra={'VT_PRES': '255', 'VT_NOBTN': '1', 'VT_SLOTS': '32', 'VT_MAXX': '1072', 'VT_MAXY': '1448'})
+        f = decode_mt(r['touch'])
+        slots, btn = android_state(r['touch'])
+        if '-k' not in sys.argv: subprocess.call(['rm', '-rf', r['dir']])
+        downs = [c for c in f if c]
+        ok = len(downs) == len(spots) and all(f[2 * i + 1] == () for i in range(len(spots))) and not slots
+        tol = jitter * (hold // 12) // 3 + 2      # the drift of the whole press (stays inside the tap dead zone)
+        near = ok and all(abs(downs[i][0][0] - spots[i][0]) <= tol and abs(downs[i][0][1] - spots[i][1]) <= tol for i in range(len(spots)))
+        return ok and near, f, r['acts']
+    for gap, hold, jit, gx, what in [(150, 40, 0, '', 'clean 40 ms taps'), (150, 90, 6, '', '90 ms taps, 6 px drift'),
+                                     (60, 30, 3, '', 'rapid taps 60 ms apart'), (150, 90, 6, 'G_TWO_TAP=0\nG_TWO_LONG=0\nG_TWO_BACK=0\nG_TWO_SLIDE=0\n', 'two-finger gestures off (zero-wait)'),
+                                     (150, 200, 4, '', '200 ms presses')]:
+        good, f, acts = train(gap, hold, jit, gx)
+        check(good and not [a for a in acts if not a.startswith('hint')], f'pt_mt tap train, {what}: each tap down + up in place {f} {acts}')
+
+
 THIRDS = [   # (scenario, gconf extra, extra args, actions, keys, touch reaches Android)
     ('eb_left', '', [], ['eb appopt'], [], False),
     ('eb_mid', '', [], ['eb home'], [], False),
@@ -660,6 +693,9 @@ def check(cond, msg):
 def main():
     new, shim = sys.argv[1], sys.argv[2]
     base = sys.argv[sys.argv.index('--base') + 1] if '--base' in sys.argv else None
+    if os.environ.get('VT_ONLY') == 'taps':
+        tap_train_cases(new)
+        print('FAILED: %d' % fails if fails else 'all passed'); sys.exit(1 if fails else 0)
     if os.environ.get('VT_ONLY') == 'held':          # VT_ONLY=held sh tests/vinput-test.sh: just the held-frames / dead zone cases
         held_compact_cases(new)
         print('FAILED: %d' % fails if fails else 'all passed'); sys.exit(1 if fails else 0)
@@ -709,6 +745,9 @@ def main():
                 # fix/vinput-stuck names the slot in every frame and lifts by what Android was told: the raw stream can carry
                 # extra / fewer ABS_MT_SLOT writes than the old binary while Android sees the same contacts frame by frame
                 of, nf = decode_mt(o['touch']), decode_mt(r['touch'])
+                # Wave 49 (b8957c4b): when a gesture takes over after events were forwarded, the contacts are moved off-screen (-200, -200) before the
+                # lift so Android does not see an in-place tap / pull-down: that extra frame is intended, everything else must match the old binary
+                nf = [f for f in nf if not any(c == (-200, -200) for c in f)] if fwd in (True, 'cancel') else nf
                 compact = fwd in (True, 'cancel') and nf[-1:] == of[-1:] and len(nf) < len(of) and all(f in of for f in nf)   # the hold as one touch-down + the tap dead zone
                 check(same_ka and (raw or of == nf or compact),
                       f'{name}: same as the old binary ({"event for event" if raw else "same contacts per frame"}, {len(r["touch"])} touch events)')
@@ -718,6 +757,7 @@ def main():
     pressure_cases(new)
     early_release_cases(new)
     held_compact_cases(new)
+    tap_train_cases(new)
     boost_scroll_cases(new)
     thirds_cases(new)
     print('FAILED: %d' % fails if fails else 'all passed')

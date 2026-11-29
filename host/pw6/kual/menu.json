@@ -7,7 +7,8 @@
         { "name": "启动 VeraDroid / Start VeraDroid", "priority": 1, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/start.sh", "exitmenu": true },
         { "name": "安装或更新（联网） / Install or Update", "priority": 2, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/install.sh online", "exitmenu": true },
         { "name": "离线安装（documents 离线包） / Offline Install", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/install.sh offline", "exitmenu": true },
-        { "name": "恢复书库入口 / Restore Library Entry", "priority": 4, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/restore-entry.sh", "exitmenu": true }
+        { "name": "恢复书库入口 / Restore Library Entry", "priority": 4, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/restore-entry.sh", "exitmenu": true },
+        { "name": "清理残留空间 / Reclaim Space", "priority": 5, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/reclaim.sh", "exitmenu": true }
       ]
     }
   ]

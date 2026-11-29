@@ -17,6 +17,9 @@ WA_SSHRUN=/var/tmp/veradroid-ssh                    # 诊断包运行时目录�
 # 诊断包里那份 dropbear（diagnostics/ssh/dropbear）的 SHA-256。书库里的文件管理网页能改，所以只认这一份，
 # 不对就不拷（诊断包会退回设备上已有的 dropbear：KOReader / USBNetwork / 系统自带）。
 WA_DROPBEAR_SHA=0e4340bcc9f098f87f0a27bee3f9cb0ee34a40a53e76e7c6367a2644f7898297
+# 诊断包启动脚本（diagnostics/ssh/VeraDroid-SSH.sh）的 SHA-256。书库目录可被网页/USB 修改，
+# 执行前必须先拷入宿主私有目录再校验，不对立即拒绝，绝不以宿主 root 运行未校验脚本。
+WA_SSHSH_SHA=6503716cc45bc95ec7e27919b1b4b94c68af17da5c789bd92eb4bc7fc17bd3fa
 
 # wa_do 里的记录写到 stderr（进 VeraDroid 的日志），不能混进写给网页的结果里
 wa_log() { t "$@" >&2; }
@@ -28,24 +31,131 @@ wa_request() { # 编号
     [ ${#n} -eq 32 ] || { t "wa: bad id"; return 1; }
     u=$(wa_uid)
     case "$u" in ''|*[!0-9]*) t "wa: VeraHome uid unknown"; return 1 ;; esac
-    f=$SYS/data/data/$WA_PKG/files/hostreq/$n.req
-    if [ ! -f "$f" ] || [ -L "$f" ] || [ "$(stat -c %u "$f" 2>/dev/null)" != "$u" ]; then
-        t "wa: request $n rejected (missing / not VeraHome's)"
+    f=
+    _why=missing
+    for _cand in "$SYS/data/user/0/$WA_PKG/files/hostreq/$n.req" "$SYS/data/data/$WA_PKG/files/hostreq/$n.req"; do
+        if [ -L "$_cand" ]; then
+            _why="symlink ($_cand)"
+            continue
+        fi
+        if [ ! -f "$_cand" ]; then
+            continue
+        fi
+        _fu=$(stat -c %u "$_cand" 2>/dev/null)
+        if [ "$_fu" != "$u" ]; then
+            _why="uid mismatch (got ${_fu:-?}, want $u)"
+            continue
+        fi
+        f=$_cand
+        break
+    done
+    if [ -z "$f" ]; then
+        t "wa: request $n rejected ($_why)"
+        mkdir -p $WA_OUT 2>/dev/null && chown 0:0 $WA_OUT 2>/dev/null && chmod 711 $WA_OUT 2>/dev/null && printf 'error=rejected:%s\n' "$_why" | wa_put "$n" "$u"
         return 1
     fi
     req=$(head -c 9000 "$f" 2>/dev/null)
     rm -f "$f"
-    l1=$(printf '%s\n' "$req" | sed -n 1p | tr -cd 'A-Za-z0-9 ._-' | cut -c1-80)
+    l1=$(printf '%s\n' "$req" | sed -n 1p | tr -cd 'A-Za-z0-9 ._-' | cut -c1-200)
     l2=$(printf '%s\n' "$req" | sed -n 2p | tr -d '\r')
     verb=${l1%% *}; arg=
     [ "$verb" = "$l1" ] || arg=${l1#* }
-    mkdir -p $WA_OUT && chown 0:0 $WA_OUT && chmod 711 $WA_OUT || return 1
+    mkdir -p $WA_OUT && chown 0:0 $WA_OUT && chmod 711 $WA_OUT || { t "wa: cannot prepare $WA_OUT for $n ($verb)"; return 1; }
     # 只留最近的 12 个已完成结果（只清理 *.out，不碰正在写的 .tmp；截屏一张两兆，放在内存盘里）
     ls -t "$WA_OUT"/*.out 2>/dev/null | tail -n +13 | while read -r o; do
         b=${o##*/}
         case "${b%.out}" in ''|*[!0-9a-f]*) ;; *) [ "${b%.out}.out" = "$b" ] && rm -f "$WA_OUT/$b" ;; esac
     done
-    ( exec 3>&- 3<&- 2>&1; wa_do "$n" "$u" "$verb" "$arg" "$l2" ) </dev/null &
+    # 轻量且需同步当前 shell 内存态的动词留在当前进程执行，其余所有耗时 IO/哈希/安装/备份/诊断动词一律后台异步执行，绝不阻塞 cmd_listen
+    case "$verb" in
+        updatebackup|updatechannel|ctlack)
+            wa_do "$n" "$u" "$verb" "$arg" "$l2" ;;
+        *)
+            _wlog=${LOG:-/dev/null}
+            ( : >>"$_wlog" ) 2>/dev/null || _wlog=/dev/null
+            ( exec 3>&- 3<&-; wa_do "$n" "$u" "$verb" "$arg" "$l2" ) </dev/null >>"$_wlog" 2>&1 & ;;
+    esac
+}
+
+wa_trusted() { [ -n "${CMD_TOK:-}" ] && echo "$CMD_TOK $*" > $X/ctl/cmd; }
+
+# 原子写 $X/ctl/apkinst.status（不依赖外部 progress.sh/vp_kvw，PID 临时文件防并发覆盖）
+wa_apkinst_status() { # state name [key=val ...]
+    _as_s=$1; _as_n=$2; shift 2
+    [ -n "${X:-}" ] && [ -d "$X/ctl" ] || return 0
+    _as_p=$$; [ -r /proc/self/stat ] && read -r _as_p _ < /proc/self/stat 2>/dev/null || true
+    _as_t="$X/ctl/apkinst.status.tmp.$_as_p"
+    {
+        printf 'state=%s\nname=%s\n' "$_as_s" "$_as_n"
+        for _as_kv in "$@"; do
+            printf '%s\n' "$_as_kv" | tr '\r\n' '  '
+            printf '\n'
+        done
+        printf 'time=%s\n' "$(date +%s)"
+    } > "$_as_t" 2>/dev/null && chmod 644 "$_as_t" 2>/dev/null && mv -f "$_as_t" "$X/ctl/apkinst.status" 2>/dev/null || rm -f "$_as_t" 2>/dev/null
+    return 0
+}
+
+# install <path> <sha256> (data line): the APK sits in a staging folder every app can write to, so verifying it there and installing it
+# later is a race. Copy it into a root-only folder, check the hash of the COPY, and install that. The result goes to ctl/inst.<name>
+# (what VeraHome waits for), also when the request is refused.
+wa_install() { # 编号 "路径 sha256"
+    ip=${2%% *}; ish=${2#* }
+    [ "$ish" = "$2" ] && ish=
+    case "$ip" in
+        /sdcard/.upload/*) ip=/data/media/0/.upload/${ip#/sdcard/.upload/} ;;
+        /storage/emulated/0/.upload/*) ip=/data/media/0/.upload/${ip#/storage/emulated/0/.upload/} ;;
+    esac
+    iname=${ip##*/}
+    t "wa_install: start id=$1 name=${iname:-?} ip=${ip:-?}"
+    wi_fail() {
+        case "$iname" in ''|.|..|*/*) t "wa install: refused ($iname): $1"; return 0 ;; esac
+        _wip=$$; [ -r /proc/self/stat ] && read -r _wip _ < /proc/self/stat 2>/dev/null || true
+        printf '%s\n' "$1" > "$X/ctl/inst.$iname.tmp.$_wip" && chmod 644 "$X/ctl/inst.$iname.tmp.$_wip" && mv -f "$X/ctl/inst.$iname.tmp.$_wip" "$X/ctl/inst.$iname"
+        wa_apkinst_status error "$iname" "result=$1"
+        t "wa install: $iname refused: $1"
+    }
+    case "$ip" in
+        /data/local/tmp/*|/data/media/0/.upload/*|/data/data/com.veradroid.home/files/upload/*|/data/user/0/com.veradroid.home/files/upload/*) ;;
+        *) wi_fail "安装包路径不在允许目录内，无法安装"; return 0 ;;
+    esac
+    case "$ip" in *[!A-Za-z0-9._/-]*|*..*) wi_fail "安装包文件名含不支持的字符，请重命名为英文或数字后重试"; return 0 ;; esac
+    case "$iname" in ''|.*) wi_fail "安装包文件名无效，无法安装"; return 0 ;; esac
+    # 文件名合法后立即原子写入 apkinst.status，确保前端第一时间收到宿主 ack（不等大 APK 拷贝/哈希）
+    wa_apkinst_status installing "$iname" "start=$(date +%s)"
+    case "$ish" in *[!0-9a-f]*|'') wi_fail "安装包没有校验值，不装"; return 0 ;; esac
+    [ ${#ish} -eq 64 ] || { wi_fail "安装包校验值不对，不装"; return 0; }
+    case "$ip" in
+        /data/user/0/com.veradroid.home/files/upload/*|/data/data/com.veradroid.home/files/upload/*)
+            _rel=${ip#*/com.veradroid.home/files/upload/}
+            src=
+            for _cand in "$SYS/data/user/0/com.veradroid.home/files/upload/$_rel" "$SYS/data/data/com.veradroid.home/files/upload/$_rel"; do
+                if [ -f "$_cand" ] && [ ! -L "$_cand" ]; then src=$_cand; break; fi
+            done ;;
+        *) src=$SYS$ip ;;
+    esac
+    [ -n "$src" ] && [ -f "$src" ] && [ ! -L "$src" ] || { wi_fail "找不到安装包"; return 0; }
+    sd=$SYS/data/vd-stage
+    # not rm -rf: another install may still be reading its copy. Leftovers of crashed runs: older than 3 hours.
+    mkdir -p $sd && chown 0:0 $sd && chmod 700 $sd || { wi_fail "无法建暂存目录"; return 0; }
+    find $sd -type f -mmin +180 -exec rm -f {} + 2>/dev/null
+    sz=$(stat -c %s "$src" 2>/dev/null); free=$(df -kP $SYS/data 2>/dev/null | awk 'NR==2 { print $4 }')
+    if [ -n "$free" ] && [ $(( ${sz:-0} / 1024 + 4096 )) -gt "$free" ]; then wi_fail "空间不够，装不了（需要先腾出安装包大小的空间）"; return 0; fi
+    cp "$src" "$sd/$iname.$1.tmp" 2>/dev/null || { rm -f "$sd/$iname.$1.tmp"; wi_fail "拷贝安装包失败"; return 0; }
+    got=$(wa_sha256 "$sd/$iname.$1.tmp")
+    if [ "$got" != "$ish" ]; then rm -f "$sd/$iname.$1.tmp"; wi_fail "安装包在传递过程中被改动，不装"; return 0; fi
+    chmod 600 "$sd/$iname.$1.tmp"; mv -f "$sd/$iname.$1.tmp" "$sd/$iname"
+    if [ -z "${CMD_TOK:-}" ]; then
+        rm -f "$sd/$iname"
+        wi_fail "宿主命令令牌缺失，请重启 VeraDroid 后重试"
+        return 0
+    fi
+    if ! wa_trusted install "/data/vd-stage/$iname"; then
+        rm -f "$sd/$iname"
+        wi_fail "宿主命令通道写入失败，请重启 VeraDroid 后重试"
+        return 0
+    fi
+    t "wa_install: dispatched $iname (sz=${sz:-?})"
 }
 
 # 标准输入 -> $WA_OUT/<编号>.out（先写临时文件，改好属主和权限再改名，VeraHome 看到 .out 就是完整的）
@@ -72,8 +182,16 @@ wa_do() { # 编号 uid 动词 参数 数据
     adbkeyadd) { wa_adbkeyadd "$data"; wa_adbstate; } | wa_put "$n" "$u" ;;
     adbkeydel) { wa_adbkeydel "$arg"; wa_adbstate; } | wa_put "$n" "$u" ;;
     autoupdate) wa_autoupdate "$arg" | wa_put "$n" "$u" ;;
+    updatechannel) wa_updatechannel "$arg" | wa_put "$n" "$u" ;;
     # 更新前备份 / 已备份的数据（backup.sh）：改设置、列出、删除。删除只认 backup.sh 自己拼出来的路径
-    updatebackup) { if type vb_setmode >/dev/null 2>&1; then vb_setmode "$arg"; settings_load >/dev/null 2>&1; settings_publish >/dev/null 2>&1; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
+    updatebackup)
+        if type vb_setmode >/dev/null 2>&1; then
+            vb_setmode "$arg" | wa_put "$n" "$u"
+            settings_load >/dev/null 2>&1 || true
+            settings_publish >/dev/null 2>&1 || true
+        else
+            echo "error=unknown" | wa_put "$n" "$u"
+        fi ;;
     backups)  { if type vb_info >/dev/null 2>&1; then echo "ok=1"; vb_info; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
     backupdel) { if type vb_del >/dev/null 2>&1; then echo "ok=1"; vb_del "$arg"; vb_info; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
     storage)  { echo "ok=1"; st_info; } | wa_put "$n" "$u" ;;
@@ -81,6 +199,11 @@ wa_do() { # 编号 uid 动词 参数 数据
     storageauto) case "$arg" in 0|1) st_cmd auto "$arg" >/dev/null 2>&1; echo "ok=1"; st_info ;; *) echo "error=bad value" ;; esac | wa_put "$n" "$u" ;;
     libput)   wa_libput "$arg" "$u" "$data" | wa_put "$n" "$u" ;;
     wifipsk)  { type wifi_psk_put >/dev/null 2>&1 && wifi_psk_put "$arg" "$data" || echo "error=unknown"; } | wa_put "$n" "$u" ;;   # 新 Wi-Fi 的密码（cmd.sh wifi_connect）
+    # Root-level commands only VeraHome may start (the FIFO verbs are refused unless they carry CMD_TOK, cmd.sh)
+    install)  wa_install "$n" "$data" ;;
+    uninstall|fullupdate|diag-upload|feedback) wa_trusted "$verb" ;;
+    uninstallapp) case "$arg" in ''|*[!A-Za-z0-9._]*) ;; *) wa_trusted uninstallapp "$arg" ;; esac ;;
+    ctlack)   type ctl_ack >/dev/null 2>&1 && ctl_ack "$arg" wa ;;   # 桌面看完的 ctl 文件（cmd.sh ctl_ack）；不写结果
     *) wa_log "wa: unknown request '$verb'"; echo "error=unknown" | wa_put "$n" "$u" ;;
     esac
 }
@@ -97,8 +220,14 @@ WA_LIBDIR=/mnt/base-us/documents
 wa_libput() { # 编号 uid 文件名
     id=$1; lu=$2; name=$(printf '%s' "$3" | tr -d '\000-\037\177' | head -c 200)
     case "$id" in ''|*[!0-9a-f]*) echo "error=badid"; return 0 ;; esac
-    src=$SYS/data/data/$WA_PKG/files/libput/$id.part
-    if [ ! -f "$src" ] || [ -L "$src" ] || [ "$(stat -c %u "$src" 2>/dev/null)" != "$lu" ] || [ "$(stat -c %h "$src" 2>/dev/null)" != 1 ]; then
+    src=
+    for _cand in "$SYS/data/user/0/$WA_PKG/files/libput/$id.part" "$SYS/data/data/$WA_PKG/files/libput/$id.part"; do
+        if [ -f "$_cand" ] && [ ! -L "$_cand" ] && [ "$(stat -c %u "$_cand" 2>/dev/null)" = "$lu" ] && [ "$(stat -c %h "$_cand" 2>/dev/null)" = 1 ]; then
+            src=$_cand
+            break
+        fi
+    done
+    if [ -z "$src" ]; then
         wa_log "wa: libput $id: source rejected"; echo "error=source"; return 0
     fi
     case "$name" in ''|.*|*/*) wa_log "wa: libput $id: bad name"; rm -f "$src"; echo "error=name"; return 0 ;; esac
@@ -265,6 +394,21 @@ wa_autoupdate() { # 0|1|notify|?   （0 关闭，1 自动安装，notify 只提�
     case "$(cat $VD/autoupdate 2>/dev/null)" in 0) echo "autoupdate=0" ;; notify) echo "autoupdate=notify" ;; *) echo "autoupdate=1" ;; esac
 }
 
+wa_updatechannel() { # stable|beta
+    case "$1" in
+    stable|beta)
+        vd_conf_set "$SYS/settings.conf" UPDATE_CHANNEL "$1" || { echo "error=save"; return 1; }
+        printf '%s\n' "$1" > "$VD/channel.tmp" 2>/dev/null && mv -f "$VD/channel.tmp" "$VD/channel" 2>/dev/null || rm -f "$VD/channel.tmp"
+        rm -f "$VD/update.available"
+        settings_load >/dev/null 2>&1
+        settings_publish >/dev/null 2>&1
+        wa_log "web: update channel $1"
+        echo "ok=1"
+        echo "channel=$1" ;;
+    *) echo "error=bad value" ;;
+    esac
+}
+
 # ---------------------------------------------------------------- SSH 诊断（docs/ssh-diagnostics.md）
 wa_sha256() { { sha256sum "$1" 2>/dev/null || openssl dgst -sha256 "$1" 2>/dev/null | sed 's/.*= *//'; } | cut -c1-64; }
 wa_ssh_pids() {   # 一次 ls 看完所有进程的可执行文件（逐个 readlink 太慢）
@@ -300,11 +444,17 @@ wa_sshstate() {
 wa_sshstart() {
     [ -n "$(wa_ssh_pids)" ] && { echo "ssh.msg=already running"; return 0; }
     src=$WA_SSHSRC/VeraDroid-SSH.sh
-    if [ ! -f "$src" ] || [ -L "$src" ]; then echo "ssh.error=noscript"; return 1; fi
-    # 拷到内存盘里运行：诊断包会优先用“脚本旁边的 dropbear”，而书库目录网页能写。dropbear 只认校验和对得上的那份。
+    if [ -L "$WA_SSHSRC" ] || [ ! -f "$src" ] || [ -L "$src" ]; then echo "ssh.error=noscript"; return 1; fi
+    # 拷到内存盘里运行：书库目录网页能写，脚本与 dropbear 均须在私有拷贝后校验 SHA-256，防篡改与 TOCTOU。
     d=$W/sshrun
     rm -rf $d; mkdir -p $d && chmod 700 $d || { echo "ssh.error=tmp"; return 1; }
-    cp "$src" $d/VeraDroid-SSH.sh || { echo "ssh.error=copy"; return 1; }
+    cp "$src" $d/VeraDroid-SSH.sh || { rm -rf $d; echo "ssh.error=copy"; return 1; }
+    if [ "$(wa_sha256 "$d/VeraDroid-SSH.sh")" != "$WA_SSHSH_SHA" ]; then
+        rm -rf $d
+        wa_log "web ssh: VeraDroid-SSH.sh checksum mismatch, refused"
+        echo "ssh.error=badchecksum"
+        return 1
+    fi
     if [ -f "$WA_SSHSRC/dropbear" ] && [ ! -L "$WA_SSHSRC/dropbear" ]; then
         cp "$WA_SSHSRC/dropbear" $d/dropbear 2>/dev/null
         if [ "$(wa_sha256 $d/dropbear)" != "$WA_DROPBEAR_SHA" ]; then rm -f $d/dropbear; wa_log "web ssh: documents/VeraDroid-SSH/dropbear checksum mismatch, not used"; fi
@@ -319,10 +469,16 @@ wa_sshstart() {
 wa_sshstop() {
     d=$W/sshrun
     if [ -n "$(wa_ssh_pids)" ]; then
-        if [ -f "$WA_SSHSRC/VeraDroid-SSH.sh" ] && [ ! -L "$WA_SSHSRC/VeraDroid-SSH.sh" ]; then
-            mkdir -p $d && chmod 700 $d && cp "$WA_SSHSRC/VeraDroid-SSH.sh" $d/VeraDroid-SSH.sh
-            ( cd / && VD_SSH_HOLD=0 sh $d/VeraDroid-SSH.sh stop ) </dev/null > $d/out 2>&1
-            epd_send FULL >/dev/null 2>&1
+        src=$WA_SSHSRC/VeraDroid-SSH.sh
+        if [ ! -L "$WA_SSHSRC" ] && [ -f "$src" ] && [ ! -L "$src" ]; then
+            rm -rf $d; mkdir -p $d && chmod 700 $d && cp "$src" $d/VeraDroid-SSH.sh 2>/dev/null
+            if [ -f "$d/VeraDroid-SSH.sh" ] && [ "$(wa_sha256 "$d/VeraDroid-SSH.sh")" = "$WA_SSHSH_SHA" ]; then
+                ( cd / && VD_SSH_HOLD=0 sh $d/VeraDroid-SSH.sh stop ) </dev/null > $d/out 2>&1
+                epd_send FULL >/dev/null 2>&1
+            else
+                rm -rf $d
+                wa_log "web ssh: VeraDroid-SSH.sh checksum mismatch on stop, refused"
+            fi
         fi
         # 诊断包不在了也要能关：只杀可执行文件是那份拷贝的进程，撤掉它加的防火墙规则和防休眠
         ps=$(wa_ssh_pids)
@@ -347,7 +503,7 @@ wa_sshkeyadd() { # 公钥行
     mkdir -p "$WA_SSHB" || { echo "ssh.error=dir"; return 1; }
     kf=$WA_SSHB/my-public-keys.txt
     [ -L "$kf" ] && { echo "ssh.error=symlink"; return 1; }
-    if [ -f "$kf" ] && grep -qF "$blob" "$kf"; then echo "ssh.msg=exists"; return 0; fi
+    if wa_ssh_validkeys | awk -v b="$blob" '$3 == b { f = 1; exit } END { exit !f }'; then echo "ssh.msg=exists"; return 0; fi
     [ "$(wa_ssh_validkeys | wc -l)" -lt 20 ] || { echo "ssh.error=toomany"; return 1; }
     { echo; echo "# 管理网页添加 $(date '+%F %T')"; printf '%s\n' "$k"; } >> "$kf" || { echo "ssh.error=write"; return 1; }
     sync
@@ -371,10 +527,10 @@ wa_sshkeydel() { # 第几把（ssh.key= 的编号）
 # 没有 IPv6 的内核（老机型 3.0 / 4.1）上 Android 7.1 的 adbd 只会建 AF_INET6 监听 socket，开不了：直接说不支持。
 WA_ADBB=/mnt/us/veradroid/adb                       # 用户的公钥（也可以插 USB 把 adbkey.pub 拷成 adb/adb_keys）
 WA_ADBPORT=5555
-wa_adb_validkeys() {   # “行号<TAB>原行”：一行一把，base64 正好 700 个字符（524 字节的 RSA 公钥），后面可带注释
+wa_adb_validkeys() {   # “行号<TAB>原行”：一行一把，base64 正好 700 个字符（524 字节的 RSA 公钥），后面可带含空格的注释
     [ -f "$WA_ADBB/adb_keys" ] && [ ! -L "$WA_ADBB/adb_keys" ] || return 0
     tr -d '\r' < "$WA_ADBB/adb_keys" | sed '1s/^\xef\xbb\xbf//' | awk '
-        $1 ~ /^QAAAA[A-Za-z0-9+\/]+=*$/ && length($1) == 700 && NF <= 2 { print NR "\t" $0 }'
+        $1 ~ /^QAAAA[A-Za-z0-9+\/]+=*$/ && length($1) == 700 { print NR "\t" $0 }'
 }
 wa_adb_ipv6() { [ -e /proc/net/if_inet6 ] || [ -e /proc/net/tcp6 ]; }
 wa_adb_on() { [ "$(adb_sh_t 8 'getprop init.svc.adbd; getprop service.adb.tcp.port' 2>/dev/null | tr -d '\r' | tr '\n' ' ')" = "running $WA_ADBPORT " ]; }
@@ -408,8 +564,8 @@ wa_adbstate() {
     echo "adb.ip=$ip"
     u=$(cat $W/adb.until 2>/dev/null); now=$(cut -d. -f1 /proc/uptime)
     case "$u" in ''|*[!0-9]*) ;; *) [ "$u" -gt "$now" ] && echo "adb.left=$(( (u - now + 59) / 60 ))" ;; esac
-    wa_adb_validkeys | awk -F'\t' '{ split($2, a, " "); c = a[2]; gsub(/[^A-Za-z0-9@._+:=-]/, "", c)
-        printf "adb.key=%d|%s|%s\n", ++k, substr(a[1], 689, 12), substr(c, 1, 60) }'
+    wa_adb_validkeys | awk '{ c = ""; for (i = 3; i <= NF; i++) c = c (c == "" ? "" : " ") $i
+        gsub(/[^A-Za-z0-9@._+:= -]/, "", c); printf "adb.key=%d|%s|%s\n", ++k, substr($2, 689, 12), substr(c, 1, 60) }'
 }
 wa_adbstart() { # 分钟（5..240，默认 30）
     m=$1; case "$m" in ''|*[!0-9]*) m=30 ;; esac; [ "$m" -ge 5 ] || m=5; [ "$m" -le 240 ] || m=240
@@ -437,16 +593,30 @@ wa_adbstart() { # 分钟（5..240，默认 30）
     echo "adb.msg=started"; wa_log "adb: on for $m min (port $WA_ADBPORT, $(wa_adb_validkeys | wc -l) key(s))"
 }
 wa_adbstop() { # 原因（web / timeout / stop）
-    adb_sh_t 10 "setprop ctl.stop adbd; setprop service.adb.tcp.port ''" >/dev/null 2>&1
+    why=${1:-web}
+    if [ "$why" = timeout ]; then
+        # 自动超时路径：容器冻结或停 adbd 失败时保留 adb.until 与转发规则，待解冻后下个 tick 重试
+        if [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ]; then
+            return 1
+        fi
+        if ! adb_sh_t 10 "setprop ctl.stop adbd && setprop service.adb.tcp.port ''" >/dev/null 2>&1; then
+            wa_log "adb: auto-off deferred (stop adbd failed)"
+            return 1
+        fi
+    else
+        adb_sh_t 10 "setprop ctl.stop adbd; setprop service.adb.tcp.port ''" >/dev/null 2>&1
+    fi
     rm -f $SYS/data/misc/adb/adb_keys $W/adb.until $X/ctl/adb.on
     wa_adb_fwd_off
-    echo "adb.msg=stopped"; wa_log "adb: off (${1:-web})"
+    echo "adb.msg=stopped"; wa_log "adb: off ($why)"
 }
-wa_adb_tick() {   # 看门狗每轮：到时间就关
+wa_adb_tick() {   # 看门狗每轮：到时间就关（冻结态跳过，解冻后自动重试）
     [ -f $W/adb.until ] || return 0
-    u=$(cat $W/adb.until 2>/dev/null)
-    case "$u" in ''|*[!0-9]*) wa_adbstop bad >/dev/null 2>&1; return 0 ;; esac
-    [ "$(cut -d. -f1 /proc/uptime)" -ge "$u" ] && wa_adbstop timeout >/dev/null 2>&1
+    [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || {
+        u=$(cat $W/adb.until 2>/dev/null)
+        case "$u" in ''|*[!0-9]*) wa_adbstop bad >/dev/null 2>&1; return 0 ;; esac
+        [ "$(cut -d. -f1 "${WA_UPTIME:-/proc/uptime}")" -ge "$u" ] && wa_adbstop timeout >/dev/null 2>&1
+    }
     return 0
 }
 wa_adbkeyadd() { # adbkey.pub 那一行
@@ -457,7 +627,7 @@ wa_adbkeyadd() { # adbkey.pub 那一行
     mkdir -p "$WA_ADBB" || { echo "adb.error=dir"; return 1; }
     kf=$WA_ADBB/adb_keys
     [ -L "$kf" ] && { echo "adb.error=symlink"; return 1; }
-    if [ -f "$kf" ] && grep -qF "$blob" "$kf"; then echo "adb.msg=exists"; return 0; fi
+    if wa_adb_validkeys | awk -v b="$blob" '$2 == b { f = 1; exit } END { exit !f }'; then echo "adb.msg=exists"; return 0; fi
     [ "$(wa_adb_validkeys | wc -l)" -lt 10 ] || { echo "adb.error=toomany"; return 1; }
     printf '%s\n' "$k" >> "$kf" || { echo "adb.error=write"; return 1; }
     sync
@@ -469,7 +639,8 @@ wa_adbkeydel() { # 第几把（adb.key= 的编号）
     [ -f "$kf" ] && [ ! -L "$kf" ] || { echo "adb.error=nofile"; return 1; }
     ln=$(wa_adb_validkeys | sed -n "${1}p" | cut -f1)
     [ -n "$ln" ] || { echo "adb.error=nokey"; return 1; }
-    awk -v n="$ln" 'NR != n' "$kf" > "$kf.tmp" && mv -f "$kf.tmp" "$kf" && sync
+    tr -d '\r' < "$kf" | sed '1s/^\xef\xbb\xbf//' | awk -v n="$ln" 'NR != n' > "$kf.tmp" && mv -f "$kf.tmp" "$kf" || { rm -f "$kf.tmp"; echo "adb.error=write"; return 1; }
+    sync
     # 开着时马上生效：删光最后一把公钥直接停掉 ADB；还有剩余公钥则原子写回并重启 adbd 吊销内存态公钥
     if [ -z "$(wa_adb_validkeys)" ]; then
         wa_adbstop keydel >/dev/null

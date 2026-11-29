@@ -2,6 +2,8 @@
 # Values = what the legacy host set at every start for PW2 (memory.sh heap_values < 400 MB: 96m / 160m,
 # models/pw2.conf HEAP_START=4m, MAX_STARTING_BG=1, LCD_DENSITY=213, strictmode off) plus the 512 class items.
 # (No empty preloaded_drawables: AssetAtlasService boot-loops on it, see ram-512.mk.)
+# 256 MB devices (PW2) intentionally do NOT inherit swiftshader.mk (zero disk/RAM overhead; Loader/AMS auto-fallback).
+
 PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.heapstartsize=4m \
     dalvik.vm.heapgrowthlimit=96m \

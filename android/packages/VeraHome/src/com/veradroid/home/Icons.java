@@ -352,12 +352,13 @@ final class Icons {
             this.on = on;
             listener = l;
             setClickable(true);
+            Ui.fast(this);
             setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { Toggle.this.on = !Toggle.this.on; invalidate(); if (listener != null) listener.onToggle(Toggle.this.on); }
             });
         }
 
-        void set(boolean v) { on = v; invalidate(); }
+        void set(boolean v) { if (v == on) return; on = v; invalidate(); }
 
         @Override protected void onMeasure(int w, int h) {
             setMeasuredDimension(Ui.dp(getContext(), 64), Ui.dp(getContext(), 36));

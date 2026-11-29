@@ -75,6 +75,7 @@ public class StoreActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        HostLink.init(this);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
         getWindow().setWindowAnimations(0);
 
@@ -131,7 +132,7 @@ public class StoreActivity extends Activity {
 
         tabsRender();
         tagBarRender();
-        load();
+        load(false);
     }
 
     /** 官方推荐下的 6 大功能分类（2 行紧凑排布，墨水屏无需横向滚动）。 */
@@ -274,12 +275,16 @@ public class StoreActivity extends Activity {
     }
 
     private void load() {
+        load(true);
+    }
+
+    private void load(boolean clearFinishedJob) {
         final String t = token();
         final int myCat = cat, myBatch = batch, myTag = tagIdx;
         final int myGen = ++loadGen;
         final String q = query;
-        if (JOB_ID.get() < 0) jobMsg = null;   // 切分类 / 搜索 / 同步时清掉早已结束的历史安装提示，避免遮盖结果计数
-        status.setText("正在同步…");
+        if (clearFinishedJob && JOB_ID.get() < 0) jobMsg = null;   // 切分类 / 标签 / 搜索 / 翻批 / 手动同步时清掉已结束的历史安装提示
+        status.setText(jobMsg != null ? jobMsg : "正在同步…");
         if (scroll != null) scroll.scrollTo(0, 0);
         list.removeAllViews();
         new Thread(new Runnable() {
@@ -421,7 +426,7 @@ public class StoreActivity extends Activity {
         status.setText(shown.isEmpty() ? (query.length() > 0 ? "没有找到" + what + "。" : cat == 1 ? "还没有用户上传的应用。在 veradroid.wenjin.jp 登录后可以上传。" : "当前分类下还没有应用。")
             : what + " " + shown.size() + " 个" + (batches > 1 ? "（第 " + batch + " / " + batches + " 批）" : "")
               + (cat == 1 ? " · 都经过人工审核" : " · 阅读类已置顶"));
-        if (JOB_ID.get() >= 0 && jobMsg != null) status.setText(jobMsg);   // 仅在下载 / 安装进行中覆盖顶部状态栏
+        if (jobMsg != null) status.setText(jobMsg);   // 保留进行中进度或尚未清除的后台安装结果
         list.removeAllViews();
         iconBoxes.clear();
         // 每一行同一个样子：左边固定大小的图标框（装了的用应用图标，没装的写首字），中间名字 / 版本 / 说明各自一行或两行、
@@ -580,24 +585,23 @@ public class StoreActivity extends Activity {
                 Thread awake = StoreNet.keepAwake();
                 try { job(a, t, app); }
                 catch (BindGate.BindRequiredException be) {
-                    clearJob();
-                    jobDone("需要绑定账号后下载", false);
+                    jobDone(a.id, "需要绑定账号后下载", false);
                     ui.post(new Runnable() { @Override public void run() {
                         if (!isFinishing()) BindGate.showBindDialog(StoreActivity.this, a.name, new Runnable() { @Override public void run() { install(a); } });
                     } });
                 }
                 catch (Throwable e) {
-                    clearJob();
-                    jobDone("安装失败：" + reason(e), false);
+                    jobDone(a.id, "安装失败：" + reason(e), false);
                 }   // 任何意外（OOM 之类）都要说出来，不能让线程悄悄死掉
-                finally { awake.interrupt(); clearJob(); }
+                finally { awake.interrupt(); clearJob(a.id); }
             }
         }, "StoreDownload").start();
     }
 
-    private static void clearJob() {
-        jobInstalling = false;
-        JOB_ID.set(-1);
+    private static void clearJob(int id) {
+        if (JOB_ID.compareAndSet(id, -1)) {
+            jobInstalling = false;
+        }
     }
 
     private static void rerenderLive() {
@@ -608,12 +612,13 @@ public class StoreActivity extends Activity {
     }
 
     /** The end of a job: remember the result for a store screen opened later, show it on the one in front. */
-    private static void jobDone(final String msg, final boolean ok) {
-        jobDone(msg, ok, null);
+    private static void jobDone(int id, final String msg, final boolean ok) {
+        jobDone(id, msg, ok, null);
     }
 
-    private static void jobDone(final String msg, final boolean ok, final java.util.Map<String, Integer> inst) {
+    private static void jobDone(int id, final String msg, final boolean ok, final java.util.Map<String, Integer> inst) {
         jobMsg = msg;
+        clearJob(id);
         MAIN.post(new Runnable() { @Override public void run() {
             StoreActivity s = live;
             if (s == null || s.isFinishing()) return;
@@ -641,10 +646,17 @@ public class StoreActivity extends Activity {
     private void job(final App a, final String t, final Context ctx) throws Exception {
         File out = null; String err = null;
         try {
-            if (a.pkg == null || !a.pkg.matches("[A-Za-z0-9._]{1,128}")) throw new Exception("包名不对");   // 包名会进文件名和宿主的安装命令
             File dir = Transfer.tmpDir();
             if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("无法创建下载目录");
-            out = new File(dir, "store." + a.pkg + "." + a.versionCode + ".apk");
+            String safePkg = a.pkg == null ? "" : a.pkg.replaceAll("[^A-Za-z0-9._-]", "");
+            if (safePkg.length() > 80) safePkg = safePkg.substring(0, 80);
+            safePkg = safePkg.replaceAll("\\.{2,}", ".");
+            while (safePkg.startsWith(".")) safePkg = safePkg.substring(1);
+            while (safePkg.endsWith(".")) safePkg = safePkg.substring(0, safePkg.length() - 1);
+            String apkName = safePkg.length() > 0
+                    ? ("store." + safePkg + "." + Math.max(0, a.versionCode) + ".apk")
+                    : ("store-" + Math.max(0, a.id) + "-" + System.currentTimeMillis() + ".apk");
+            out = new File(dir, apkName);
             // 同名文件：上次没下完的留着续传（自己写的、比完整的小）；别的（旧安装留下的、别的 uid 的）先删掉
             if (out.isFile() && !(out.canWrite() && a.size > 0 && out.length() < a.size)) out.delete();
             if (a.size <= 0) Dl.clear(out);   // 分段下载（out.seg/）只在知道大小时用
@@ -678,10 +690,11 @@ public class StoreActivity extends Activity {
             err = reason(e);
             // 网络超时、断流、空间不足、限流等可续传错误一律保留部分文件（再点安装从断点继续），不再误删
         }
-        if (err != null) { clearJob(); jobDone("安装失败：" + err, false); return; }
+        if (err != null) { jobDone(a.id, "安装失败：" + err, false); return; }
         // 等宿主的安装结果（ctl/inst.<文件名>），显示真正的结果和原因；以前交给宿主后就再也不说了
+        HostLink.init(ctx);
         android.content.pm.PackageInfo want = Transfer.apkInfo(ctx, out);
-        final String r = Transfer.hostInstall(out, new Transfer.InstallProgress() {
+        final String r = Transfer.hostInstall(ctx, out, want, new Transfer.InstallProgress() {
             @Override public void minutes(int n) { say("正在安装 " + a.name + "… 已用 " + n + " 分钟"); }
         });
         final boolean ok = r != null ? r.contains("Success") : Transfer.installedNow(ctx, want);
@@ -690,8 +703,7 @@ public class StoreActivity extends Activity {
             : "安装 " + a.name + " " + (Transfer.INSTALL_WAIT_MS / 60000) + " 分钟还没有结果，稍后看看应用列表";
         if (ok || r != null) Dl.clear(out);
         java.util.Map<String, Integer> inst = ok ? snapshotInstalled(ctx) : null;
-        clearJob();
-        jobDone(msg, ok, inst);
+        jobDone(a.id, msg, ok, inst);
     }
 
     /** Download a.download into out (Dl: fastest of the mirrors and the main site, several Range connections for big
@@ -812,17 +824,16 @@ public class StoreActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         live = this;
-        if (jobMsg != null && status != null) {
-            status.setText(jobMsg);
-            if (JOB_ID.get() < 0) jobMsg = null;
-        }
+        if (jobMsg != null && status != null) status.setText(jobMsg);
         if (!apps.isEmpty()) refreshInstalled(true);
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
     }
 
     @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
         if (live == this) live = null;
+        if (isFinishing() && JOB_ID.get() < 0) jobMsg = null;   // 主动离开商店后，下次打开不再重复显示已看过的历史结果
         iconBoxes.clear();
         apps.clear();
         if (list != null) list.removeAllViews();
@@ -830,7 +841,7 @@ public class StoreActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
     }

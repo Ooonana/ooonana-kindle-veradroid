@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 屏保挑选（VeraHome 的 ScreensaverActivity，docs/host-settings.md 第 10 节）。
 # 选择存在 Android 存储里的一个小文件（桌面写，宿主在每次进屏保时读）：
 #   $SYS/data/media/0/Screensaver/.vd-saver   （Android 里 /sdcard/Screensaver/.vd-saver）

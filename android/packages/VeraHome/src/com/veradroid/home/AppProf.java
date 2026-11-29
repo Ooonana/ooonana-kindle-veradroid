@@ -240,23 +240,46 @@ final class AppProf {
         HostLink.cmd("appset " + pkg + "|" + spec);
     }
 
-    /** 老版本桌面存在自己偏好里的 appdisp_包名：交给宿主一次，之后删掉（宿主的文件升级不动，桌面数据清了也还在） */
-    static void migrate(Context c) {
+    private static final java.util.concurrent.atomic.AtomicBoolean MIGRATING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * 老版本桌面存在自己偏好里的 appdisp_包名：交给宿主，宿主的表里真的出现这一条之后才删掉偏好里的那一项
+     * （命令没送到 / 宿主还没发布表 / 宿主丢了这一行时留着，下次启动再来；宿主已有用户设置时不覆盖；重复执行没有副作用）。
+     * 在后台线程里做：等宿主确认要几秒，不能卡住 HostService.onCreate。
+     */
+    static void migrate(final Context c) {
         if (!host()) return;
-        try {
-            SharedPreferences p = Store.prefs(c, "home");
-            SharedPreferences.Editor e = p.edit();
-            int n = 0;
-            for (Map.Entry<String, ?> en : p.getAll().entrySet()) {
-                String k = en.getKey();
-                if (!k.startsWith("appdisp_")) continue;
-                Object v = en.getValue();
-                String spec = v == null ? "" : String.valueOf(v);
-                if (spec.length() > 0) { save(k.substring(8), spec); n++; }
-                e.remove(k);
+        final SharedPreferences p = Store.prefs(c, "home");
+        final Map<String, String> old = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, ?> en : p.getAll().entrySet()) {
+            String k = en.getKey();
+            if (!k.startsWith("appdisp_")) continue;
+            Object v = en.getValue();
+            old.put(k.substring(8), v == null ? "" : String.valueOf(v));
+        }
+        if (old.isEmpty() || !MIGRATING.compareAndSet(false, true)) return;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    List<String> safe = AppProfMigration.run(old, new AppProfMigration.Host() {
+                        @Override public Map<String, String[]> table() { return AppProf.table(); }
+                        @Override public boolean send(String pkg, String spec) { return HostLink.cmdSync("appset " + pkg + "|" + spec); }
+                        @Override public void sleep(long ms) { try { Thread.sleep(ms); } catch (InterruptedException ignored) { } }
+                    });
+                    SharedPreferences.Editor e = p.edit();
+                    int n = 0;
+                    for (String pkg : safe) {
+                        String cur = p.getString("appdisp_" + pkg, null);
+                        if (cur != null && cur.equals(old.get(pkg))) { e.remove("appdisp_" + pkg); n++; }   // changed meanwhile: leave it
+                    }
+                    if (n > 0) e.commit();
+                    if (n > 0) android.util.Log.i("VeraHome", "appprof: " + n + " per-app display settings are on the host now");
+                    if (safe.size() < old.size()) android.util.Log.i("VeraHome", "appprof: " + (old.size() - safe.size()) + " old per-app settings kept for the next start");
+                } catch (Throwable x) { android.util.Log.w("VeraHome", "appprof migrate: " + x);
+                } finally { MIGRATING.set(false); }
             }
-            if (n > 0 || p.getAll().size() > 0) e.commit();
-            if (n > 0) android.util.Log.i("VeraHome", "appprof: moved " + n + " per-app display settings to the host");
-        } catch (Throwable t) { android.util.Log.w("VeraHome", "appprof migrate: " + t); }
+        }, "appprof-migrate");
+        t.setDaemon(true);
+        t.start();
     }
 }

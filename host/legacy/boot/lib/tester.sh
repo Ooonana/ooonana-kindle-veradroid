@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 只在模拟器上验证过的机型（安装器的机型表里 tested=emulator-only：3.0 内核 PW2 / PW3 / Voyage，4.1 内核 PW4 / 入门款 2019 /
 # Oasis 2 / Oasis 3）的自检和兜底。这些机型走“实验机型”安装，交给志愿者在真机上测。安装器写 $VD/tested = emulator-only；
 # 只有这时下面的东西才生效（真机验证过的机型完全不受影响）。

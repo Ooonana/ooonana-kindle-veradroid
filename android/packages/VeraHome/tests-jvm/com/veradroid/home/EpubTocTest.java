@@ -49,7 +49,7 @@ public class EpubTocTest {
             int bad = 0, prevCh = -1, prevOff = -1, back = 0;
             for (Epub.TocItem t : b.toc) {
                 String at = Epub.lineAt(b.chapters.get(t.chapter).text, t.offset);
-                if (!at.equals(t.title) && !(n.startsWith("d-") && t.depth == 0)) { if (bad++ < 3) System.out.println("  item " + t + " lands on '" + at + "'"); }
+                if (!at.equals(t.title) && !((n.startsWith("d-") || n.startsWith("p-") || n.startsWith("q-")) && t.depth == 0)) { if (bad++ < 3) System.out.println("  item " + t + " lands on '" + at + "'"); }
                 if (t.chapter < prevCh || t.chapter == prevCh && t.offset < prevOff) back++;
                 prevCh = t.chapter; prevOff = t.offset;
             }
@@ -61,6 +61,19 @@ public class EpubTocTest {
                 check(b.toc.get(0).depth == 0 && b.toc.get(1).depth == 1, n + ": volume / chapter depths");
                 check(b.toc.get(0).chapter == b.toc.get(1).chapter && b.toc.get(0).offset == 0, n + ": volume entry lands on its first chapter");
                 check(b.chapters.size() == 1200, n + ": volume pages are not chapters (" + b.chapters.size() + ")");
+            }
+            if (n.startsWith("p-") || n.startsWith("q-")) {
+                // 合订本：五册各有一条，在它那一册第一章的前面，之后是那一册的 8 章；能从第一册的最后一章翻到第二册的条目
+                int vols = 0, chaptersSeen = 0;
+                for (int i = 0; i < b.toc.size(); i++) {
+                    Epub.TocItem t = b.toc.get(i);
+                    if (t.depth != 0) continue;
+                    vols++;
+                    check(t.title.startsWith("第" + new String[] { "", "一", "二", "三", "四", "五" }[Math.min(vols, 5)] + "册"), n + ": volume " + vols + " title '" + t.title + "'");
+                    check(i + 1 < b.toc.size() && b.toc.get(i + 1).depth == 1 && b.toc.get(i + 1).title.startsWith("第一章"), n + ": volume " + vols + " is followed by its first chapter");
+                    check(i == 0 || b.toc.get(i - 1).title.startsWith("第八章"), n + ": volume " + vols + " comes after the previous volume's last chapter");
+                }
+                check(vols == 5, n + ": 5 volume entries, got " + vols);
             }
             if (n.startsWith("e-")) check(b.chapters.size() == 120 && b.toc.get(9).chapter == 0 && b.toc.get(10).chapter == 1 && b.toc.get(9).offset > 0, n + ": anchors inside files");
             if (n.startsWith("i-")) check(b.chapters.size() == 750, n + ": calibre split files " + b.chapters.size());

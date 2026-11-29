@@ -64,7 +64,7 @@ class Bridge:
         out = []
         for l in txt.splitlines():
             m = REF.match(l)
-            if m: out.append(dict(t=int(m[1]), w=int(m[2]), h=int(m[3]), wfm=int(m[7]), full=int(m[8]), flash=int(m[9])))
+            if m: out.append(dict(t=int(m[1]), w=int(m[2]), h=int(m[3]), x=int(m[4]), y=int(m[5]), wfm=int(m[7]), full=int(m[8]), flash=int(m[9])))
         return out, txt
 
     def close(self):
@@ -110,6 +110,26 @@ def main():
     time.sleep(1.0)
     r, txt = b.refreshes(m)
     check('burst: DU' in txt and any(x['wfm'] == WFM_DU for x in r), f'SCROLLDU 300 without SCROLL hints: burst frames in DU ({[x["wfm"] for x in r]})')
+    # SCROLLDU with KFB_FLASH=0 (fresh bridge so last_big_ms starts unset) must still enter DU burst and clean up
+    b0 = Bridge(binary, ['--flash', '0', '--scroll-du', '300'])
+    m0 = b0.mark()
+    for _ in range(4): b0.page(); time.sleep(0.3)
+    time.sleep(1.0)
+    r0, txt0 = b0.refreshes(m0)
+    check('burst: DU' in txt0 and any(x['wfm'] == WFM_DU for x in r0),
+          f'SCROLLDU 300 with KFB_FLASH=0: burst frames in DU ({[x["wfm"] for x in r0]})')
+    check(r0 and r0[-1]['wfm'] in (WFM_REAGL, WFM_GL16) and not r0[-1]['flash'],
+          f'SCROLLDU 300 with KFB_FLASH=0: 16-gray cleanup after idle ({[(x["wfm"], x["flash"]) for x in r0]})')
+    # SCROLLDU with non-page_like large updates (NOFLIP hint) when flash_every > 0 still enters DU burst without counting flips
+    b0.send('SET 1.0 0 2 0 3 120', 'SCROLLDU 300'); time.sleep(0.7)
+    m0 = b0.mark()
+    b0.send('NOFLIP 2000', 'TOUCH')
+    for _ in range(4): b0.page(); time.sleep(0.3)
+    time.sleep(1.0)
+    r0, txt0 = b0.refreshes(m0)
+    check('burst: DU' in txt0 and any(x['wfm'] == WFM_DU for x in r0) and not any(x['flash'] for x in r0),
+          f'SCROLLDU 300 with non-page_like (NOFLIP): burst DU, no flash ({[(x["wfm"], x["flash"]) for x in r0]})')
+    b0.close()
     b.send('SCROLLDU 0', 'SCROLLDELAY 1000', 'SET 1.0 0 0 0 3 120')
     # style 2: nothing during the drag, one REAGL after
     b.send('SCROLLSTYLE 2'); time.sleep(0.05)
@@ -238,10 +258,14 @@ def main():
     r, _ = b.refreshes(m)
     check(r and all(x['wfm'] == WFM_GL16 and x['flash'] == 0 for x in r), f'ui_mode=1 small update (menu/book-open) uses GL16 without black flash ({[(x["wfm"], x["flash"]) for x in r]})')
     b.send('SET 1.0 0 0 0 0 40', 'CLEAN 300'); time.sleep(0.8)   # 均衡: small changes DU, CLEAN pass after them
-    m = b.mark(); b.page(small=True); time.sleep(1.2)
+    # since 1.82 (Wave 52) the CLEAN pass only follows a change of at least 4% of the screen (15% in the fastest mode): a ~15 % band here
+    m = b.mark(); b.fill(800, 1000); b.send('P 0'); time.sleep(1.4)
     r, txt = b.refreshes(m); s = stub(txt)
     cl = [x for x in s if x[0] == 5]
     check(r and r[0]['wfm'] == 1 and cl and all(f == 1 for _, _, f in cl), f'CLEAN after a DU change is GL16 FULL ({s})')
+    m = b.mark(); b.page(small=True); time.sleep(1.4)
+    r, txt = b.refreshes(m); s = stub(txt)
+    check(r and not [x for x in s if x[0] == 5], f'a tiny DU change (below 4% of the screen) gets no CLEAN pass ({s})')
     b.close()
 
     print('== night/tinted-paper no-flash & ui_mode=2 single-box page-turn merge')
@@ -303,9 +327,87 @@ def main():
     check(any(x['flash'] for x in r), f'... and the panel gets one full refresh ({[(x["wfm"], x["full"], x["flash"]) for x in r]})')
     m = b.mark(); b.send('SWIPE 2 2'); b.page(); time.sleep(0.8)
     _, txt = b.refreshes(m)
-    check('stub: swipe refresh' not in txt, 'after that, swipes stay off for the run')
+    check('stub: swipe refresh' not in txt, 'after that, swipes are paused')
+    check('strike 1/3, swipes paused' in b.refreshes(0)[1], 'one slow swipe only pauses swipes (strike 1/3), not off for the run')
+    b.close()
+    b = Bridge(binary)    # two swipes of one burst that both hang: one strike, not two (KT6 emulator: 3 swipes in flight)
+    time.sleep(0.5); m = b.mark(); b.send('SWIPE 2 2'); b.page(); time.sleep(0.15); b.send('SWIPE 2 2'); b.page(); time.sleep(7.5)
+    _, txt = b.refreshes(m)
+    check('strike 1/3' in txt and 'strike 2/3' not in txt, 'two hung swipes of one burst count as one strike')
     b.close()
     del os.environ['STUB_SWIPE_HANG']
+    print('== a hung swipe is bounded: strike from the main loop at ~2.5 s, one in flight, pause (fix/input-display-1126)')
+    os.environ['STUB_SWIPE_HANG'] = '8000'
+    b = Bridge(binary, ['--mode', '0'])
+    time.sleep(0.5); b.send('ANIM 1 2 12 45'); time.sleep(0.3)
+    m = b.mark(); b.page(); t0 = time.monotonic(); time.sleep(1.0)
+    b.page(); time.sleep(2.2)                     # a page turn while the first swipe still hangs
+    r, txt = b.refreshes(m)
+    check(txt.count('stub: swipe refresh') == 1, f'only one swipe in flight: the page turn during the hang is not swiped ({txt.count("stub: swipe refresh")})')
+    check('still running, rc=0): strike 1/3, swipes paused' in txt, 'the main loop strikes before the hung wait returns')
+    check(any(x['flash'] for x in r), f'... with one full refresh within ~3 s of the swipe ({[(x["wfm"], x["full"], x["flash"]) for x in r]})')
+    m = b.mark(); b.page(); time.sleep(0.8)
+    _, txt = b.refreshes(m)
+    check('stub: swipe refresh' not in txt, 'paused: the next page turn is not swiped')
+    time.sleep(6.0)
+    _, txt = b.refreshes(0)
+    check('the hung swipe finished' in txt and 'strike 2/3' not in txt, 'when the hung wait finally returns: no second strike')
+    b.close()
+    del os.environ['STUB_SWIPE_HANG']
+    print('== KFB_SWIPE=2 (KT6): page-turn animation yes, desktop one-shots no (fix/input-display-1126)')
+    b = Bridge(binary, ['--swipe', '2', '--mode', '0'])
+    time.sleep(0.5); m = b.mark(); b.send('SWIPE 2 2'); b.page(); time.sleep(0.8)
+    _, txt = b.refreshes(m)
+    check('stub: swipe refresh' not in txt, 'SWIPEOK 2: SWIPE one-shot ignored')
+    b.send('ANIM 1 2 12 45'); time.sleep(0.3)
+    m = b.mark(); b.page(); time.sleep(0.8)
+    _, txt = b.refreshes(m)
+    check('stub: swipe refresh' in txt, 'SWIPEOK 2: the user\'s page-turn animation (ANIM 1) is swiped')
+    b.send('SWIPEOK 1'); time.sleep(0.3)
+    m = b.mark(); b.send('SWIPE 2 2'); b.page(); time.sleep(0.8)
+    _, txt = b.refreshes(m)
+    check('stub: swipe refresh' in txt, 'SWIPEOK 1 again: one-shots back')
+    b.close()
+
+    print('== forced redraws are never swiped (fix/input-display-1126)')
+    b = Bridge(binary, ['--mode', '0'])
+    time.sleep(0.5); b.send('ANIM 1 2 12 45'); time.sleep(0.3)
+    m = b.mark(); b.page(); time.sleep(0.8)
+    _, txt = b.refreshes(m)
+    check('stub: swipe refresh' in txt, 'ANIM 1: a page turn is swiped')
+    m = b.mark(); b.send('SET 1.0 0 0 1 0 120 0 0'); time.sleep(0.8)
+    r, txt = b.refreshes(m)
+    check(r and 'stub: swipe refresh' not in txt, f'SET with invert on: the whole-screen redraw is not swiped ({[(x["w"], x["h"], x["wfm"]) for x in r]})')
+    m = b.mark(); b.send('REDRAW'); time.sleep(0.8)
+    r, txt = b.refreshes(m)
+    check(r and 'stub: swipe refresh' not in txt, 'REDRAW is not swiped')
+    b.close()
+    print('== invert: no FULL 16-gray refresh of the black page except a real flash (fix/input-display-1126)')
+    for extra, what in [(['--mode', '0', '--clean', '300', '--pace', '1'], 'KFB_SMOOTH=2 style (REAGL turns + GL16 clean-up)'),
+                        (['--mode', '1'], 'best gray (REAGL turns)')]:
+        b = Bridge(binary, ['--invert', '1'] + extra)
+        time.sleep(0.5); m = b.mark()
+        for _ in range(3): b.page(); time.sleep(0.7)
+        b.page(small=True); time.sleep(1.0)
+        r, txt = b.refreshes(m)
+        fulls = [x for x in r if x['full']]
+        check(r and not fulls, f'invert, {what}: page turns and clean-ups never FULL ({[(x["w"], x["h"], x["wfm"], x["full"]) for x in r]})')
+        m = b.mark(); b.page(); b.send('P 0 F'); time.sleep(0.8)
+        r, txt = b.refreshes(m)
+        check(any(x['flash'] for x in r), f'invert, {what}: an explicit full refresh still flashes')
+        b.close()
+    # inverted touch scroll cleanup: must push non-flashing GL16 PARTIAL (full=0), never skip or flash
+    b = Bridge(binary, ['--invert', '1', '--scroll-delay', '400'])
+    time.sleep(0.5); m = b.mark(); scroll(b, 5, 0.06); time.sleep(1.0)
+    r, txt = b.refreshes(m)
+    check('scroll cleanup' in txt and r and r[-1]['wfm'] == WFM_GL16 and r[-1]['full'] == 0 and not any(x['full'] for x in r),
+          f'invert scroll cleanup: pushes non-flashing GL16 PARTIAL ({[(x["wfm"], x["full"]) for x in r]})')
+    b.close()
+    b = Bridge(binary, ['--invert', '0', '--mode', '0', '--reagl-min', '30'])
+    time.sleep(0.5); m = b.mark(); b.page(); time.sleep(0.8)
+    r, _ = b.refreshes(m)
+    check(r and r[0]['wfm'] == WFM_REAGL and r[0]['full'], f'not inverted: page turns stay REAGL FULL ({[(x["wfm"], x["full"]) for x in r]})')
+    b.close()
 
     print('== Colorsoft 32bpp CFA color pipeline (standard / vivid / chroma diff / B&W toggle)')
     os.environ['STUB_COLOR'] = '1'
@@ -347,6 +449,126 @@ def main():
     check('color mode 2 -> 0 (cfa_skip=1)' in txt, 'COLOR 0 switches Colorsoft to B&W SKIP_CFA mode')
     b.close()
     del os.environ['STUB_COLOR']
+
+    print('== LAUNCH badge clear on dark app top & immediate restore on LAUNCH 0')
+    BADGE_RE = re.compile(r'epd: badge (\d+)x(\d+)\+(\d+)\+(\d+) -> 0')
+    def fill_solid(b, val, y0=0, y1=H):
+        with open(b.shm, 'r+b') as f:
+            row = bytes([val, val, val, 255]) * W
+            for y in range(y0, y1):
+                f.seek(y * W * 4); f.write(row)
+    def covers_badge(refreshes, bx, by, bw, bh):
+        return any(r['x'] <= bx and r['y'] <= by and r['x'] + r['w'] >= bx + bw and r['y'] + r['h'] >= by + bh for r in refreshes)
+
+    b = Bridge(binary)
+    # 1) White desktop -> LAUNCH -> blank frame held >600ms -> badge drawn -> dark app (black top ~255==0) arrives
+    fill_solid(b, 255)
+    b.send('P 0 F'); time.sleep(0.5)
+    m = b.mark()
+    b.send('LAUNCH 3000')
+    fill_solid(b, 255)
+    b.send('P 0'); time.sleep(0.85)
+    _, txt = b.refreshes(m)
+    bm = BADGE_RE.search(txt)
+    check(bm is not None, f'LAUNCH >600ms draws loading badge ({txt.strip().splitlines()[-3:]})')
+    if bm:
+        bw, bh, bx, by = int(bm[1]), int(bm[2]), int(bm[3]), int(bm[4])
+        # New frame: pure black (0) strictly inside the badge rect (collides with old ~255 == 0!),
+        # surrounding top stays white (255, unchanged vs prev_y8), and content is below so !page_blank.
+        with open(b.shm, 'r+b') as f:
+            blk = bytes([0, 0, 0, 255]) * bw
+            for y in range(by, by + bh):
+                f.seek((y * W + bx) * 4); f.write(blk)
+        b.fill(min(H, by + bh + 200), H)
+        m = b.mark(); b.send('P 0'); time.sleep(0.6)
+        r, txt = b.refreshes(m)
+        check(covers_badge(r, bx, by, bw, bh),
+              f'white->badge->black-in-badge-rect refreshes badge {bw}x{bh}+{bx}+{by} ({[(x["w"], x["h"], x["x"], x["y"]) for x in r]})')
+
+    # 2) LAUNCH 0 cancels active loading badge -> bg_restore() restores badge rect immediately without new frame
+    fill_solid(b, 255)
+    b.send('P 0 F'); time.sleep(0.5)
+    m = b.mark()
+    b.send('LAUNCH 3000')
+    fill_solid(b, 255)
+    b.send('P 0'); time.sleep(0.85)
+    _, txt = b.refreshes(m)
+    bm = BADGE_RE.search(txt)
+    check(bm is not None, 'second LAUNCH >600ms draws loading badge before LAUNCH 0')
+    if bm:
+        bw, bh, bx, by = int(bm[1]), int(bm[2]), int(bm[3]), int(bm[4])
+        m = b.mark(); b.send('LAUNCH 0'); time.sleep(0.4)
+        r, txt = b.refreshes(m)
+        check(covers_badge(r, bx, by, bw, bh),
+              f'LAUNCH 0 immediately restores badge rect {bw}x{bh}+{bx}+{by} ({[(x["w"], x["h"], x["x"], x["y"]) for x in r]})')
+    b.close()
+
+    print('== Y8 zerocopy: PACE + multi-strip merge gap rows & h<8 expansion (no stale cur_y8 / prev_y8 pollution)')
+    os.environ['STUB_CHECK_ROW'] = '500'
+    b = Bridge(binary, ['--y8', '1', '--lightf', '0', '--pace', '1', '--hold', '0'])
+    y8path = os.path.join(b.d, 'fb.y8')
+    def y8_write_rows(y0, y1, val):
+        with open(y8path, 'r+b') as f:
+            row = bytes([val]) * W
+            for y in range(y0, y1):
+                f.seek(y * W); f.write(row)
+    def y8_write_stripes(y0, y1, step):
+        with open(y8path, 'r+b') as f:
+            for y in range(y0, y1):
+                v = 0 if (y + step * 7) % 24 < 6 else 255
+                f.seek(y * W); f.write(bytes([v]) * W)
+    with open(y8path, 'wb') as f: f.write(b'\xff' * (W * H))
+    # Baseline Y8 full frame (255 -> prev_y8 = 255, cur_y8 = 255)
+    b.send('Y F'); time.sleep(0.5)
+    # 1) Push full-screen Y8 frame (200) so panel is busy for ~205ms (triggers PACE on immediate follow-up)
+    y8_write_rows(0, H, 200)
+    b.send('Y'); time.sleep(0.03)
+    # 2) While panel is busy, write dark band 30 in gap rows [400, 600) and send Y -> hits PACE (return 2)
+    y8_write_rows(400, 600, 30)
+    b.send('Y'); time.sleep(0.03)
+    # 3) Restore gap rows [400, 600) back to 200 (matches prev_y8) and draw two far-apart strips [100,320) & [700,1200)
+    #    whose area > reagl_min (30%) so epd merges them into one bounding box [100, 1200) covering gap [400, 600).
+    m = b.mark()
+    y8_write_rows(400, 600, 200)
+    y8_write_stripes(100, 320, 1)
+    y8_write_stripes(700, 1200, 2)
+    b.send('Y'); time.sleep(0.7)
+    b.send('VERIFY'); time.sleep(0.2)
+    r, txt = b.refreshes(m)
+    merged = [x for x in r if x['y'] <= 100 and x['y'] + x['h'] >= 1200]
+    row500 = [l for l in txt.splitlines() if l.startswith('stub: row=500 ')]
+    check(len(merged) >= 1, f'Y8 zerocopy multi-strip merge emitted bounding box covering [100,1200) ({r})')
+    check(row500 and all('px=200' in l for l in row500),
+          f'Y8 zerocopy merged gap row 500 uses latest fb.y8 (px=200), not stale PACE frame ({row500})')
+    check('verify page=3: panel picture matches' in txt,
+          f'Y8 zerocopy merged refresh leaves zero prev_y8 pollution ({[l for l in txt.splitlines() if "verify" in l]})')
+    b.close()
+
+    # 4) h < 8 row expansion under Y8 zerocopy after PACE
+    os.environ['STUB_CHECK_ROW'] = '1505'
+    b = Bridge(binary, ['--y8', '1', '--lightf', '0', '--pace', '1', '--hold', '0'])
+    y8path = os.path.join(b.d, 'fb.y8')
+    with open(y8path, 'wb') as f: f.write(b'\xc8' * (W * H))
+    b.send('Y F'); time.sleep(0.5)
+    # Trigger busy on [1496, 1520), then PACE a frame that puts stale 40 on row 1505
+    y8_write_rows(1496, 1520, 210)
+    b.send('Y'); time.sleep(0.03)
+    y8_write_rows(1504, 1508, 40)
+    b.send('Y'); time.sleep(0.03)
+    # Restore [1504, 1508) to 210 and change only 2 rows [1500, 1502) -> h=2 < 8 expands to [1500, 1508)
+    m = b.mark()
+    y8_write_rows(1504, 1508, 210)
+    y8_write_rows(1500, 1502, 50)
+    b.send('Y'); time.sleep(0.7)
+    b.send('VERIFY'); time.sleep(0.2)
+    r, txt = b.refreshes(m)
+    row1505 = [l for l in txt.splitlines() if l.startswith('stub: row=1505 ')]
+    check(row1505 and all('px=210' in l for l in row1505),
+          f'Y8 zerocopy h<8 expanded row 1505 uses latest fb.y8 (px=210), not stale PACE frame ({row1505})')
+    check('verify page=3: panel picture matches' in txt,
+          f'Y8 zerocopy h<8 expanded refresh leaves zero prev_y8 pollution ({[l for l in txt.splitlines() if "verify" in l]})')
+    b.close()
+    del os.environ['STUB_CHECK_ROW']
 
     print('FAILED: %d' % fails if fails else 'all passed')
     sys.exit(1 if fails else 0)

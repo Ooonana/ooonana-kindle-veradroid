@@ -125,9 +125,10 @@ final class BlocksHome {
         cur = key;
         a.blocksWall(key);
         nav.setActive(key == S_LIBRARY ? HOME : key >= 10 ? ME : key);
-        if (key == HOME) { tickClock(); BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (cur == HOME) { dataChanged(); a.changed(); } } }); }
+        if (key == HOME) { tickClock(); BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); } } }); }
         if (key == ME) refreshMe();
         if (key == catKey(HomeActivity.CAT_XFER_)) a.updateTransferInfo();
+        a.syncXferTick();
     }
 
     /** 回到四个标签时把经典设置做成的那几页拆掉（不常用，留着占内存；512 MB 的机型也要跑）。 */
@@ -150,6 +151,7 @@ final class BlocksHome {
         if (a.touching()) { a.afterTouch(dataChangedLater); return; }   // 手指还按着：抬手、点按处理完再换页（见 HomeActivity.touching）
         String s = sig(cur);
         if (!s.equals(sigs.get(cur))) show(cur);
+        else if (cur == ME) refreshMe();
     }
 
     private View page(int key) {
@@ -188,7 +190,7 @@ final class BlocksHome {
         case HOME: {
             Calendar c = Calendar.getInstance();
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
-                + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
+                + "|" + prefs.getString("la_pkg", "") + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
                 + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0);
         }
         case FILES: return caps + "|" + files.sig();
@@ -265,12 +267,12 @@ final class BlocksHome {
     /** 一张卡片用到的数据（和 sig(HOME) 里的各项对应：每一项都至少落在一张卡片上）。 */
     private String cardSig(String id) {
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
-        if ("continue".equals(id)) return Lib.version() + "|" + prefs.getString("la_pkg", "") + prefs.getLong("la_time", 0) + "|" + a.appsVersion();
+        if ("continue".equals(id)) return Lib.version() + "|" + prefs.getString("la_pkg", "") + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getString("blk_readers", "") + "|" + a.appsVersion();
         if ("stats".equals(id)) return Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a);
         if ("recent".equals(id)) return String.valueOf(Lib.version());
         if ("weather".equals(id)) return prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + day;
         if ("apps".equals(id)) return prefs.getString("blk_quick", "") + "|" + a.appsVersion();
-        if (BlocksCards.isWidget(id)) return "";   // 小部件自己会更新，重搭反而要重新绑定
+        if (BlocksCards.isWidget(id)) return String.valueOf(prefs.getInt("wsz_" + BlocksCards.widgetId(id), 1));
         return String.valueOf(day);   // 时钟（日期）、日历、诗词
     }
 
@@ -363,6 +365,12 @@ final class BlocksHome {
             if (id.equals(flashCard) && Blocks.anim(a) > 0) flashOnce(c);
         }
         flashCard = null;
+        if (n0 > 0) {
+            // 首页最下面：加回被移除的卡片 / 调顺序（小白模式的设置里没有这一项）
+            LinearLayout add = Blocks.navRow(a, "添加 / 管理卡片", "被移除的卡片在这里找回", new View.OnClickListener() { @Override public void onClick(View v) { backTo = HOME; go(S_CARDS); } });
+            add.setBackground(Blocks.frame(a));
+            cards.addView(add, Blocks.gap(a, 10));
+        }
         if (n0 == 0) {
             LinearLayout e = Blocks.empty(a, Icons.Kind.WIDGET, "首页上没有卡片", "点这里挑几张：继续阅读、时钟、日历、天气……", false);
             e.setClickable(true);
@@ -396,31 +404,35 @@ final class BlocksHome {
         LinearLayout.LayoutParams pp = Blocks.match();
         pp.leftMargin = dp(16); pp.rightMargin = dp(16); pp.bottomMargin = dp(6);
         box.addView(pager, pp);
+        final int[] last = { -1, -1 };
         final Runnable label = new Runnable() { @Override public void run() {
-            pager.set(sv.currentPage(), sv.pages());
-            int vis = sv.pages() > 1 ? View.VISIBLE : View.GONE;
+            if (sv.getHeight() <= 0) return;
+            int n = sv.pages();
+            int cur = sv.currentPage();
+            if (cur != last[0] || n != last[1]) {
+                last[0] = cur;
+                last[1] = n;
+                pager.set(cur, n);
+            }
+            int vis = n > 1 ? View.VISIBLE : View.GONE;
             if (pager.getVisibility() != vis) pager.setVisibility(vis);
         } };
         pager.setVisibility(View.GONE);
         sv.setOnPage(new Runnable() { @Override public void run() { label.run(); a.changed(); } });
-        // 每次排版完核对一次页数（翻页条出现 / 消失会再排一次版，在同一帧里完成），稳定后或 View detach 时及时移除避免泄漏
-        final android.view.ViewTreeObserver.OnGlobalLayoutListener gl = new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
-            @Override public void onGlobalLayout() {
-                if (sv.getHeight() <= 0) return;
-                int before = pager.getVisibility();
-                label.run();
-                if (pager.getVisibility() == before) {
-                    android.view.ViewTreeObserver vto = sv.getViewTreeObserver();
-                    if (vto.isAlive()) vto.removeOnGlobalLayoutListener(this);
+        final View.OnLayoutChangeListener lcl = new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                    sv.removeCallbacks(label);
+                    sv.post(label);
                 }
             }
         };
-        sv.getViewTreeObserver().addOnGlobalLayoutListener(gl);
+        sv.addOnLayoutChangeListener(lcl);
+        content.addOnLayoutChangeListener(lcl);
         sv.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) { }
             @Override public void onViewDetachedFromWindow(View v) {
-                android.view.ViewTreeObserver vto = sv.getViewTreeObserver();
-                if (vto.isAlive()) vto.removeOnGlobalLayoutListener(gl);
+                sv.removeCallbacks(label);
             }
         });
         return box;
@@ -430,8 +442,22 @@ final class BlocksHome {
     private View card(final String id) {
         View v = card0(id);
         if (v != null && !BlocksCards.isWidget(id)) attachLong(v, new View.OnLongClickListener() { @Override public boolean onLongClick(View x) { cardMenu(id); return true; } });
-        return v;
+        if (v == null) return null;
+        // 卡片上面一条窄带，右边一个“⋯”：点了出和长按一样的菜单（上移 / 下移 / 从首页移除 / 管理）。小白和资深模式都有——以前只能长按，
+        // 小白模式的设置里又没有“首页卡片”，用户（PW4 1.81）只好切到资深模式才关得掉天气卡片。
+        // 不叠在卡片上：卡片右上角常有“全部 ›”、黑色标题条，叠上去看不见 / 点不准（模拟器实测）。
+        LinearLayout w = new LinearLayout(a);
+        w.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout band = new LinearLayout(a);
+        band.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        View more = Icons.bar(a, Icons.Kind.MORE, 18, new View.OnClickListener() { @Override public void onClick(View x) { cardMenu(id); } });
+        more.setTag(CARD_MORE_TAG);
+        band.addView(more, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        w.addView(band, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        w.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return w;
     }
+    static final String CARD_MORE_TAG = "card_more";
 
     /**
      * 只接到卡片本身和本来就能点的控件上。以前每个 ViewGroup 都接：setOnLongClickListener 会让它“可长按”，
@@ -451,7 +477,10 @@ final class BlocksHome {
                 int i = l.indexOf(id);
                 if (w == 3) { backTo = HOME; go(S_CARDS); return; }
                 if (i < 0) return;
-                if (w == 2) { if (BlocksCards.isWidget(id)) BlocksCards.removeWidget(a, BlocksCards.widgetId(id)); else { l.remove(i); BlocksCards.save(a, l); } }
+                if (w == 2) {
+                    if (BlocksCards.isWidget(id)) BlocksCards.removeWidget(a, BlocksCards.widgetId(id)); else { l.remove(i); BlocksCards.save(a, l); }
+                    UiMode.guide(a, "已从首页移除「" + BlocksCards.name(a, id) + "」。要找回：首页最下面“添加 / 管理卡片”");
+                }
                 else { int j = i + (w == 0 ? -1 : 1); if (j < 0 || j >= l.size()) return; l.set(i, l.get(j)); l.set(j, id); BlocksCards.save(a, l); }
                 show(HOME); a.changed();
             }
@@ -779,7 +808,12 @@ final class BlocksHome {
         String city = prefs.getString("wx_city", "");
         head.addView(Blocks.titled(a, "Weather", city.length() > 0 ? "天气 · " + city : "天气", 17, true), Blocks.weight(1));
         TextView set = Blocks.button(a, "城市", false, new View.OnClickListener() { @Override public void onClick(View v) {
-            BlocksCards.cityDialog(a, new Runnable() { @Override public void run() { BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { show(HOME); a.changed(); } }); show(HOME); a.changed(); } });
+            BlocksCards.cityDialog(a, new Runnable() { @Override public void run() {
+                BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() {
+                    if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); }
+                } });
+                if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); }
+            } });
         } });
         set.setMinHeight(dp(36));
         set.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -1153,7 +1187,7 @@ final class BlocksHome {
 
     // ------------------------------------------------------------------ 我的
 
-    private TextView meBattery;
+    private TextView meBattery, meWifi;
 
     private View buildMe() {
         LinearLayout content = new LinearLayout(a);
@@ -1281,8 +1315,8 @@ final class BlocksHome {
     /** 我的页的快捷设置：Wi-Fi 开关、亮度（下拉面板）、整屏刷新、动画档位。每格点一下只改它自己那一格的字。 */
     private View quickRow(Map<String, String> st) {
         LinearLayout r = new LinearLayout(a);
-        final boolean[] wifi = { !"0".equals(st.get("wifi")) };
-        final String[][] t = { { "Wi-Fi", wifi[0] ? "开" : "关" }, { "亮度", "面板" }, { "整屏刷新", "清残影" }, { "动画", Blocks.ANIM_L[Blocks.anim(a)] } };
+        boolean wifiOn = !"0".equals(st.get("wifi"));
+        final String[][] t = { { "Wi-Fi", wifiOn ? "开" : "关" }, { "亮度", "面板" }, { "整屏刷新", "清残影" }, { "动画", Blocks.ANIM_L[Blocks.anim(a)] } };
         final Icons.Kind[] k = { Icons.Kind.WIFI, Icons.Kind.SUN_L, Icons.Kind.REFRESH, Icons.Kind.SWIPE };
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -1298,10 +1332,19 @@ final class BlocksHome {
             final TextView val = Ui.text(a, t[i][1], 12, false);
             val.setGravity(Gravity.CENTER);
             c.addView(val, Blocks.match());
+            if (i == 0) meWifi = val;
             c.setClickable(true);
             c.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
                 switch (idx) {
-                case 0: wifi[0] = !wifi[0]; HostLink.cmd("wifi " + (wifi[0] ? 1 : 0)); HostLink.cmd("status"); val.setText(wifi[0] ? "开" : "关"); UiMode.guide(a, wifi[0] ? "已开启 Wi-Fi" : "已关闭 Wi-Fi（更省电）"); break;
+                case 0: {
+                    boolean curWifi = !"0".equals(HostLink.status(a).get("wifi"));
+                    boolean next = !curWifi;
+                    HostLink.cmd("wifi " + (next ? 1 : 0));
+                    HostLink.cmd("status");
+                    val.setText(next ? "开" : "关");
+                    UiMode.guide(a, next ? "已开启 Wi-Fi" : "已关闭 Wi-Fi（更省电）");
+                    break;
+                }
                 case 1: Panel.open(a); break;
                 case 2: HostLink.cmd("clear"); UiMode.guide(a, "已执行整屏刷新，残影已清除"); break;
                 default: int n = (Blocks.anim(a) + 1) % 3; prefs.edit().putInt(Blocks.ANIM_KEY, n).apply(); val.setText(Blocks.ANIM_L[n]); UiMode.guide(a, "桌面翻页动画已切到「" + Blocks.ANIM_L[n] + "」"); break;
@@ -1321,12 +1364,18 @@ final class BlocksHome {
         return p;
     }
 
-    /** 电量每次进“我的”都可能变：只改那一格的字。 */
+    /** 电量与 Wi-Fi 每次进“我的”都可能变：只改对应那一格的字。 */
     private void refreshMe() {
-        if (meBattery == null) return;
+        if (meBattery == null && meWifi == null) return;
         Map<String, String> st = HostLink.status(a);
-        String s = (st.get("battery") == null ? "—" : st.get("battery")) + "%";
-        if (!s.contentEquals(meBattery.getText())) meBattery.setText(s);
+        if (meBattery != null) {
+            String s = (st.get("battery") == null ? "—" : st.get("battery")) + "%";
+            if (!s.contentEquals(meBattery.getText())) meBattery.setText(s);
+        }
+        if (meWifi != null) {
+            String w = !"0".equals(st.get("wifi")) ? "开" : "关";
+            if (!w.contentEquals(meWifi.getText())) meWifi.setText(w);
+        }
     }
 
     String model() {

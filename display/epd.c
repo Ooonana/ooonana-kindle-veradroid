@@ -146,7 +146,7 @@
 #include <unistd.h>
 
 #include "fbink.h"
-#ifdef __ARM_NEON
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
 
@@ -166,6 +166,27 @@ static int prev_valid = 0, last_page = 0;
    draws its own GLES veil into both framebuffer pages, see android/hwcomposer/hwc_kindle.c). Mapped when first named. */
 static const uint8_t *fb2map = NULL;
 static char fb2path[600];
+#define PAGE_Y8 3
+static int g_y8 = 0;               /* --y8 1: Y8 (1B/px) zero-copy direct path from hwcomposer (forced off on color panels) */
+static const uint8_t *fby8map = NULL;
+static char fby8path[600];
+static int fby8_ok(void)
+{
+    if (fby8map) return 1;
+    if (!g_y8 || !fby8path[0]) return 0;
+    int fd = open(fby8path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (fd < 0) return 0;
+    fchmod(fd, 0666);
+    struct stat sb;
+    void *m = MAP_FAILED;
+    size_t sz = (size_t)LW * LH;
+    if (fstat(fd, &sb) == 0 && ((size_t)sb.st_size >= sz || ftruncate(fd, (off_t)sz) == 0))
+        m = mmap(NULL, sz, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) return 0;
+    fby8map = m;
+    return 1;
+}
 static int fb2_ok(void)
 {
     if (fb2map) return 1;
@@ -252,6 +273,7 @@ static int scroll_recent(long long t)
 static int gc_every = 0, gc_count = 0;   /* GCN: full flash after this many non-page refreshes (0 = off) */
 static unsigned long n_gcn = 0, n_newwin = 0;
 static long long newwin_until = 0;        /* NEWWIN: the first large frame before this time is a full flash */
+static int launch_just_ended = 0;         /* first frame after LAUNCH ends (when KFB_NEWWIN=0): do not trigger M_FULL via flip_count/GCN */
 static int mono_level = 0;           /* MONO: DU refreshes thresholded at this gray level (0 = off) */
 static int max_defer_ms = 1200;      /* MAXDEFER */
 static int flip_input_ms = 1000, flip_count_on = 1;   /* FLIPINPUT / FLIPCOUNT */
@@ -259,6 +281,7 @@ static long long fast_until = 0, freeze_until = 0;         /* FAST / FREEZE */
 static int hint_mode = -1, hr_valid = 0, hr_x0, hr_y0, hr_x1, hr_y1;   /* H: mode (-1 = none) and rectangle for the next frame */
 static long long hint_t = 0;
 static int fr_valid = 0, fr_x0, fr_y0, fr_x1, fr_y1, fr_ly0, fr_ly1;  /* the H rectangle (panel box + logical rows) applied to the frame drawn now */
+static int bg_dirty = 0, bg_dx0, bg_dy0, bg_dx1, bg_dy1; /* panel box of a cleared launch badge that the next refresh must cover */
 static long long last_input_ms = -100000;
 static long long now_ms(void);
 static int scroll_active(long long t)
@@ -333,10 +356,66 @@ static int once_dir = -1, once_steps = 0;
    still runs (field report: Kindle 2024, the panel "vanished" and nothing responded any more, forced reboot). So:
    swipe_ok = 0 drops every swipe (SWIPE one-shots and ANIM page turns, drawn as normal refreshes), and whatever the setting,
    a swipe whose completion takes longer than SWIPE_SLOW_MS (normal: 130-400 ms) or fails turns swipes off for this run and
-   brings the panel back with one full refresh (swipe_recover, done by the main loop). */
+   brings the panel back with one full refresh (swipe_recover, done by the main loop).
+   fix/input-display-1126: one slow swipe used to switch swipes off for the whole run. On a real PW6 (diag 2026-11-25,
+   "after a zoom gesture the page-turn animation was gone") a swipe that completed fine (wait rc 0) after 3.1 s while the
+   panel was busy did exactly that. Now a slow / failed swipe still brings the panel back with one full refresh, but only
+   pauses swipes (SWIPE_PAUSE_MS, doubled per strike); the third strike in a run switches them off for good.
+   swipe_ok 2 (KFB_SWIPE=2, the Kindle 2024 / KT6 default): page-turn animation (ANIM, the user's switch) allowed, the
+   desktop's SWIPE one-shots (the 1-2 step swipes that hung the KT6 emulator) dropped. */
 static int swipe_ok = 1;
-static volatile int swipe_broken = 0, swipe_recover = 0;
+static volatile int swipe_broken = 0, swipe_recover = 0, swipe_strikes = 0;
+static volatile long long swipe_pause_until = 0;
 #define SWIPE_SLOW_MS 2500
+#define SWIPE_PAUSE_MS 60000
+#define SWIPE_STRIKES 3
+static long long now_ms(void);
+/* the swipe in flight (fix/input-display-1126): the waiter thread reports a hung swipe only when its wait returns (5-8 s on the
+   KT6 emulator, and several swipes of one burst were queued behind it). Now at most one swipe is in flight (maybe_animate sends no
+   new one while anim_pending), and the main loop itself calls the strike when it is still not done after SWIPE_SLOW_MS:
+   one full refresh, swipes paused - the panel is never stuck longer than ~2.5 s, and only once before the pause. */
+static volatile uint32_t anim_marker = 0;
+static volatile long long anim_sent = 0;
+static volatile int anim_pending = 0, anim_struck = 0;
+static pthread_mutex_t swipe_mu = PTHREAD_MUTEX_INITIALIZER;
+static int swipe_paused(void)
+{
+    pthread_mutex_lock(&swipe_mu);
+    int r = swipe_broken || (swipe_pause_until && now_ms() < swipe_pause_until);
+    pthread_mutex_unlock(&swipe_mu);
+    return r;
+}
+static int anim_in_flight(void)
+{
+    pthread_mutex_lock(&swipe_mu);
+    int r = anim_pending && now_ms() - anim_sent < 10000;
+    pthread_mutex_unlock(&swipe_mu);
+    return r;
+}
+static void anim_arm(uint32_t m, long long t0)
+{
+    pthread_mutex_lock(&swipe_mu);
+    anim_marker = m; anim_sent = t0; anim_struck = 0; anim_pending = 1;
+    pthread_mutex_unlock(&swipe_mu);
+}
+static void swipe_strike(long long t, long long dt, int wr, const char *who)
+{
+    pthread_mutex_lock(&swipe_mu);
+    swipe_recover = 1;
+    if (swipe_broken) { pthread_mutex_unlock(&swipe_mu); return; }
+    if (swipe_pause_until && t < swipe_pause_until) {
+        fprintf(stderr, "[%lld] epd: swipe did not complete (%lld ms, %s rc=%d): same burst, still paused, full refresh\n", t, dt, who, wr);
+    } else {
+        int k = ++swipe_strikes;
+        if (k >= SWIPE_STRIKES) swipe_broken = 1;
+        else swipe_pause_until = t + (long long)SWIPE_PAUSE_MS * k;
+        if (swipe_broken)
+            fprintf(stderr, "[%lld] epd: swipe did not complete (%lld ms, %s rc=%d): strike %d, hardware swipe off for this run, full refresh\n", t, dt, who, wr, k);
+        else
+            fprintf(stderr, "[%lld] epd: swipe did not complete (%lld ms, %s rc=%d): strike %d/%d, swipes paused %d s, full refresh\n", t, dt, who, wr, k, SWIPE_STRIKES, SWIPE_PAUSE_MS * k / 1000);
+    }
+    pthread_mutex_unlock(&swipe_mu);
+}
 static long long once_until = 0;    /* a SWIPE that no frame followed within 800 ms is dropped (it must not animate some later change) */
 static int swipe_steps = 12;   /* step count of the swipe being sent (anim_steps, or once_steps for a SWIPE one-shot) */
 static int g_rot = 0;          /* 0 / 90 / 180 / 270, see the header */
@@ -410,6 +489,8 @@ static int clean_ms = 0;      /* CLEAN: 16-gray clean-up after fast refreshes, 0
 static int cl_x0, cl_y0, cl_x1, cl_y1, cl_valid = 0;   /* panel area last drawn with DU and not cleaned yet */
 static long long cl_last = 0;
 static int g_cleaning = 0;
+static inline int clean_active(void) { return clean_ms > 0 || burst_dirty || ui_mode == 2; }
+static inline int clean_delay_ms(void) { return clean_ms > 0 ? clean_ms : (ui_mode == 2 ? 1200 : burst_du_ms); }
 /* REAGL <pct> / --reagl-min: in the balanced mode a frame whose changed area is at least this share of the screen is drawn
    with REAGL (16 grays, cleans ghosts, 205 ms on a PW6) instead of DU (2 levels, 134 ms, leaves the old picture shining
    through when it replaces text: the "ghost under the pulled-down panel"). 85 = the old rule (only near-full-screen changes);
@@ -423,6 +504,7 @@ static int hint_pct = 0;
 static int frame_big = 0;
 static unsigned long n_sent = 0;   /* refreshes sent to the panel */
 static const char *timing_flag = NULL;   /* when this file exists, wait for the panel after each refresh and log how long it took */
+static int g_noanim = 0;                 /* set around forced whole-screen redraws: no hardware swipe (show_page_rows) */
 static int g_tlog = 0;                   /* cached once per main-loop turn / FIFO batch */
 static int g_is_mtk = 0;      /* swipe animation is a MediaTek hwtcon feature; i.MX EPDC (PW2/PW3/PW4) has none */
 static int g_rawmtk = 0;      /* MTK hwtcon panel FBInk does not know (e.g. Scribe with an unknown serial code): FBInk would send
@@ -442,8 +524,10 @@ static int maybe_animate(FBInkConfig *c, int w, int h, int flash)
 {
     int one = anim_next, od = once_dir, os = once_steps;
     anim_next = 0; once_dir = -1;
-    if (flash || !g_is_mtk || !swipe_ok || swipe_broken) return 0;
+    if (flash || !g_is_mtk || !swipe_ok || swipe_paused()) return 0;
+    if (anim_in_flight()) return 0;   /* one swipe in flight at a time (10 s cap: its wait may never be reported) */
     if (one && od >= 0) {
+        if (swipe_ok == 2) return 0;   /* KFB_SWIPE=2: one-shots off, page turns only */
         /* SWIPE one-shot: its own direction / steps, independent of the ANIM settings */
         if (os < 1) os = 1;
         if (os > MTK_MAX_SWIPE) os = MTK_MAX_SWIPE;
@@ -536,7 +620,7 @@ static void lightf_pass(uint8_t *img, int stride, int w, int h, int y0, int y1)
     if (!lf_on || w <= 0) return;
     const uint8_t m = g_invert ? 0xFF : 0;     /* v ^ m = the value before the inversion */
     const uint8_t ct = lf_ct, cd = lf_cd, white = (uint8_t)(255 ^ m);
-#ifdef __ARM_NEON
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
     const uint8x16_t vm = vdupq_n_u8(m), vct = vdupq_n_u8(ct), vcd = vdupq_n_u8(cd), vw = vdupq_n_u8(white), v255 = vdupq_n_u8(255);
 #endif
     if (y0 < 0) y0 = 0;
@@ -553,7 +637,7 @@ static void lightf_pass(uint8_t *img, int stride, int w, int h, int y0, int y1)
         int x = 0;
         LF_PIX(0);
         x = 1;
-#ifdef __ARM_NEON
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
         /* 16 pixels at a time; the left neighbour may already be filtered, which (see above) does not change anything */
         for (; x + 17 <= w; x += 16) {
             uint8x16_t c = vld1q_u8(r + x), u = veorq_u8(c, vm);
@@ -585,7 +669,7 @@ static void rgba_to_y8_opaque(const uint8_t *src, int stride, int x, int y, int 
         const uint8_t *p = src + (size_t)(y + j) * stride + (size_t)x * 4;
         uint8_t *o = dst + (size_t)j * w;
         int i = 0;
-#ifdef __ARM_NEON
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
         /* 16 pixels at a time: the luma with NEON (77 + 151 + 28 = 256, so it fits 16 bits), then the contrast curve
            from the table. The whole 1272x1696 frame is converted for every frame Android posts. */
         const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
@@ -612,7 +696,7 @@ static void rgba_to_y8_fast(const uint8_t *src, int stride, int x, int y, int w,
         const uint8_t *p = src + (size_t)(y + j) * stride + (size_t)x * 4;
         uint8_t *o = dst + (size_t)j * w;
         int i = 0;
-#ifdef __ARM_NEON
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
         const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
         const uint8x16_t vinv = vdupq_n_u8(inv);
         for (; i + 16 <= w; i += 16, p += 64) {
@@ -628,6 +712,219 @@ static void rgba_to_y8_fast(const uint8_t *src, int stride, int x, int y, int w,
         for (; i < w; i++, p += 4)
             o[i] = (uint8_t)(((77u * p[0] + 151u * p[1] + 28u * p[2]) >> 8) ^ inv);
     }
+}
+
+/* Y8 direct input (bpp == 1): skip color-space conversion completely; apply contrast/invert LUT only when non-identity. */
+static void y8_apply_lut_rows(const uint8_t *src, int w, int y0, int y1, uint8_t *dst)
+{
+    if (y1 <= y0 || w <= 0) return;
+    size_t off = (size_t)y0 * (size_t)w;
+    size_t n = (size_t)(y1 - y0) * (size_t)w;
+    if (lut_is_id) {
+        memcpy(dst + off, src + off, n);
+        return;
+    }
+    const uint8_t *s = src + off;
+    uint8_t *d = dst + off;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        d[i]     = lut[s[i]];
+        d[i + 1] = lut[s[i + 1]];
+        d[i + 2] = lut[s[i + 2]];
+        d[i + 3] = lut[s[i + 3]];
+    }
+    for (; i < n; i++) d[i] = lut[s[i]];
+}
+
+/* Y8 direct input fast scroll (DU/A2): direct copy or NEON XOR invert without RGB conversion. */
+static void y8_fast_scroll_rows(const uint8_t *src, int w, int y0, int y1, uint8_t *dst)
+{
+    if (y1 <= y0 || w <= 0) return;
+    size_t off = (size_t)y0 * (size_t)w;
+    size_t n = (size_t)(y1 - y0) * (size_t)w;
+    if (!g_invert) {
+        memcpy(dst + off, src + off, n);
+        return;
+    }
+    const uint8_t *s = src + off;
+    uint8_t *d = dst + off;
+    size_t i = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    const uint8x16_t vinv = vdupq_n_u8(0xFF);
+    for (; i + 16 <= n; i += 16)
+        vst1q_u8(d + i, veorq_u8(vld1q_u8(s + i), vinv));
+#endif
+    for (; i < n; i++) d[i] = (uint8_t)(s[i] ^ 0xFF);
+}
+
+/* Y8 direct input rotated into panel-space dst (W x H), applying lut[]. */
+static void y8_to_y8_rot(const uint8_t *src, int x, int y, int w, int h, uint8_t *dst)
+{
+    const int stride = LW;
+    if (g_rot == 180) {
+        for (int j = 0; j < h; j++) {
+            const uint8_t *p = src + (size_t)(y + j) * stride + x;
+            uint8_t *o = dst + (size_t)(H - 1 - (y + j)) * W + (VW - 1 - x);
+            for (int i = 0; i < w; i++) *o-- = lut[p[i]];
+        }
+        return;
+    }
+    for (int j0 = 0; j0 < h; j0 += 16) {
+        int j1 = j0 + 16 < h ? j0 + 16 : h;
+        for (int i = 0; i < w; i++) {
+            int lx = x + i;
+            for (int j = j0; j < j1; j++) {
+                int ly = y + j;
+                size_t o = g_rot == 90 ? (size_t)lx * W + (VW - 1 - ly) : (size_t)(H - 1 - lx) * W + ly;
+                dst[o] = lut[src[(size_t)ly * stride + lx]];
+            }
+        }
+    }
+}
+
+/* Row dirty-span diff for Y8 grayscale: returns 1 if any pixel differs and writes [xa, xb] inclusive. */
+static int diff_row_y8(const uint8_t *a, const uint8_t *b, int w, int *out_xa, int *out_xb)
+{
+    int xa = 0, xb = w - 1;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    while (xa + 16 <= w) {
+        uint8x16_t eq = vceqq_u8(vld1q_u8(a + xa), vld1q_u8(b + xa));
+        uint64x2_t eq64 = vreinterpretq_u64_u8(eq);
+        if ((vgetq_lane_u64(eq64, 0) & vgetq_lane_u64(eq64, 1)) != ~0ULL)
+            break;
+        xa += 16;
+    }
+    while (xa < w && a[xa] == b[xa])
+        xa++;
+    if (xa >= w)
+        return 0;
+    while (xb >= xa + 16) {
+        uint8x16_t eq = vceqq_u8(vld1q_u8(a + xb - 15), vld1q_u8(b + xb - 15));
+        uint64x2_t eq64 = vreinterpretq_u64_u8(eq);
+        if ((vgetq_lane_u64(eq64, 0) & vgetq_lane_u64(eq64, 1)) != ~0ULL)
+            break;
+        xb -= 16;
+    }
+    while (xb > xa && a[xb] == b[xb])
+        xb--;
+#else
+    if (!memcmp(a, b, (size_t)w))
+        return 0;
+    while (xa + 4 <= w) {
+        uint32_t va, vb;
+        memcpy(&va, a + xa, sizeof(va));
+        memcpy(&vb, b + xa, sizeof(vb));
+        if (va != vb) break;
+        xa += 4;
+    }
+    while (xa < w && a[xa] == b[xa]) xa++;
+    while (xb >= xa + 4) {
+        uint32_t va, vb;
+        memcpy(&va, a + xb - 3, sizeof(va));
+        memcpy(&vb, b + xb - 3, sizeof(vb));
+        if (va != vb) break;
+        xb -= 4;
+    }
+    while (xb > xa && a[xb] == b[xb]) xb--;
+#endif
+    *out_xa = xa;
+    *out_xb = xb;
+    return 1;
+}
+
+/* Row dirty-span diff for 32-bit RGBA (Colorsoft): returns 1 if any pixel differs and writes [xa, xb] inclusive. */
+static int diff_row_rgba(const uint32_t *a4, const uint32_t *b4, int w, int *out_xa, int *out_xb)
+{
+    int xa = 0, xb = w - 1;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    while (xa + 4 <= w) {
+        uint32x4_t eq = vceqq_u32(vld1q_u32(a4 + xa), vld1q_u32(b4 + xa));
+        uint64x2_t eq64 = vreinterpretq_u64_u32(eq);
+        if ((vgetq_lane_u64(eq64, 0) & vgetq_lane_u64(eq64, 1)) != ~0ULL)
+            break;
+        xa += 4;
+    }
+    while (xa < w && a4[xa] == b4[xa])
+        xa++;
+    if (xa >= w)
+        return 0;
+    while (xb >= xa + 4) {
+        uint32x4_t eq = vceqq_u32(vld1q_u32(a4 + xb - 3), vld1q_u32(b4 + xb - 3));
+        uint64x2_t eq64 = vreinterpretq_u64_u32(eq);
+        if ((vgetq_lane_u64(eq64, 0) & vgetq_lane_u64(eq64, 1)) != ~0ULL)
+            break;
+        xb -= 4;
+    }
+    while (xb > xa && a4[xb] == b4[xb])
+        xb--;
+#else
+    if (!memcmp(a4, b4, (size_t)w * 4))
+        return 0;
+    while (xa < w && a4[xa] == b4[xa]) xa++;
+    while (xb > xa && a4[xb] == b4[xb]) xb--;
+#endif
+    *out_xa = xa;
+    *out_xb = xb;
+    return 1;
+}
+
+/* RGB565 -> Y8 conversion with fused dirty-span detection against prev (optional prev == NULL skips diff).
+   Returns 1 if prev != NULL and any pixel changed, setting [out_xa, out_xb] inclusive; otherwise 0. */
+static int rgb565_to_y8_diff_row(const uint16_t *src, uint8_t *dst, const uint8_t *prev, int w, int *out_xa, int *out_xb)
+{
+    int i = 0;
+    int xa = w, xb = -1;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
+    const uint16x8_t mask6 = vdupq_n_u16(0x3fu), mask5 = vdupq_n_u16(0x1fu);
+    for (; i + 8 <= w; i += 8) {
+        uint16x8_t px = vld1q_u16(src + i);
+        uint16x8_t r5 = vshrq_n_u16(px, 11);
+        uint16x8_t g6 = vandq_u16(vshrq_n_u16(px, 5), mask6);
+        uint16x8_t b5 = vandq_u16(px, mask5);
+        uint8x8_t r8 = vmovn_u16(vorrq_u16(vshlq_n_u16(r5, 3), vshrq_n_u16(r5, 2)));
+        uint8x8_t g8 = vmovn_u16(vorrq_u16(vshlq_n_u16(g6, 2), vshrq_n_u16(g6, 4)));
+        uint8x8_t b8 = vmovn_u16(vorrq_u16(vshlq_n_u16(b5, 3), vshrq_n_u16(b5, 2)));
+        uint16x8_t acc = vmull_u8(r8, cr);
+        acc = vmlal_u8(acc, g8, cg);
+        acc = vmlal_u8(acc, b8, cb);
+        uint8x8_t y8 = vshrn_n_u16(acc, 8);
+        vst1_u8(dst + i, y8);
+        if (prev) {
+            uint8x8_t eq = vceq_u8(y8, vld1_u8(prev + i));
+            uint64_t eq64 = vget_lane_u64(vreinterpret_u64_u8(eq), 0);
+            if (eq64 != ~0ULL) {
+                for (int k = 0; k < 8; k++) {
+                    if (dst[i + k] != prev[i + k]) {
+                        if (i + k < xa) xa = i + k;
+                        xb = i + k;
+                    }
+                }
+            }
+        }
+    }
+#endif
+    for (; i < w; i++) {
+        uint16_t px = src[i];
+        unsigned r5 = px >> 11;
+        unsigned g6 = (px >> 5) & 0x3fu;
+        unsigned b5 = px & 0x1fu;
+        unsigned r8 = (r5 << 3) | (r5 >> 2);
+        unsigned g8 = (g6 << 2) | (g6 >> 4);
+        unsigned b8 = (b5 << 3) | (b5 >> 2);
+        uint8_t y = (uint8_t)((77u * r8 + 151u * g8 + 28u * b8) >> 8);
+        dst[i] = y;
+        if (prev && y != prev[i]) {
+            if (i < xa) xa = i;
+            xb = i;
+        }
+    }
+    if (prev && xb >= xa) {
+        if (out_xa) *out_xa = xa;
+        if (out_xb) *out_xb = xb;
+        return 1;
+    }
+    return 0;
 }
 
 static void rgba_to_y8(const uint8_t *src, int stride, int x, int y, int w, int h, uint8_t *dst)
@@ -807,10 +1104,14 @@ static void *waiter_main(void *arg)
         pthread_mutex_unlock(&busy_mu);
         int wr = wait_marker(m);
         long long t = now_ms();
-        if (m_anim && !swipe_broken && (wr < 0 || t - m_t0 >= SWIPE_SLOW_MS)) {
-            swipe_broken = 1; swipe_recover = 1;
-            fprintf(stderr, "[%lld] epd: swipe did not complete (%lld ms, wait rc=%d): hardware swipe off for this run, full refresh\n", t, t - m_t0, wr);
+        int was_struck = 0;
+        if (m_anim) {
+            pthread_mutex_lock(&swipe_mu);
+            if (m == anim_marker) { was_struck = anim_struck; anim_pending = 0; anim_struck = 0; }
+            pthread_mutex_unlock(&swipe_mu);
         }
+        if (m_anim && !was_struck && (wr < 0 || t - m_t0 >= SWIPE_SLOW_MS)) swipe_strike(t, t - m_t0, wr, "wait");
+        else if (was_struck) fprintf(stderr, "[%lld] epd: the hung swipe finished after %lld ms (wait rc=%d)\n", t, t - m_t0, wr);
         pthread_mutex_lock(&busy_mu);
         for (i = 0; i < nbusy; i++)
             if (busyq[i].marker == m && !busyq[i].done) {
@@ -828,6 +1129,9 @@ static void *waiter_main(void *arg)
 static void busy_add(int x, int y, int w, int h, long long t0, int anim)
 {
     if (!waiter_on) return;
+    uint32_t m = last_marker();
+    /* arm anim state BEFORE waking waiter_main so a fast wait_marker() can never observe the old anim_marker */
+    if (anim) anim_arm(m, t0);
     pthread_mutex_lock(&busy_mu);
     int k = 0;
     for (int i = 0; i < nbusy; i++)            /* forget finished entries, and (the driver never takes that long) very old ones */
@@ -835,7 +1139,7 @@ static void busy_add(int x, int y, int w, int h, long long t0, int anim)
     nbusy = k;
     if (nbusy == MAXBUSY) { memmove(busyq, busyq + 1, sizeof(busyq[0]) * (MAXBUSY - 1)); nbusy--; }
     struct busy *b = &busyq[nbusy++];
-    b->marker = last_marker(); b->x0 = x; b->y0 = y; b->x1 = x + w; b->y1 = y + h; b->t0 = t0; b->done = 0; b->anim = anim;
+    b->marker = m; b->x0 = x; b->y0 = y; b->x1 = x + w; b->y1 = y + h; b->t0 = t0; b->done = 0; b->anim = anim;
     pthread_cond_signal(&busy_cv);
     pthread_mutex_unlock(&busy_mu);
 }
@@ -893,8 +1197,8 @@ static void set_wfm(FBInkConfig *c, int mode, WFM_MODE_INDEX_T auto_wfm)
        driver remembers the gray value it was given (Y4; only Y1 dithering stores 1-bit), so a GL16 PARTIAL of the same
        picture changed nothing: the edges DU drew in black / white stayed that way (hwtcon_pipeline_config.c:1031 / mxc_epdc
        alike). GL16 does not drive white -> white, so FULL does not flash; it takes as long as PARTIAL (205 ms on PW6). */
-    case M_CLEAN: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : WFM_GL16; c->is_flashing = true; break;
-    case M_QPASS: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : (no_reagl ? WFM_GL16 : WFM_REAGL); c->is_flashing = true; break;   /* FULL: every pixel */
+    case M_CLEAN: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : WFM_GL16; if (!use_color_wfm) c->is_flashing = true; break;
+    case M_QPASS: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : (no_reagl ? WFM_GL16 : WFM_REAGL); if (!use_color_wfm) c->is_flashing = true; break;   /* FULL: every pixel */
     default:      c->wfm_mode = auto_wfm; break;
     }
     if (c->wfm_mode == WFM_REAGL && no_reagl) c->wfm_mode = WFM_GL16;
@@ -902,9 +1206,22 @@ static void set_wfm(FBInkConfig *c, int mode, WFM_MODE_INDEX_T auto_wfm)
         if (c->wfm_mode == WFM_REAGL || c->wfm_mode == WFM_GL16) c->wfm_mode = WFM_GLRC16;
         else if (c->wfm_mode == WFM_GC16) c->wfm_mode = WFM_GCC16;
     }
-    if (c->wfm_mode == WFM_REAGL || c->wfm_mode == WFM_GLRC16) c->is_flashing = true;
+    if (c->wfm_mode == WFM_REAGL) c->is_flashing = true;
+    /* KFB_INVERT (we invert the picture, the driver keeps its day waveforms): a 16-gray FULL update (REAGL / GLR16, the GL16
+       clean-up) drives every pixel of the area except white -> white. On a normal page that is the text only; on an
+       inverted page the background is black, so the whole area went black -> white -> black: a full-screen flash on every
+       page turn even with KFB_FLASH=0 (PW6 field report 2026-11-26; the KFB_SMOOTH=2 default since the 11-22 versions also
+       adds a GL16 FULL clean-up 350 ms after every DU change). Inverted, these go out PARTIAL (GL16 / GLRC16: only the pixels
+       that changed are driven, no flash); a real flash (M_FULL: KFB_FLASH count, manual refresh, NEWWIN) stays a flash. */
+    if (g_invert && mode != M_FULL && c->is_flashing &&
+        (c->wfm_mode == WFM_REAGL || c->wfm_mode == WFM_GL16 || c->wfm_mode == WFM_GC16 ||
+         c->wfm_mode == WFM_GLRC16 || c->wfm_mode == WFM_GCC16)) {
+        if (!use_color_wfm) c->wfm_mode = WFM_GL16;
+        c->is_flashing = false;
+    }
     if (c->wfm_mode == WFM_AUTO) c->dithering_mode = HWD_PASSTHROUGH;
 }
+static void push_region_src(const uint8_t *src_y8, int x0, int y0, int x1, int y1, int mode);
 static void push_region(int x0, int y0, int x1, int y1, int mode);
 static int img_box(const uint8_t *buf, int w, int h, int *bx0, int *by0, int *bx1, int *by1);
 /* No hardware dithering for text (KOReader's rule too: dithering is for pictures). On a glyph edge the MDP's Y4 dithering
@@ -977,6 +1294,9 @@ static int push(const uint8_t *rgba, int x, int y, int w, int h, int mode)
         : fbink_print_raw_data(fbfd, buf, w, h, (size_t)w * h, (short)x, (short)y, &c);
     if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x, y, w, h, &c);
     fprintf(stderr, "epd: %dx%d+%d+%d mode=%d wfm=%d full=%d anim=%d -> %d (%lld ms)\n", w, h, x, y, mode, c.wfm_mode, c.is_flashing, anim, rc, now_ms() - t0);
+    if (rc >= 0) {
+        busy_add(x, y, w, h, t0, c.is_animated);
+    }
     free(buf);
     free(rbuf);
     return rc;
@@ -1014,6 +1334,10 @@ static int open_fb(void)
     g_is_mtk = st.is_mtk;
     g_color = st.is_mtk && st.has_color_panel;
     g_color_bpp32 = g_color && st.bpp == 32;
+    if (g_color && g_y8) {
+        g_y8 = 0;
+        fprintf(stderr, "epd: color panel detected, forcing Y8 direct path off\n");
+    }
     update_cfa_mode();
     if (!st.is_mtk) {
         struct fb_fix_screeninfo fix;
@@ -1216,9 +1540,13 @@ static void qp_note(const uint8_t *buf, int x, int y, int w, int h, int full, in
 static int qp_due(void) { return qpass_ms > 0 && qp_valid && (qp_lowq || qp_n >= 2); }
 static long long qp_at(void) { long long d = qp_last + qpass_ms; return d > qp_done + QP_GAP_MS ? d : qp_done + QP_GAP_MS; }
 
+/* returns: 0=refreshed, 1=skipped (panel untouched), <0=error */
 static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, int w, int h, int mode)
 {
     int use_color = rgba_buf != NULL;
+    /* inverted (see set_wfm): the clean-up / quality pass exist to re-drive what is already there with 16 grays, which only
+       a FULL update does - and FULL flashes an inverted (black) page. Skip them; the picture is already on the panel. */
+    if (g_invert && !use_color && !g_color_bpp32 && (mode == M_CLEAN || mode == M_QPASS)) return 1;
     FBInkConfig c = cfg;
     c.dithering_mode = g_no_hwdither ? HWD_PASSTHROUGH : dither;
     c.ignore_alpha = !(use_color || g_color_bpp32);
@@ -1246,7 +1574,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
             n_text_nodither++;
         }
     }
-    int anim = (g_cleaning || g_scroll) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll is never animated */
+    int anim = (g_cleaning || g_scroll || g_noanim) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll is never animated */
     long long t0 = now_ms();
     if (g_cfa || g_rawmtk) c.no_refresh = true;
     static uint8_t *mono_buf = NULL;
@@ -1323,11 +1651,11 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
             cl_last = t0;
         } else if (cl_valid && x <= cl_x0 && y <= cl_y0 && x + w >= cl_x1 && y + h >= cl_y1) cl_valid = 0;   /* a gray refresh covered it */
     }
-    return rc;
+    return rc < 0 ? rc : 0;
 }
 
 /* copy a rectangle of the wanted picture, send it, remember it as what is on the panel */
-static void push_region(int x0, int y0, int x1, int y1, int mode)
+static void push_region_src(const uint8_t *src_y8, int x0, int y0, int x1, int y1, int mode)
 {
     x0 &= ~7; x1 = (x1 + 7) & ~7;
     if (x1 > W) x1 = W;
@@ -1341,16 +1669,23 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
     }
     static uint8_t *reg_buf = NULL;
     static size_t reg_cap = 0;
-    const uint8_t *buf = cur_y8 + (size_t)y0 * W;      /* full-width regions are contiguous already */
-    if (w != W) {
+    const uint8_t *buf;
+    if (w == W) {
+        if (src_y8 != cur_y8)
+            memcpy(cur_y8 + (size_t)y0 * W, src_y8 + (size_t)y0 * W, (size_t)h * W);
+        buf = cur_y8 + (size_t)y0 * W;      /* full-width regions are contiguous already */
+    } else {
         size_t need = (size_t)w * h;
         if (need > reg_cap) {
             uint8_t *nb = realloc(reg_buf, need);
             if (!nb) return;
             reg_buf = nb; reg_cap = need;
         }
-        for (int j = 0; j < h; j++)
-            memcpy(reg_buf + (size_t)j * w, cur_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
+        for (int j = 0; j < h; j++) {
+            memcpy(reg_buf + (size_t)j * w, src_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
+            if (src_y8 != cur_y8)
+                memcpy(cur_y8 + (size_t)(y0 + j) * W + x0, reg_buf + (size_t)j * w, (size_t)w);
+        }
         buf = reg_buf;
     }
     const uint8_t *rbuf = NULL;
@@ -1371,7 +1706,7 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
             rbuf = reg_rgba;
         }
     }
-    if (push_y8(buf, rbuf, x0, y0, w, h, mode) >= 0) {
+    if (push_y8(buf, rbuf, x0, y0, w, h, mode) == 0) {
         for (int j = 0; j < h; j++)
             memcpy(prev_y8 + (size_t)(y0 + j) * W + x0, buf + (size_t)j * w, (size_t)w);
         if (rbuf) {
@@ -1380,6 +1715,10 @@ static void push_region(int x0, int y0, int x1, int y1, int mode)
         }
         prev_valid = 1;
     }
+}
+static void push_region(int x0, int y0, int x1, int y1, int mode)
+{
+    push_region_src(cur_y8, x0, y0, x1, y1, mode);
 }
 
 #define MAXCL 6
@@ -1425,7 +1764,7 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
 static int show_page(const uint8_t *shm, int page, int mode, int force_full, int may_hold, int may_pace)
 {
     int ly0 = 0, ly1 = LH;
-    if (req_y0 >= 0 && req_y1 > req_y0 && prev_valid && !force_full && !need_full) {
+    if (req_y0 >= 0 && req_y1 > req_y0 && prev_valid && !force_full && !need_full && !bg_dirty) {
         ly0 = req_y0; ly1 = req_y1;
         if (pend_y0 >= 0) { if (pend_y0 < ly0) ly0 = pend_y0; if (pend_y1 > ly1) ly1 = pend_y1; }
     }
@@ -1459,7 +1798,27 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         ly0 = 0; ly1 = LH; py0 = 0; py1 = H;
     }
     int use_color = color_active();
-    if (g_rot) {
+    int is_y8 = (page == PAGE_Y8 && fby8_ok() && !use_color);
+    int y8_zerocopy = is_y8 && !g_rot && prev_valid && !force_full && !fr_valid && !bg_dirty && !newwin_until &&
+                      ((fast_scroll && !g_invert) || (!fast_scroll && lut_is_id && !lf_on));
+    if (is_y8) {
+        if (g_rot) {
+            if (ly1 > ly0) {
+                y8_to_y8_rot(fby8map, 0, ly0, g_rot == 180 ? VW : LW, ly1 - ly0, cur_y8);
+                lightf_pass(cur_y8, W, W, H, py0, py1);
+            }
+        } else if (py1 > py0) {
+            if (y8_zerocopy) {
+                if (fast_scroll) scroll_raw_y8 = 1;
+            } else if (fast_scroll) {
+                y8_fast_scroll_rows(fby8map, W, py0, py1, cur_y8);
+                scroll_raw_y8 = 1;
+            } else {
+                y8_apply_lut_rows(fby8map, W, py0, py1, cur_y8);
+                lightf_pass(cur_y8, W, W, H, py0, py1);
+            }
+        }
+    } else if (g_rot) {
         if (ly1 > ly0) {
             if (use_color) rgba_to_color_rot(page_base(shm, page), 0, ly0, g_rot == 180 ? VW : LW, ly1 - ly0, cur_rgba, cur_y8);
             else rgba_to_y8_rot(page_base(shm, page), 0, ly0, g_rot == 180 ? VW : LW, ly1 - ly0, cur_y8);
@@ -1485,8 +1844,14 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     }
     if (!prev_valid || force_full) {
         if (mode == M_FULL) flip_count = 0;
+        /* a forced whole-screen redraw (REDRAW, SET with a new contrast / invert, rotation, swipe recovery, the first frame)
+           is not a page turn: never a hardware swipe. KT6 emulator, 1.57 + 多看 (fix/input-display-1126): switching invert off
+           with page-turn animation on sent the redraw as a swipe, hwtcon logged "swipe update void" and the panel kept the
+           inverted page; every later page turn only redrew its changed rows on the black background. */
+        g_noanim = 1;
         push_region(0, 0, W, H, mode);
-        fr_valid = 0;
+        g_noanim = 0;
+        fr_valid = 0; bg_dirty = 0;
         return 0;
     }
     int cy0[MAXCL + 1], cy1[MAXCL + 1], cx0[MAXCL + 1], cx1[MAXCL + 1], nc = 0;
@@ -1494,32 +1859,15 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     struct timespec td0, td1;
     clock_gettime(CLOCK_MONOTONIC, &td0);
     for (int y = py0; y < py1; y++) {
-        const uint8_t *a = cur_y8 + (size_t)y * W, *b = prev_y8 + (size_t)y * W;
+        const uint8_t *a = y8_zerocopy ? (fby8map + (size_t)y * W) : (cur_y8 + (size_t)y * W);
+        const uint8_t *b = prev_y8 + (size_t)y * W;
         int xa = 0, xb = W - 1;
         if (use_color) {
             const uint32_t *a4 = (const uint32_t *)(cur_rgba + (size_t)y * W * 4);
             const uint32_t *b4 = (const uint32_t *)(prev_rgba + (size_t)y * W * 4);
-            if (!memcmp(a4, b4, (size_t)W * 4)) continue;
-            while (xa < W && a4[xa] == b4[xa]) xa++;
-            while (xb > xa && a4[xb] == b4[xb]) xb--;
+            if (!diff_row_rgba(a4, b4, W, &xa, &xb)) continue;
         } else {
-            if (!memcmp(a, b, W)) continue;
-            while (xa + 4 <= W) {
-                uint32_t va, vb;
-                memcpy(&va, a + xa, sizeof(va));
-                memcpy(&vb, b + xa, sizeof(vb));
-                if (va != vb) break;
-                xa += 4;
-            }
-            while (xa < W && a[xa] == b[xa]) xa++;
-            while (xb >= xa + 4) {
-                uint32_t va, vb;
-                memcpy(&va, a + xb - 3, sizeof(va));
-                memcpy(&vb, b + xb - 3, sizeof(vb));
-                if (va != vb) break;
-                xb -= 4;
-            }
-            while (xb > xa && a[xb] == b[xb]) xb--;
+            if (!diff_row_y8(a, b, W, &xa, &xb)) continue;
         }
         if (g_tolerant && !fast_scroll && row_sig(a, b, xa, xb + 1, y)) {
             if (ns > 0 && y - sy1[ns - 1] <= CLGAP) {
@@ -1559,6 +1907,31 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
             }
         }
     }
+    if (bg_dirty) {           /* cleared launch badge: its panel box must be covered by this refresh regardless of pixel diff */
+        int x0 = bg_dx0 < 0 ? 0 : bg_dx0, y0 = bg_dy0 < 0 ? 0 : bg_dy0, x1 = bg_dx1 > W ? W : bg_dx1, y1 = bg_dy1 > H ? H : bg_dy1;
+        if (x1 > x0 && y1 > y0) {
+            int merged = 0;
+            for (int i = 0; i < nc; i++) {
+                if (y0 <= cy1[i] + CLGAP && y1 >= cy0[i] - CLGAP) {
+                    if (x0 < cx0[i]) cx0[i] = x0;
+                    if (y0 < cy0[i]) cy0[i] = y0;
+                    if (x1 > cx1[i]) cx1[i] = x1;
+                    if (y1 > cy1[i]) cy1[i] = y1;
+                    merged = 1;
+                    break;
+                }
+            }
+            if (!merged) {
+                if (nc < MAXCL) { cx0[nc] = x0; cy0[nc] = y0; cx1[nc] = x1; cy1[nc] = y1; nc++; }
+                else {
+                    if (x0 < cx0[nc - 1]) cx0[nc - 1] = x0;
+                    if (y0 < cy0[nc - 1]) cy0[nc - 1] = y0;
+                    if (x1 > cx1[nc - 1]) cx1[nc - 1] = x1;
+                    if (y1 > cy1[nc - 1]) cy1[nc - 1] = y1;
+                }
+            }
+        }
+    }
     long total = 0, flip_total = 0;
     for (int i = 0; i < nc; i++) total += (long)(cx1[i] - cx0[i]) * (cy1[i] - cy0[i]);
     if (g_tolerant && !fast_scroll) for (int i = 0; i < ns; i++) flip_total += (long)(sx1[i] - sx0[i]) * (sy1[i] - sy0[i]);
@@ -1577,15 +1950,15 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         fprintf(stderr, "[%lld] epd: frame page=%d rows=%d-%d changed=%d area=%ld%% visible=%ld%% diff=%ld us (%lld ms)\n", now_ms(), page, py0, py1, nc,
                 total * 100 / ((long)W * H), flip_total * 100 / ((long)W * H),
                 (td1.tv_sec - td0.tv_sec) * 1000000L + (td1.tv_nsec - td0.tv_nsec) / 1000, now_ms() - tc0);
-    if (nc == 0) { fr_valid = 0; return 0; }    /* nothing changed */
+    if (nc == 0) { fr_valid = 0; bg_dirty = 0; return 0; }    /* nothing changed */
     g_scroll = mode == M_AUTO && scroll_active(now_ms());
     if (newwin_until && mode == M_AUTO && !g_scroll) {    /* NEWWIN: the new app's first page gets a full flash */
         if (now_ms() >= newwin_until) newwin_until = 0;
         else if (flip_total * 100 >= (long)W * H * page_pct) {
-            newwin_until = 0; flip_count = 0; gc_count = 0; n_newwin++;
+            newwin_until = 0; launch_just_ended = 0; flip_count = 0; gc_count = 0; n_newwin++;
             if (g_tlog) fprintf(stderr, "[%lld] epd: new window: full flash\n", now_ms());
             push_region(0, 0, W, H, M_FULL);
-            fr_valid = 0;
+            fr_valid = 0; bg_dirty = 0;
             return 0;
         }
     }
@@ -1601,10 +1974,12 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         /* page-turn merge window, see turn_quiet_ms */
         if (turn_quiet_ms > 0 && flip_total * 100 >= (long)W * H * page_pct) { slide_quiet_ms = turn_quiet_ms; return 4; }
     }
-    if ((pace || ((g_scroll || g_burst) && waiter_on)) && may_pace && mode != M_FULL) {
+    long long t_now = now_ms();
+    int is_big = flip_total * 100 >= (long)W * H * page_pct;
+    int burst_now = !g_scroll && burst_du_ms > 0 && mode == M_AUTO && is_big && t_now - last_big_ms < flip_gap_ms;
+    if ((pace || ((g_scroll || burst_now) && waiter_on)) && may_pace && mode != M_FULL) {
         long ov = 0;
-        long long nowt = now_ms();
-        for (int i = 0; i < nc; i++) ov += busy_overlap(cx0[i], cy0[i], cx1[i], cy1[i], nowt);
+        for (int i = 0; i < nc; i++) ov += busy_overlap(cx0[i], cy0[i], cx1[i], cy1[i], t_now);
         if (ov * 2 >= total) return 2;
     }
     /* a small change: let the caller wait a moment for the frame that usually follows (prev_y8 is untouched, so the next
@@ -1612,46 +1987,66 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     if (may_hold && hold_ms > 0 && mode == M_AUTO && !g_scroll && total < (long)W * H * hold_pct / 100) return 1;
     /* 整页变化：交给 MTK 控制器做硬件滑动动画（和 Kindle 原生翻页同一套 P2SW/REAGL），
        而不是拆成几块硬刷。SWIPE 命令可以强制下一次整页变化动画。 */
-    if (once_dir >= 0 && now_ms() > once_until) { once_dir = -1; anim_next = 0; }
+    if (once_dir >= 0 && t_now > once_until) { once_dir = -1; anim_next = 0; }
     /* "full refresh every N pages": count only big changes (a page turn), not every small update, and a burst of them
        (an animated page turn, a scroll) only once. The animation path counts too, otherwise it would never flash. */
-    g_burst = !g_scroll && burst_du_ms > 0 && mode == M_AUTO && flip_total * 100 >= (long)W * H * page_pct && now_ms() - last_big_ms < flip_gap_ms;
-    if (g_burst) { burst_last_ms = now_ms(); if (flash_every <= 0) last_big_ms = burst_last_ms; }
-    int post_scroll = g_scroll || g_burst || scroll_recent(now_ms());
+    g_burst = burst_now;
+    if (g_burst) burst_last_ms = t_now;
+    int post_scroll = g_scroll || g_burst || scroll_recent(t_now);
+    int from_launch = launch_just_ended;
+    launch_just_ended = 0;
     int flipped = 0;
     if (mode == M_FULL) { flip_count = 0; gc_count = 0; }
-    else if (post_scroll) { if (flip_total * 100 >= (long)W * H * page_pct) last_big_ms = now_ms(); }   /* scroll / post-scroll settle never triggers black flash */
-    else if (flash_every > 0 && flip_total > (long)W * H * page_pct / 100 &&
-             (!flip_count_on || (flip_input_ms > 0 && now_ms() - last_input_ms >= flip_input_ms))) {
-        last_big_ms = now_ms();       /* not a page, but still a large frame: SCROLLDU's burst detection needs it */
+    else if (post_scroll || from_launch) { if (is_big) last_big_ms = t_now; }   /* scroll / app-open settle never triggers black flash */
+    else if (flash_every > 0 && is_big &&
+             (!flip_count_on || (flip_input_ms > 0 && t_now - last_input_ms >= flip_input_ms))) {
+        last_big_ms = t_now;       /* not a page, but still a large frame: SCROLLDU's burst detection needs it */
         if (g_tlog)
-            fprintf(stderr, "[%lld] epd: flip not counted (%s)\n", now_ms(), flip_count_on ? "no input before it" : "FLIPCOUNT 0");
+            fprintf(stderr, "[%lld] epd: flip not counted (%s)\n", t_now, flip_count_on ? "no input before it" : "FLIPCOUNT 0");
     }
-    else if (flash_every > 0 && flip_total > (long)W * H * page_pct / 100 && !page_like(vbx0, vby0, vbx1, vby1, vrows)) {
+    else if (flash_every > 0 && is_big && !page_like(vbx0, vby0, vbx1, vby1, vrows)) {
+        last_big_ms = t_now;       /* not a page, but still a large frame: SCROLLDU's burst detection needs it */
         if (g_tlog)
-            fprintf(stderr, "[%lld] epd: flip not counted (%dx%d+%d+%d, rows %d: not a page%s)\n", now_ms(), vbx1 - vbx0, vby1 - vby0, vbx0, vby0, vrows,
-                    (hint_until && now_ms() < hint_until) || now_ms() < noflip_until ? ", keyboard / panel hint" : "");
+            fprintf(stderr, "[%lld] epd: flip not counted (%dx%d+%d+%d, rows %d: not a page%s)\n", t_now, vbx1 - vbx0, vby1 - vby0, vbx0, vby0, vrows,
+                    (hint_until && t_now < hint_until) || t_now < noflip_until ? ", keyboard / panel hint" : "");
     }
-    else if (flash_every > 0 && flip_total > (long)W * H * page_pct / 100) {
-        long long t = now_ms();
-        int newflip = flip_gap_ms <= 0 || t - last_big_ms >= flip_gap_ms;
-        last_big_ms = t;
+    else if (flash_every > 0 && is_big) {
+        int newflip = flip_gap_ms <= 0 || t_now - last_big_ms >= flip_gap_ms;
+        last_big_ms = t_now;
         flipped = 1;
         if (newflip && ++flip_count >= flash_every) { flip_count = 0; gc_count = 0; g_burst = 0; return 3; }   /* the caller flashes the settled picture */
         if (g_tlog)
-            fprintf(stderr, "[%lld] epd: flip %s %d/%d\n", t, newflip ? "new" : "same", flip_count, flash_every);
+            fprintf(stderr, "[%lld] epd: flip %s %d/%d\n", t_now, newflip ? "new" : "same", flip_count, flash_every);
+    }
+    else if (is_big) {
+        last_big_ms = t_now;       /* KFB_FLASH=0 still tracks large frames so SCROLLDU burst detection works */
     }
     /* GCN: refreshes that are not page turns, counted per drawn (already merged) frame, also get a full flash now and then */
-    if (gc_every > 0 && mode == M_AUTO && !post_scroll && !flipped && total * 100 >= (long)W * H * 3 && ++gc_count >= gc_every) {
+    if (gc_every > 0 && mode == M_AUTO && !post_scroll && !from_launch && !flipped && total * 100 >= (long)W * H * 3 && ++gc_count >= gc_every) {
         gc_count = 0; flip_count = 0; g_burst = 0; n_gcn++;
         if (g_tlog) fprintf(stderr, "[%lld] epd: GCN %d reached: flash when still\n", now_ms(), gc_every);
         return 3;
     }
-    if (g_is_mtk && mode != M_FULL && !g_scroll && (anim_next || (anim_mode && flip_total > (long)W * H * anim_min_pct / 100))) {
+    long anim_bbox_area = 0;
+    if (nc > 0) {
+        int abx0 = cx0[0], aby0 = cy0[0], abx1 = cx1[0], aby1 = cy1[0];
+        for (int i = 1; i < nc; i++) {
+            if (cx0[i] < abx0) abx0 = cx0[i];
+            if (cy0[i] < aby0) aby0 = cy0[i];
+            if (cx1[i] > abx1) abx1 = cx1[i];
+            if (cy1[i] > aby1) aby1 = cy1[i];
+        }
+        anim_bbox_area = (long)(abx1 - abx0) * (aby1 - aby0);
+    }
+    if (g_is_mtk && mode != M_FULL && !g_scroll &&
+        (anim_next || (anim_mode &&
+                       (flip_total > (long)W * H * anim_min_pct / 100 ||
+                        (anim_bbox_area > (long)W * H * anim_min_pct / 100 &&
+                         flip_total * 100 >= (long)W * H * 15))))) {
         /* 整页变化交给硬件滑动动画；到 KFB_FLASH 页数时上面已经改成停下来以后整屏闪刷 */
         anim_next = 1;
-        push_region(0, 0, W, H, M_AUTO);
-        fr_valid = 0;
+        push_region_src(y8_zerocopy ? fby8map : cur_y8, 0, 0, W, H, M_AUTO);
+        fr_valid = 0; bg_dirty = 0;
         return 0;
     }
     {
@@ -1699,8 +2094,9 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         scroll_frames++; n_scroll_frames++; scroll_last = now_ms(); scroll_dirty = 1;
         if (g_tlog) fprintf(stderr, "[%lld] epd: scroll frame %d%s\n", now_ms(), scroll_frames, scroll_on ? "" : " (fling)");
     }
-    for (int i = 0; i < nc; i++) push_region(cx0[i], cy0[i], cx1[i], cy1[i], mode);
-    fr_valid = 0;
+    const uint8_t *push_src = y8_zerocopy ? fby8map : cur_y8;
+    for (int i = 0; i < nc; i++) push_region_src(push_src, cx0[i], cy0[i], cx1[i], cy1[i], mode);
+    fr_valid = 0; bg_dirty = 0;
     frame_big = 0; g_burst = 0; g_scroll = 0;
     return 0;
 }
@@ -1818,18 +2214,36 @@ static void bg_build(const char *pos, const char *icon, char *text)
     if (bg_lx < 0) bg_lx = 0;
     if (bg_ly < 0) bg_ly = 0;
 }
-/* put the panel rectangle back to the Android picture (16 gray levels, only the pixels that differ change) */
+/* put the panel rectangle back to the Android picture (16 gray levels, only the pixels that differ change).
+   Reads prev_y8 / prev_rgba directly without calling push_region(), so a newer frame held back in cur_y8
+   (or raw scroll y8) is neither drawn prematurely nor copied into prev_y8. */
 static void bg_restore(void)
 {
     if (!bg_drawn) return;
-    bg_drawn = 0;
+    bg_drawn = 0; bg_dirty = 0;
+    if (!prev_valid || !prev_y8) return;
+    int w = bg_px1 - bg_px0, h = bg_py1 - bg_py0;
+    if (w <= 0 || h <= 0) return;
+    uint8_t *tmp = malloc((size_t)w * h);
+    uint8_t *rtmp = (color_active() && prev_rgba) ? malloc((size_t)w * h * 4) : NULL;
+    if (!tmp || (color_active() && prev_rgba && !rtmp)) { free(tmp); free(rtmp); return; }
+    for (int j = 0; j < h; j++) memcpy(tmp + (size_t)j * w, prev_y8 + (size_t)(bg_py0 + j) * W + bg_px0, (size_t)w);
+    if (rtmp) {
+        for (int j = 0; j < h; j++)
+            memcpy(rtmp + (size_t)j * w * 4, prev_rgba + ((size_t)(bg_py0 + j) * W + bg_px0) * 4, (size_t)w * 4);
+    }
     g_cleaning = 1;
-    push_region(bg_px0, bg_py0, bg_px1, bg_py1, M_CLEAN);
+    /* inverted: M_CLEAN is skipped in push_y8 (it assumes the panel already holds prev_y8);
+       here the badge overwrote the panel, so use M_REAGL which set_wfm downgrades to non-flashing GL16 PARTIAL. */
+    push_y8(tmp, rtmp, bg_px0, bg_py0, w, h, g_invert ? M_REAGL : M_CLEAN);
     g_cleaning = 0;
+    free(tmp);
+    free(rtmp);
 }
 /* map the logical badge onto the panel (rotation, inversion, the picture under the transparent pixels) and send it */
 static void bg_draw(void)
 {
+    if (!prev_valid || !prev_y8) return;
     int px, py, pw, ph;
     rot_rect(bg_lx, bg_ly, bg_lw, bg_lh, &px, &py, &pw, &ph);
     int x0 = px & ~7, x1 = (px + pw + 7) & ~7, y0 = py, y1 = py + ph;
@@ -1842,7 +2256,7 @@ static void bg_draw(void)
     int w = x1 - x0, h = y1 - y0;
     uint8_t *buf = malloc((size_t)w * h);
     if (!buf) return;
-    for (int j = 0; j < h; j++) memcpy(buf + (size_t)j * w, cur_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
+    for (int j = 0; j < h; j++) memcpy(buf + (size_t)j * w, prev_y8 + (size_t)(y0 + j) * W + x0, (size_t)w);
     for (int j = 0; j < bg_lh; j++)
         for (int i = 0; i < bg_lw; i++) {
             uint8_t v = bg_log[(size_t)j * bg_lw + i];
@@ -1912,42 +2326,59 @@ static unsigned long n_launch_held = 0;
    A real screen - even a sparse login page - has content on far more than 6 % of the rows. */
 static int page_blank(const uint8_t *shm, int page)
 {
-    const uint8_t *img = page_base(shm, page);
+    int is_y8 = (page == PAGE_Y8 && fby8_ok());
+    const uint8_t *img = is_y8 ? fby8map : page_base(shm, page);
     int sw = (g_rot == 180 && VW > 0 && VW < LW) ? VW : LW;
     int hist[16] = {0};
-    for (int y = 0; y < LH; y += 64)
-        for (int x = 0; x < sw; x += 64) { const uint8_t *p = img + ((size_t)y * LW + x) * 4; hist[((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8) >> 4]++; }
+    if (is_y8) {
+        for (int y = 0; y < LH; y += 64)
+            for (int x = 0; x < sw; x += 64) hist[img[(size_t)y * LW + x] >> 4]++;
+    } else {
+        for (int y = 0; y < LH; y += 64)
+            for (int x = 0; x < sw; x += 64) { const uint8_t *p = img + ((size_t)y * LW + x) * 4; hist[((p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8) >> 4]++; }
+    }
     int bi = 0;
     for (int i = 1; i < 16; i++) if (hist[i] > hist[bi]) bi = i;
     int dom = bi * 16 + 8, rows = 0, crow = 0;
-    for (int y = 0; y < LH; y += 4) {
-        rows++;
-        const uint8_t *r = img + (size_t)y * LW * 4;
-        for (int x = 0; x < sw; x += 4) {
-            const uint8_t *p = r + (size_t)x * 4;
-            int v = (p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8;
-            if (v - dom > 24 || dom - v > 24) { crow++; break; }
+    if (is_y8) {
+        for (int y = 0; y < LH; y += 4) {
+            rows++;
+            const uint8_t *r = img + (size_t)y * LW;
+            for (int x = 0; x < sw; x += 4) {
+                int v = r[x];
+                if (v - dom > 24 || dom - v > 24) { crow++; break; }
+            }
+        }
+    } else {
+        for (int y = 0; y < LH; y += 4) {
+            rows++;
+            const uint8_t *r = img + (size_t)y * LW * 4;
+            for (int x = 0; x < sw; x += 4) {
+                const uint8_t *p = r + (size_t)x * 4;
+                int v = (p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8;
+                if (v - dom > 24 || dom - v > 24) { crow++; break; }
+            }
         }
     }
     launch_rows = rows ? crow * 1000 / rows : 0;
     return crow * 100 < rows * 6;
 }
-/* the hold is over: take the badge down by making its rectangle differ from the next picture (that frame then covers it
-   in the same refresh, no extra update) */
+/* the hold is over: take the badge down by marking its panel rectangle dirty so the next show_page() covers it
+   in the same refresh regardless of pixel values, no extra update */
 static void launch_end(const char *why)
 {
     if (!launch_until) return;
     long long held = launch_t0 ? now_ms() - launch_t0 : 0;
     launch_until = 0;
-    if (bg_drawn && prev_y8)
-        for (int y = bg_py0; y < bg_py1; y++)
-            for (int x = bg_px0; x < bg_px1; x++) {
-                prev_y8[(size_t)y * W + x] = (uint8_t)~cur_y8[(size_t)y * W + x];
-                if (prev_rgba && cur_rgba) prev_rgba[((size_t)y * W + x) * 4] = (uint8_t)~cur_rgba[((size_t)y * W + x) * 4];
-            }
+    if (bg_drawn && bg_px1 > bg_px0 && bg_py1 > bg_py0) {
+        bg_dirty = 1;
+        bg_dx0 = bg_px0; bg_dy0 = bg_py0; bg_dx1 = bg_px1; bg_dy1 = bg_py1;
+    }
     if (launch_badged) { bg_on = 0; bg_drawn = 0; }
     if (launch_t0) fprintf(stderr, "[%lld] epd: launch hold ended (%s) after %lld ms, badge %d\n", now_ms(), why, held, launch_badged);
     launch_t0 = 0; launch_badged = 0;
+    flip_count = 0; gc_count = 0;
+    if (!newwin_until) launch_just_ended = 1;
 }
 static void launch_badge(void)
 {
@@ -1977,7 +2408,7 @@ static void qp_run(long long now)
     fprintf(stderr, "[%lld] epd: quality pass %dx%d+%d+%d (%d refreshes%s, still %lld ms)\n", now, w, h, x0, y0, n,
             lq ? ", low quality" : "", now - qp_last);
     g_cleaning = 1;
-    if (push_y8(tmp, rtmp, x0, y0, w, h, M_QPASS) >= 0) n_qpass++;
+    if (push_y8(tmp, rtmp, x0, y0, w, h, M_QPASS) == 0) n_qpass++;
     qp_done = now;
     g_cleaning = 0;
     free(tmp);
@@ -1991,7 +2422,8 @@ static void verify_page(const uint8_t *shm)
     if (g_rot || !prev_valid) { fprintf(stderr, "epd: verify: n/a\n"); return; }
     uint8_t *t = malloc((size_t)W * H);
     if (!t) return;
-    rgba_to_y8_opaque(page_base(shm, last_page), W * 4, 0, 0, W, H, t);
+    if (last_page == PAGE_Y8 && fby8_ok()) y8_apply_lut_rows(fby8map, W, 0, H, t);
+    else rgba_to_y8_opaque(page_base(shm, last_page), W * 4, 0, 0, W, H, t);
     lightf_pass(t, W, W, H, 0, H);
     long px = 0; int r0 = -1, r1 = -1, x0 = W, x1 = 0;
     for (int y = 0; y < H; y++) {
@@ -2040,7 +2472,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             strcpy(sl, "/page");
             FILE *f = fopen(pf, "r");
             int v;
-            if (f) { if (fscanf(f, "%d", &v) == 1) last_page = v == 2 ? 2 : v & 1; fclose(f); }
+            if (f) { if (fscanf(f, "%d", &v) == 1) last_page = v == PAGE_Y8 ? PAGE_Y8 : v == 2 ? 2 : v & 1; fclose(f); }
             strcpy(sl, "/fb2");
             snprintf(fb2path, sizeof(fb2path), "%s", pf);
             /* tell hwcomposer.kindle that this bridge shows page 2: without <dir of shm>/fb2.ok it leaves frames with a dim
@@ -2048,6 +2480,18 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             strcpy(sl, "/fb2.ok");
             int okfd = open(pf, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
             if (okfd >= 0) close(okfd);
+            /* Y8 (1B/px) direct path handshake: only on non-color panels when --y8 1 is active */
+            strcpy(sl, "/fb.y8");
+            snprintf(fby8path, sizeof(fby8path), "%s", pf);
+            strcpy(sl, "/y8.ok");
+            if (g_y8 && !g_color && fby8_ok()) {
+                int y8fd = open(pf, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+                if (y8fd >= 0) close(y8fd);
+                fprintf(stderr, "epd: Y8 direct path enabled (%dx%d, %zu KB shm)\n", LW, LH, (size_t)LW * LH / 1024);
+            } else {
+                unlink(pf);
+                if (last_page == PAGE_Y8) last_page = 0;
+            }
         }
     }
 
@@ -2078,8 +2522,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
            A deadline only while a frame is held back or a clean-up is due. */
         long long deadline = -1, nowt = now_ms();
         if (held_page >= 0) deadline = held_until;
-        else if ((clean_ms > 0 || burst_dirty) && cl_valid) {
-            long long d = (cl_last > last_frame_ms ? cl_last : last_frame_ms) + (clean_ms > 0 ? clean_ms : burst_du_ms);
+        else if (clean_active() && cl_valid && !scroll_dirty && !scroll_active(nowt)) {
+            long long d = (cl_last > last_frame_ms ? cl_last : last_frame_ms) + clean_delay_ms();
             deadline = d > nowt ? d : nowt + (busy_any(nowt) ? 1000 : 0);      /* due but the panel is busy: the pipe wakes us */
         }
         if (fast_until > nowt && (deadline < 0 || fast_until < deadline)) deadline = fast_until;   /* FAST ends: cleanup timing */
@@ -2093,13 +2537,16 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             long long d = (scroll_last > scroll_t_off ? scroll_last : scroll_t_off) + SCROLL_FLING_GAP;
             if (d > nowt && (deadline < 0 || d < deadline)) deadline = d;
         }
-        if (held_page < 0 && qp_due() && !scroll_dirty && !((clean_ms > 0 || burst_dirty) && cl_valid)) {      /* quality pass (a pending scroll/clean pass covers it) */
+        if (held_page < 0 && qp_due() && !scroll_dirty && !(clean_active() && cl_valid)) {      /* quality pass (a pending scroll/clean pass covers it) */
             long long d = (qp_last > last_frame_ms ? qp_last : last_frame_ms) + qpass_ms;
             if (d < qp_at()) d = qp_at();
             if (d < nowt) d = busy_any(nowt) ? nowt + 1000 : nowt;
             if (deadline < 0 || d < deadline) deadline = d;
         }
         if (bg_on && (deadline < 0 || bg_until < deadline)) deadline = bg_until;   /* gesture badge: take it down on time */
+        pthread_mutex_lock(&swipe_mu);
+        if (anim_pending && !anim_struck) { long long d = anim_sent + SWIPE_SLOW_MS; if (deadline < 0 || d < deadline) deadline = d; }
+        pthread_mutex_unlock(&swipe_mu);
         int sr;
         if (deadline >= 0) {
             long long left = deadline - nowt;
@@ -2110,14 +2557,31 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
         g_tlog = timing_flag && access(timing_flag, F_OK) == 0;
         int panel_event = 0;
         if (sr > 0 && pfd >= 0 && FD_ISSET(pfd, &rf)) { char junk[64]; while (read(pfd, junk, sizeof(junk)) > 0) {} panel_event = 1; }
-        if (panel_event && swipe_recover && access(sleepf, F_OK) != 0) {   /* a swipe hung the panel: one full refresh of the current picture */
-            swipe_recover = 0; held_page = -1; prev_valid = 0; cl_valid = 0; req_y0 = -1; once_dir = -1; anim_next = 0; fr_valid = 0;
+        long long struck_dt = -1;
+        pthread_mutex_lock(&swipe_mu);
+        if (anim_pending && !anim_struck) {
+            long long nt = now_ms();
+            if (nt - anim_sent >= SWIPE_SLOW_MS) { anim_struck = 1; struck_dt = nt - anim_sent; }
+        }
+        pthread_mutex_unlock(&swipe_mu);
+        if (struck_dt >= 0) {   /* the swipe in flight hangs: strike now */
+            swipe_strike(now_ms(), struck_dt, 0, "still running,");
+            panel_event = 1;
+        }
+        int do_recover = 0;
+        if (panel_event && access(sleepf, F_OK) != 0) {
+            pthread_mutex_lock(&swipe_mu);
+            if (swipe_recover) { swipe_recover = 0; do_recover = 1; }
+            pthread_mutex_unlock(&swipe_mu);
+        }
+        if (do_recover) {   /* a swipe hung the panel: one full refresh of the current picture */
+            held_page = -1; prev_valid = 0; cl_valid = 0; req_y0 = -1; once_dir = -1; anim_next = 0; fr_valid = 0;
             show_page(fbmem, last_page, M_FULL, 1, 0, 0);
             continue;
         }
         if (sr == 0 || (panel_event && !FD_ISSET(ffd, &rf))) {
             nowt = now_ms();
-            if (access(sleepf, F_OK) == 0) { held_page = -1; cl_valid = 0; burst_dirty = 0; need_full = 1; pend_y0 = -1; qp_valid = 0; scroll_dirty = 0; scroll_frames = 0; scroll_on = 0; fr_valid = 0; continue; }
+            if (access(sleepf, F_OK) == 0) { held_page = -1; cl_valid = 0; burst_dirty = 0; need_full = 1; pend_y0 = -1; qp_valid = 0; scroll_dirty = 0; scroll_frames = 0; scroll_on = 0; fr_valid = 0; bg_dirty = 0; continue; }
             if (held_page >= 0) {
                 int expired = nowt >= held_until;
                 if (held_why == 4) {   /* launch hold: the badge after 600 ms, then wait for content / the end of LAUNCH */
@@ -2160,8 +2624,11 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 /* held small change: nothing followed, draw it. Paced frame: the panel reported a refresh done, try again
                    (it stays back if another refresh still covers it); after the safety deadline draw it anyway. */
                 if (pend_y0 >= 0) { req_y0 = pend_y0; req_y1 = pend_y1; } else req_y0 = -1;
-                if (show_page(fbmem, hp, hm, 0, 0, held_why == 2 && !expired) == 2) {
+                int rc = show_page(fbmem, hp, hm, 0, 0, held_why == 2 && !expired);
+                if (rc == 2) {
                     held_page = hp; held_mode = hm; held_why = 2;   /* keep the first deadline */
+                } else if (rc == 3) {
+                    held_page = hp; held_mode = M_FULL; held_why = 3; flash_t0 = nowt; held_until = nowt + flash_quiet_ms;
                 }
             } else if (scroll_dirty && !scroll_active(nowt) && !cl_valid) {
                 scroll_dirty = 0; scroll_frames = 0;       /* covered by a gray refresh since: nothing to clean */
@@ -2178,6 +2645,9 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                             rgba_to_color(page_base(fbmem, last_page), W * 4, 0, 0, W, H, cur_rgba, cur_y8);
                             lightf_pass(cur_y8, W, W, H, 0, H);
                             lightf_color_sync(cur_rgba, cur_y8, W, 0, H);
+                        } else if (last_page == PAGE_Y8 && fby8_ok()) {
+                            y8_apply_lut_rows(fby8map, W, 0, H, cur_y8);
+                            lightf_pass(cur_y8, W, W, H, 0, H);
                         } else {
                             rgba_to_y8_opaque(page_base(fbmem, last_page), W * 4, 0, 0, W, H, cur_y8);
                             lightf_pass(cur_y8, W, W, H, 0, H);
@@ -2186,26 +2656,36 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 }
                 if (g_tlog) fprintf(stderr, "[%lld] epd: scroll cleanup %dx%d+%d+%d\n", nowt, x1 - x0, y1 - y0, x0, y0);
                 g_cleaning = 1;
-                if (big) push_region(0, 0, W, H, M_QPASS); else push_region(x0, y0, x1, y1, M_QPASS);
+                /* inverted: M_QPASS is skipped in push_y8, while scroll drew 1-bit DU/A2 and may have recomputed cur_y8;
+                   use M_REAGL so set_wfm downgrades it to non-flashing GL16 PARTIAL and pushes the clean gray frame. */
+                int cm = g_invert ? M_REAGL : M_QPASS;
+                if (big) push_region(0, 0, W, H, cm); else push_region(x0, y0, x1, y1, cm);
                 g_cleaning = 0;
                 if (qp_valid && (big || (qp_x0 >= x0 && qp_y0 >= y0 && qp_x1 <= x1 && qp_y1 <= y1))) { qp_valid = 0; qp_n = 0; qp_lowq = 0; qp_done = nowt; }
             } else if (scroll_frames && !scroll_on && !scroll_dirty && !scroll_active(nowt)) {
                 scroll_frames = 0;
             } else if (qp_due() && !scroll_dirty && nowt >= qp_at() && nowt - last_frame_ms >= qpass_ms && !busy_any(nowt) &&
-                       !((clean_ms > 0 || burst_dirty) && cl_valid)) {
+                       !(clean_active() && cl_valid)) {
                 qp_run(nowt);
-            } else if ((clean_ms > 0 || burst_dirty) && cl_valid && nowt - cl_last >= (clean_ms > 0 ? clean_ms : burst_du_ms) &&
-                       nowt - last_frame_ms >= (clean_ms > 0 ? clean_ms : burst_du_ms) && !busy_any(nowt)) {
+            } else if (clean_active() && cl_valid && !scroll_dirty && !scroll_active(nowt) &&
+                       nowt - cl_last >= clean_delay_ms() &&
+                       nowt - last_frame_ms >= clean_delay_ms() && !busy_any(nowt)) {
                 /* the picture has been still for a while: one 16-gray pass over what was drawn 1-bit */
                 int x0 = cl_x0, y0 = cl_y0, x1 = cl_x1, y1 = cl_y1;
+                long cl_area = (long)(x1 - x0) * (y1 - y0);
+                long min_clean_area = (ui_mode == 2 && clean_ms == 0 && !burst_dirty)
+                    ? (long)W * H * 15 / 100
+                    : (long)W * H * 4 / 100;
                 cl_valid = 0; burst_dirty = 0;
+                if (cl_area < min_clean_area) continue;
                 if (g_tlog) fprintf(stderr, "[%lld] epd: 16-gray pass %dx%d+%d+%d\n", nowt, x1 - x0, y1 - y0, x0, y0);
                 /* a picture inside it that is due for the quality pass: the same refresh, sent FULL (one refresh, not two) */
-                int big = (long)(x1 - x0) * (y1 - y0) > (long)W * H * 6 / 10;
+                int big = cl_area > (long)W * H * 6 / 10;
                 int qin = qp_due() && qp_x0 >= x0 && qp_y0 >= y0 && qp_x1 <= x1 && qp_y1 <= y1;
+                const uint8_t *csrc = (last_page == PAGE_Y8 && !color_active() && prev_valid) ? prev_y8 : cur_y8;
                 g_cleaning = 1;
-                if (big) push_region(0, 0, W, H, M_REAGL);
-                else push_region(x0, y0, x1, y1, qin ? M_QPASS : M_CLEAN);
+                if (big) push_region_src(csrc, 0, 0, W, H, M_REAGL);
+                else push_region_src(csrc, x0, y0, x1, y1, qin ? M_QPASS : M_CLEAN);
                 g_cleaning = 0;
                 if (big || qin) { qp_valid = 0; qp_n = 0; qp_lowq = 0; qp_done = nowt; }
             }
@@ -2297,7 +2777,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                             hint_mode = c == 'F' ? M_FULL : c == 'G' ? M_GC16 : c == 'R' ? M_REAGL : c == 'D' ? M_DU : M_AUTO;
                         hint_t = t;
                     }
-                    if (sscanf(line + 2, " %*c %d %d %d %d", &hx, &hy, &hw, &hh) == 4 && hw > 0 && hh > 0) {
+                    if (sscanf(line + 2, " %*c %d %d %d %d", &hx, &hy, &hw, &hh) == 4 && hw > 0 && hh > 0 &&
+                        hw <= 16384 && hh <= 16384 && hx >= -16384 && hx <= 16384 && hy >= -16384 && hy <= 16384) {   /* the FIFO is world-writable: hx + hw must not overflow */
                         if (!hr_valid) { hr_x0 = hx; hr_y0 = hy; hr_x1 = hx + hw; hr_y1 = hy + hh; hr_valid = 1; }
                         else {
                             if (hx < hr_x0) hr_x0 = hx;
@@ -2329,7 +2810,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 }
             }
             else if (!strncmp(line, "FLIPINPUT", 9)) { int v; if (sscanf(line + 9, "%d", &v) == 1 && v >= 0 && v <= 10000) flip_input_ms = v; }
-            else if (!strncmp(line, "FLIPCOUNT", 9)) { int v; if (sscanf(line + 9, "%d", &v) == 1) { flip_count_on = v != 0; if (!flip_count_on) flip_count = 0; } }
+            else if (!strncmp(line, "FLIPCOUNT", 9)) { int v; if (sscanf(line + 9, "%d", &v) == 1) { flip_count_on = v != 0; flip_count = 0; gc_count = 0; } }
             else if (!strncmp(line, "DIR", 3)) {
                 last_input_ms = now_ms();     /* a swipe / tap (veradroid-input) or a page key (vdbtkeys) */
                 /* DIR <dir>: only the direction; the step count comes from ANIM/--anim-steps.
@@ -2341,9 +2822,9 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 int v;
                 if (sscanf(line + 8, "%d", &v) == 1 && v >= 0 && v <= 500) { anim_quiet_ms = v; if (!v && held_why == 5 && held_page >= 0) held_until = now_ms(); }
             }
-            else if (!strncmp(line, "SWIPEOK", 7)) {    /* SWIPEOK <0|1>: hardware swipe allowed (KFB_SWIPE); an automatic switch-off stays */
+            else if (!strncmp(line, "SWIPEOK", 7)) {    /* SWIPEOK <0|1|2>: hardware swipe allowed (KFB_SWIPE; 2 = page turns only, no one-shots); an automatic switch-off stays */
                 int v;
-                if (sscanf(line + 7, "%d", &v) == 1) { swipe_ok = v != 0; if (!swipe_ok) { once_dir = -1; anim_next = 0; } }
+                if (sscanf(line + 7, "%d", &v) == 1) { swipe_ok = v == 2 ? 2 : v != 0; if (swipe_ok != 1) { once_dir = -1; anim_next = 0; } }
             }
             else if (!strncmp(line, "ANIM", 4)) {
                 /* ANIM <0|1> [dir] [steps] [min_pct]: enable/disable the MTK hardware page-turn animation */
@@ -2363,7 +2844,10 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             else if (!strncmp(line, "LAUNCH", 6)) {
                 int v;
                 if (sscanf(line + 6, "%d", &v) == 1 && v >= 0 && v <= 10000) {
-                    if (v == 0) launch_end("LAUNCH 0");
+                    if (v == 0) {
+                        if (bg_drawn) { if (launch_badged) bg_on = 0; bg_restore(); }
+                        launch_end("LAUNCH 0");
+                    }
                     else { if (!launch_until) { launch_t0 = 0; launch_badged = 0; } launch_sent = now_ms(); launch_until = launch_sent + v; }
                 }
             }   /* gesture badge, see bg_tick */
@@ -2397,7 +2881,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 }
             }
             else if (!strncmp(line, "GCN", 3)) { int v; if (sscanf(line + 3, "%d", &v) == 1 && v >= 0 && v <= 1000) { gc_every = v; gc_count = 0; } }
-            else if (!strcmp(line, "NEWWIN")) newwin_until = now_ms() + 3000;
+            else if (!strncmp(line, "NEWWIN", 6)) { int v = 1; sscanf(line + 6, "%d", &v); newwin_until = v ? now_ms() + 3000 : 0; if (v) launch_just_ended = 0; }
             else if (!strncmp(line, "MONO", 4)) { int v; if (sscanf(line + 4, "%d", &v) == 1 && v >= 0 && v <= 254) mono_level = v; }
             else if (!strncmp(line, "MAXDEFER", 8)) { int v; if (sscanf(line + 8, "%d", &v) == 1 && v >= 0 && v <= 10000) max_defer_ms = v; }
             else if (!strcmp(line, "STATS"))
@@ -2413,7 +2897,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             else if (!strncmp(line, "PACE", 4)) { int v; if (sscanf(line + 4, "%d", &v) == 1) pace = v != 0 && waiter_on; }
             else if (!strncmp(line, "CLEAN", 5)) {
                 int v;
-                if (sscanf(line + 5, "%d", &v) == 1 && v >= 0 && v <= 5000) { clean_ms = waiter_on ? v : 0; if (!clean_ms) cl_valid = 0; }
+                if (sscanf(line + 5, "%d", &v) == 1 && v >= 0 && v <= 5000) { clean_ms = waiter_on ? v : 0; if (!clean_active()) cl_valid = 0; }
             }
             else if (!strncmp(line, "TURNHOLD", 8)) {   /* TURNHOLD <ms>: page-turn merge window (0 = off), see turn_quiet_ms */
                 int v;
@@ -2431,11 +2915,24 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 /* SWIPE <dir> <steps>: animate the next change (one shot) with this direction (0 down, 1 up, 2 left, 3 right,
                    in the logical picture) and step count; the ANIM settings are left alone */
                 int d = -1, s = 3;
-                if (swipe_ok && !swipe_broken && sscanf(line + 5, "%d %d", &d, &s) >= 1 && d >= 0 && d <= 3) {
+                if (swipe_ok == 1 && !swipe_paused() && sscanf(line + 5, "%d %d", &d, &s) >= 1 && d >= 0 && d <= 3) {
                     once_dir = d;
                     once_steps = s < 1 ? 1 : s > MTK_MAX_SWIPE ? MTK_MAX_SWIPE : s;
                     once_until = now_ms() + 800;
                     anim_next = 1;
+                }
+            }
+            else if (line[0] == 'Y' && (line[1] == 0 || line[1] == ' ')) {
+                if (fby8_ok() && !color_active()) {
+                    page = PAGE_Y8;
+                    if (tlog) fprintf(stderr, "[%lld] epd: got %s\n", now_ms(), line);
+                    int a, b;
+                    if (sscanf(line + 1, "%d %d", &a, &b) == 2 && b > a) { if (a < ry0) ry0 = a; if (b > ry1) ry1 = b; }
+                    else rall = 1;
+                    char ym = 0;
+                    int mm = (sscanf(line + 1, " %c", &ym) == 1 && (ym == 'F' || ym == 'D' || ym == 'G' || ym == 'R'))
+                             ? (ym == 'F' ? M_FULL : ym == 'D' ? M_DU : ym == 'G' ? M_GC16 : M_REAGL) : M_AUTO;
+                    if (mm == M_FULL || mode == M_AUTO) mode = mm;
                 }
             }
             else if (sscanf(line, "P %d %c", &x, &m) >= 1) {
@@ -2496,7 +2993,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
 
         if (access(sleepf, F_OK) == 0) {   /* screensaver / boot splash: drop, but remember which page is the newest */
             if (page >= 0) last_page = page;
-            held_page = -1; cl_valid = 0; burst_dirty = 0; need_full = 1; pend_y0 = -1; qp_valid = 0; scroll_dirty = 0; scroll_frames = 0; scroll_on = 0; fr_valid = 0;
+            held_page = -1; cl_valid = 0; burst_dirty = 0; need_full = 1; pend_y0 = -1; qp_valid = 0; scroll_dirty = 0; scroll_frames = 0; scroll_on = 0; fr_valid = 0; bg_dirty = 0;
             continue;
         }
         /* last_draw_ms arms the settle merging for the frames that follow closely. It used to be set for every frame, also
@@ -2544,7 +3041,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
         if (page >= 0 || have) last_frame_ms = tframe;
         if (full || redraw || have) last_draw_ms = tframe;
         if (full) { if (page >= 0) last_page = page; held_page = -1; prev_valid = 0; cl_valid = 0; req_y0 = -1; qp_valid = 0; qp_n = 0; qp_lowq = 0; scroll_dirty = 0; scroll_raw_y8 = 0; fr_valid = 0; show_page(fbmem, last_page, M_FULL, 1, 0, 0); }
-        else if (redraw) { if (page >= 0) last_page = page; held_page = -1; prev_valid = 0; cl_valid = 0; req_y0 = -1; qp_valid = 0; qp_n = 0; qp_lowq = 0; scroll_dirty = 0; scroll_raw_y8 = 0; fr_valid = 0; show_page(fbmem, last_page, M_REAGL, 1, 0, 0); }
+        else if (redraw) { if (page >= 0) last_page = page; held_page = -1; prev_valid = 0; cl_valid = 0; req_y0 = -1; qp_valid = 0; qp_n = 0; qp_lowq = 0; scroll_dirty = 0; scroll_raw_y8 = 0; fr_valid = 0; show_page(fbmem, last_page, (g_invert || no_reagl) ? M_FULL : M_REAGL, 1, 0, 0); }
         else if (page >= 0) {
             /* a frame that arrives while a small change is held is drawn at once, whatever its size: it already waited.
                A frame that arrives while another one waits for the panel replaces it (newest picture wins) and keeps
@@ -2593,7 +3090,16 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 last_draw_ms = tframe;
                 continue;
             }
-            if (overdue) { int m2 = mode_max(held_mode, mode); held_page = -1; req_y0 = -1; pend_y0 = -1; need_full = 1; g_lead = 0; show_page(fbmem, page, m2, m2 == M_FULL, 0, 0); last_draw_ms = tframe; continue; }
+            if (overdue) {
+                int m2 = mode_max(held_mode, mode);
+                held_page = -1; req_y0 = -1; pend_y0 = -1; need_full = 1; g_lead = 0;
+                if (show_page(fbmem, page, m2, m2 == M_FULL, 0, 0) == 3) {
+                    held_page = page; held_mode = M_FULL; held_why = 3; flash_t0 = nowt2; held_until = nowt2 + flash_quiet_ms;
+                } else {
+                    last_draw_ms = tframe;
+                }
+                continue;
+            }
             if (held_page >= 0 && held_why == 5 && mode != M_FULL) {
                 /* page-slide hold: this newer picture replaces the held one, the quiet window starts again */
                 held_page = page;
@@ -2711,7 +3217,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--skip-cfa") && i + 1 < argc) skip_cfa = atoi(argv[++i]) != 0;
         else if (!strcmp(argv[i], "--color") && i + 1 < argc) { int v = atoi(argv[++i]); if (v >= 0 && v <= 2) color_mode = v; }
         else if (!strcmp(argv[i], "--anim-min") && i + 1 < argc) anim_min_pct = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--swipe") && i + 1 < argc) swipe_ok = atoi(argv[++i]) != 0;
+        else if (!strcmp(argv[i], "--swipe") && i + 1 < argc) { int v = atoi(argv[++i]); swipe_ok = v == 2 ? 2 : v != 0; }
         else if (!strcmp(argv[i], "--invert") && i + 1 < argc) g_invert = atoi(argv[++i]) != 0;
         else if (!strcmp(argv[i], "--settle-first") && i + 1 < argc) settle_first = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--scroll-du") && i + 1 < argc) burst_du_ms = atoi(argv[++i]);
@@ -2725,6 +3231,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--vw") && i + 1 < argc) VW = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--rt") && i + 1 < argc) rt_prio = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--scroll-a2") && i + 1 < argc) scroll_a2 = atoi(argv[++i]) == 1;
+        else if (!strcmp(argv[i], "--y8") && i + 1 < argc) g_y8 = atoi(argv[++i]) != 0;
         else if (na < 8) args[na++] = argv[i];
     }
     if (na < 1) { fprintf(stderr, "usage: %s run|test|file ...\n", argv[0]); return 2; }

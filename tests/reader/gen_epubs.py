@@ -202,6 +202,31 @@ def main():
         b.add('Text/x%02d.xhtml' % i, xhtml(b.title, '<h2>番外%s　后日谈</h2>\n%s' % (cnum(i), paras_html(rnd, PER // 2))))
     put(b, 320, 'ncx', ctitle(1).replace('\u3000', ' '), '番外二十 后日谈')
 
+    # p: omnibus (合订本, e.g. a novel collection): the NCX lists only the 册 (volumes), each volume's chapters restart at 第一章
+    #    in the text. The headings used to replace the whole TOC, so the volumes vanished and there was nothing to jump to volume 2.
+    b = Book('p-omnibus', '合订本测试'); pts = []
+    for v in range(1, 6):
+        vf = 'Text/v%02d.xhtml' % v
+        b.add(vf, xhtml(b.title, '<h1>第%s册</h1>' % cnum(v)))
+        for k in range(1, 9):
+            f = 'Text/v%02dc%02d.xhtml' % (v, k)
+            b.add(f, xhtml(b.title, '<h2>第%s章　%s</h2>\n%s' % (cnum(k), '风起云涌'[k % 4] + '之卷', paras_html(rnd, PER // 3))))
+        pts.append(('第%s册　合订本%d' % (cnum(v), v), vf, []))
+    b.ncx = ('toc.ncx', ncx(pts)); put(b, 45, 'headings', '第一册 合订本1', '第八章 之卷'.replace('第八章 之卷', '第八章 风之卷'))
+
+    # q: same omnibus, nested NCX (册 -> 章) with the volume page as its own spine file: the given TOC is used as is
+    b = Book('q-omnibus-nested', '合订本嵌套'); pts = []
+    for v in range(1, 6):
+        vf = 'Text/v%02d.xhtml' % v
+        b.add(vf, xhtml(b.title, '<h1>第%s册</h1>' % cnum(v)))
+        kids = []
+        for k in range(1, 9):
+            f = 'Text/v%02dc%02d.xhtml' % (v, k)
+            b.add(f, xhtml(b.title, '<h2>第%s章　%s</h2>\n%s' % (cnum(k), '风云夜雨'[k % 4] + '起', paras_html(rnd, PER // 3))))
+            kids.append(('第%s章　%s' % (cnum(k), '风云夜雨'[k % 4] + '起'), f, []))
+        pts.append(('第%s册' % cnum(v), vf, kids))
+    b.ncx = ('toc.ncx', ncx(pts)); put(b, 45, 'ncx', '第一册', '第八章 风起')
+
     # n: big book for the device: 3000 chapters, NCX + nav, ~2400 chars each
     if os.environ.get('VD_BIG'):
         b, *e = simple('n-big3000', 3000, True, True, rnd, int(os.environ['VD_BIG'])); put(b, *e)

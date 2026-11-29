@@ -59,7 +59,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
 #include <cutils/log.h>
@@ -80,6 +80,10 @@
 #define KFB_DIM  KFB_DIR "/hwc.dim"
 #define KFB_FB2  KFB_DIR "/fb2"
 #define KFB_FB2OK KFB_DIR "/fb2.ok"
+#define KFB_Y8   KFB_DIR "/y8"
+#define KFB_FBY8 KFB_DIR "/fb.y8"
+#define KFB_Y8OK KFB_DIR "/y8.ok"
+#define PAGE_Y8  3
 #define DIM_DEFAULT 51
 
 /* the default gralloc's private_handle_t (gralloc_priv.h), C view */
@@ -102,10 +106,16 @@ struct ctx {
     int w, h;
     uint8_t *fb;              /* 2 pages of RGBX */
     uint8_t *fb2;             /* page 2: /dev/kfb/fb2, ours alone (frames with a dim layer, see hwc_set) */
+    uint8_t *fby8;            /* page 3: /dev/kfb/fb.y8, 1B/px Y8 grayscale zero-copy path (non-color panels) */
     int fb2_failed;
     int fb2_ok;               /* fb2.ok: the bridge shows page 2 (checked once a second) */
+    int y8_want;              /* /dev/kfb/y8: host enabled Y8 direct path */
+    int y8_on;                /* y8_want && y8.ok && fby8 mapped */
+    int fby8_failed;
     unsigned long n_leave2;   /* frames that moved the picture from page 2 back to page 0 / 1 */
+    unsigned long n_y8;       /* overlay frames written directly as Y8 */
     size_t page_bytes;
+    size_t y8_bytes;
     int fifo;
     int last_page;            /* the page veradroid-epd was told about last */
     int ovl_since_gles;       /* an overlay frame was drawn since the last GLES frame: the pages differ */
@@ -122,7 +132,8 @@ struct ctx {
     int vsync_on;
     int onepage;              /* /dev/kfb/onepage: both framebuffer pages are page 0 (see the header) */
     unsigned long n_ovl, n_gles, n_sync, n_same;
-    uint32_t *rowbuf;         /* one composed row */
+    uint32_t *rowbuf;         /* one composed row (RGBA8888) */
+    uint8_t *y8row;           /* one composed row (Y8 grayscale) */
     long last_us, max_us;
     unsigned long long sum_us;     /* all overlay frames: average cost in the dump */
     unsigned long n_rows_direct, n_rows_blend;
@@ -150,7 +161,11 @@ static void notify(struct ctx *c, int page, int y0, int y1)
     /* the bridge only looks at the rows we name. If an announcement did not get through, the next one names no rows:
        the bridge then compares the whole page again. */
     char msg[40];
-    int n = (y1 > y0 && !c->lost) ? snprintf(msg, sizeof(msg), "P %d %d %d\n", page, y0, y1) : snprintf(msg, sizeof(msg), "P %d\n", page);
+    int n;
+    if (page == PAGE_Y8)
+        n = (y1 > y0 && !c->lost) ? snprintf(msg, sizeof(msg), "Y %d %d\n", y0, y1) : snprintf(msg, sizeof(msg), "Y\n");
+    else
+        n = (y1 > y0 && !c->lost) ? snprintf(msg, sizeof(msg), "P %d %d %d\n", page, y0, y1) : snprintf(msg, sizeof(msg), "P %d\n", page);
     if (write(c->fifo, msg, n) != n) {
         c->lost = 1;
         if (errno != EAGAIN) { close(c->fifo); c->fifo = -1; }
@@ -169,14 +184,37 @@ static int fb2_map(struct ctx *c)
     if (c->fb2_failed) return 0;
     int fd = open(KFB_FB2, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
     struct stat sb;
-    if (fd >= 0 && fchmod(fd, 0666) == 0 && fstat(fd, &sb) == 0 &&
-        ((size_t)sb.st_size >= c->page_bytes || ftruncate(fd, (off_t)c->page_bytes) == 0)) {
-        void *m = mmap(NULL, c->page_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        if (m != MAP_FAILED) c->fb2 = m;
+    if (fd >= 0) {
+        (void)fchmod(fd, 0666);
+        if (fstat(fd, &sb) == 0 &&
+            ((size_t)sb.st_size >= c->page_bytes || ftruncate(fd, (off_t)c->page_bytes) == 0)) {
+            void *m = mmap(NULL, c->page_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED) c->fb2 = m;
+        }
     }
     if (fd >= 0) close(fd);
     if (!c->fb2) { c->fb2_failed = 1; ALOGW("cannot map %s: dim frames compose into the framebuffer target", KFB_FB2); }
     return c->fb2 != NULL;
+}
+
+/* page 3: /dev/kfb/fb.y8 (1B/px Y8 grayscale shared framebuffer for non-color e-ink panels, 75% less memory/bandwidth) */
+static int fby8_map(struct ctx *c)
+{
+    if (c->fby8) return 1;
+    if (c->fby8_failed) return 0;
+    int fd = open(KFB_FBY8, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    struct stat sb;
+    if (fd >= 0) {
+        (void)fchmod(fd, 0666);
+        if (fstat(fd, &sb) == 0 &&
+            ((size_t)sb.st_size >= c->y8_bytes || ftruncate(fd, (off_t)c->y8_bytes) == 0)) {
+            void *m = mmap(NULL, c->y8_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED) c->fby8 = m;
+        }
+    }
+    if (fd >= 0) close(fd);
+    if (!c->fby8) { c->fby8_failed = 1; ALOGW("cannot map %s: falling back to RGBX path", KFB_FBY8); }
+    return c->fby8 != NULL;
 }
 
 /* a WindowManager dim layer: SurfaceFlinger (HWComposer_hwc1 setBuffer(NULL)) gives a layer without a buffer the skip flag
@@ -184,7 +222,9 @@ static int fb2_map(struct ctx *c)
    first buffer). It is black, premultiplied, its strength is planeAlpha. */
 static int is_dim(const struct ctx *c, const hwc_layer_1_t *l)
 {
-    return c->dim_cap >= 0 && !c->onepage && c->fb2_ok && !c->fb2_failed && !l->handle && (l->flags & HWC_SKIP_LAYER) &&
+    if (c->dim_cap < 0) return 0;
+    if (!c->y8_on && (c->onepage || !c->fb2_ok || c->fb2_failed)) return 0;
+    return !l->handle && (l->flags & HWC_SKIP_LAYER) &&
            l->compositionType == HWC_FRAMEBUFFER && l->blending == HWC_BLENDING_PREMULT &&
            l->displayFrame.right > l->displayFrame.left && l->displayFrame.bottom > l->displayFrame.top;
 }
@@ -241,6 +281,71 @@ static inline void row565(uint32_t *d, const uint16_t *s, int w)
         uint32_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
         r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
         d[x] = 0xff000000u | (b << 16) | (g << 8) | r;          /* bytes R, G, B, X */
+    }
+}
+
+/* RGBA/RGBX8888 (bytes R,G,B,X) -> Y8 grayscale (exact luma formula matching display/epd.c: (77*R + 151*G + 28*B) >> 8) */
+static void rgba_to_y8_row(uint8_t *dst, const uint8_t *src, int w)
+{
+    int i = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
+    for (; i + 16 <= w; i += 16, src += 64) {
+        uint8x16x4_t v = vld4q_u8(src);
+        uint16x8_t lo = vmull_u8(vget_low_u8(v.val[0]), cr), hi = vmull_u8(vget_high_u8(v.val[0]), cr);
+        lo = vmlal_u8(lo, vget_low_u8(v.val[1]), cg); hi = vmlal_u8(hi, vget_high_u8(v.val[1]), cg);
+        lo = vmlal_u8(lo, vget_low_u8(v.val[2]), cb); hi = vmlal_u8(hi, vget_high_u8(v.val[2]), cb);
+        vst1q_u8(dst + i, vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
+    }
+#endif
+    for (; i < w; i++, src += 4)
+        dst[i] = (uint8_t)((77u * src[0] + 151u * src[1] + 28u * src[2]) >> 8);
+}
+
+/* RGB565 -> Y8 grayscale directly without intermediate RGBA expansion */
+static void rgb565_to_y8_row(uint8_t *dst, const uint16_t *src, int w)
+{
+    int i = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
+    const uint16x8_t mask6 = vdupq_n_u16(0x3fu), mask5 = vdupq_n_u16(0x1fu);
+    for (; i + 8 <= w; i += 8) {
+        uint16x8_t px = vld1q_u16(src + i);
+        uint16x8_t r5 = vshrq_n_u16(px, 11);
+        uint16x8_t g6 = vandq_u16(vshrq_n_u16(px, 5), mask6);
+        uint16x8_t b5 = vandq_u16(px, mask5);
+        uint8x8_t r8 = vmovn_u16(vorrq_u16(vshlq_n_u16(r5, 3), vshrq_n_u16(r5, 2)));
+        uint8x8_t g8 = vmovn_u16(vorrq_u16(vshlq_n_u16(g6, 2), vshrq_n_u16(g6, 4)));
+        uint8x8_t b8 = vmovn_u16(vorrq_u16(vshlq_n_u16(b5, 3), vshrq_n_u16(b5, 2)));
+        uint16x8_t acc = vmull_u8(r8, cr);
+        acc = vmlal_u8(acc, g8, cg);
+        acc = vmlal_u8(acc, b8, cb);
+        vst1_u8(dst + i, vshrn_n_u16(acc, 8));
+    }
+#endif
+    for (; i < w; i++) {
+        uint32_t p = src[i];
+        uint32_t r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
+        r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
+        dst[i] = (uint8_t)((77u * r + 151u * g + 28u * b) >> 8);
+    }
+}
+
+/* Expand Y8 back to RGBX8888 when transitioning from Y8 overlay back to a rare GLES fallback frame */
+static void y8_to_rgbx_buf(uint8_t *dst, const uint8_t *src, size_t n)
+{
+    size_t i = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    uint8x16_t va = vdupq_n_u8(0xff);
+    for (; i + 16 <= n; i += 16) {
+        uint8x16_t y = vld1q_u8(src + i);
+        uint8x16x4_t out = { { y, y, y, va } };
+        vst4q_u8(dst + i * 4, out);
+    }
+#endif
+    for (; i < n; i++) {
+        uint8_t v = src[i];
+        dst[i * 4] = v; dst[i * 4 + 1] = v; dst[i * 4 + 2] = v; dst[i * 4 + 3] = 0xff;
     }
 }
 
@@ -304,7 +409,7 @@ static int row_class(const struct ctx *c, const hwc_layer_1_t *l, int stride, in
                         ((size_t)(y - l->displayFrame.top + l->sourceCropi.top) * stride + sx + l->sourceCropi.left) * 4);
     uint32_t an = 0xffffffffu, o = 0;
     int x = 0;
-#ifdef __ARM_NEON__
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
     uint32x4_t va = vdupq_n_u32(0xffffffffu), vo = vdupq_n_u32(0);
     for (; x + 16 <= w; x += 16) {
         uint32x4_t a0 = vld1q_u32(s + x), a1 = vld1q_u32(s + x + 4), a2 = vld1q_u32(s + x + 8), a3 = vld1q_u32(s + x + 12);
@@ -347,6 +452,10 @@ static int hwc_prepare(hwc_composer_device_1_t *dev, size_t n, hwc_display_conte
         if (f) { if (fscanf(f, "%d", &v) != 1) v = DIM_DEFAULT; fclose(f); }
         c->dim_cap = v < 0 ? -1 : v > 255 ? 255 : v;
         c->fb2_ok = access(KFB_FB2OK, F_OK) == 0;
+        if (c->y8_want && !c->fby8_failed) {
+            int y8ok = access(KFB_Y8OK, F_OK) == 0;
+            c->y8_on = y8ok && fby8_map(c);
+        }
     }
     size_t nl = list->numHwLayers ? list->numHwLayers - 1 : 0;      /* the last one is the framebuffer target */
     int ok = !c->force_gles && nl > 0 && nl <= 32 && c->fb;
@@ -360,15 +469,22 @@ static int hwc_prepare(hwc_composer_device_1_t *dev, size_t n, hwc_display_conte
         if (ok && is_dim(c, l)) continue;
         l->compositionType = ok ? HWC_OVERLAY : HWC_FRAMEBUFFER;
     }
-    if (!ok && c->ovl_since_gles && c->fb && !c->onepage) {
+    if (!ok && c->ovl_since_gles && c->fb) {
         /* GLES draws only what changed and takes the rest of the frame from its previous buffer: both pages must hold
-           the picture that is on screen now (both of them when that is page 2) */
-        if (c->last_page == 2 && c->fb2) {
-            memcpy(c->fb, c->fb2, c->page_bytes);
-            memcpy(c->fb + c->page_bytes, c->fb2, c->page_bytes);
-        } else memcpy(c->fb + (size_t)(c->last_page ^ 1) * c->page_bytes, c->fb + (size_t)(c->last_page & 1) * c->page_bytes, c->page_bytes);
-        c->ovl_since_gles = 0;
-        c->n_sync++;
+           the picture that is on screen now (expanded from fb.y8 when coming from Y8 overlay, or copied from page 2) */
+        if (c->last_page == PAGE_Y8 && c->fby8) {
+            y8_to_rgbx_buf(c->fb, c->fby8, c->y8_bytes);
+            if (!c->onepage) memcpy(c->fb + c->page_bytes, c->fb, c->page_bytes);
+            c->ovl_since_gles = 0;
+            c->n_sync++;
+        } else if (!c->onepage) {
+            if (c->last_page == 2 && c->fb2) {
+                memcpy(c->fb, c->fb2, c->page_bytes);
+                memcpy(c->fb + c->page_bytes, c->fb2, c->page_bytes);
+            } else memcpy(c->fb + (size_t)(c->last_page ^ 1) * c->page_bytes, c->fb + (size_t)(c->last_page & 1) * c->page_bytes, c->page_bytes);
+            c->ovl_since_gles = 0;
+            c->n_sync++;
+        }
     }
     c->overlay = ok;
     return 0;
@@ -394,12 +510,91 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
         size_t first = 0;
         for (size_t i = nl; i-- > 0;)
             if (covers_all(c, &list->hwLayers[i])) { first = i; break; }
-        int st[32], bp[32], ndim = 0, whole = 0;
+        int st[32], bp[32], vis_y0[32], vis_y1[32], ndim = 0, whole = 0;
         size_t top = nl > 32 ? 32 : nl;       /* prepare() refused more than 32 layers */
         for (size_t i = first; i < top; i++) {
+            const hwc_layer_1_t *l = &list->hwLayers[i];
             st[i] = 0; bp[i] = 4;
-            if (!layer_ok2(c, &list->hwLayers[i], &st[i], &bp[i])) st[i] = 0;
-            else if (bp[i] == 0) ndim++;
+            vis_y0[i] = l->displayFrame.top;
+            vis_y1[i] = l->displayFrame.bottom;
+            if (!layer_ok2(c, l, &st[i], &bp[i])) st[i] = 0;
+            else {
+                if (bp[i] == 0) ndim++;
+                if (l->visibleRegionScreen.numRects > 0 && l->visibleRegionScreen.rects) {
+                    int ry0 = c->h, ry1 = 0;
+                    for (size_t r = 0; r < l->visibleRegionScreen.numRects; r++) {
+                        int rt = l->visibleRegionScreen.rects[r].top;
+                        int rb_ = l->visibleRegionScreen.rects[r].bottom;
+                        if (rt < ry0) ry0 = rt;
+                        if (rb_ > ry1) ry1 = rb_;
+                    }
+                    if (ry0 > vis_y0[i]) vis_y0[i] = ry0;
+                    if (ry1 < vis_y1[i]) vis_y1[i] = ry1;
+                }
+            }
+        }
+        if (c->y8_on && c->fby8 && c->y8row) {
+            /* Y8 zero-copy direct path: compose/convert directly into 1B/px /dev/kfb/fb.y8 (page 3).
+               SurfaceFlinger's GLES never touches fb.y8, so dim frames go here too without allocating 8MB fb2. */
+            page = PAGE_Y8;
+            dst = c->fby8;
+            whole = c->last_page != PAGE_Y8;
+            if (ndim) c->n_dim++;
+            int y0 = -1, y1 = 0;
+            const size_t rb4 = (size_t)c->w * 4;
+            const size_t rby = (size_t)c->w;
+            for (int y = 0; y < c->h; y++) {
+                int base = -1, nvis = 0;
+                unsigned char vis[32];
+                for (size_t i = top; i-- > first;) {
+                    const hwc_layer_1_t *l = &list->hwLayers[i];
+                    if (!st[i] || y < vis_y0[i] || y >= vis_y1[i]) continue;
+                    if (bp[i] == 0) { vis[nvis++] = (unsigned char)i; continue; }
+                    int fullw = l->displayFrame.left <= 0 && l->displayFrame.right >= c->w;
+                    if (bp[i] != 4 || l->blending == HWC_BLENDING_NONE) {
+                        if (fullw) { base = (int)i; break; }
+                        vis[nvis++] = (unsigned char)i; continue;
+                    }
+                    int k = row_class(c, l, st[i], y);
+                    if (k == 0) continue;
+                    if (k == 2 && fullw) { base = (int)i; break; }
+                    vis[nvis++] = (unsigned char)i;
+                }
+                if (base >= 0 && nvis == 0 && list->hwLayers[base].displayFrame.left <= 0) {
+                    const hwc_layer_1_t *l = &list->hwLayers[base];
+                    const struct vd_handle *h = (const struct vd_handle *)l->handle;
+                    size_t sy = (size_t)(y - l->displayFrame.top + l->sourceCropi.top);
+                    size_t sx = (size_t)(l->sourceCropi.left - l->displayFrame.left);
+                    if (bp[base] == 4) {
+                        const uint8_t *src = (const uint8_t *)(uintptr_t)h->base + (sy * st[base] + sx) * 4;
+                        rgba_to_y8_row(c->y8row, src, c->w);
+                    } else {
+                        const uint16_t *src = (const uint16_t *)((const uint8_t *)(uintptr_t)h->base + (sy * st[base] + sx) * 2);
+                        rgb565_to_y8_row(c->y8row, src, c->w);
+                    }
+                    c->n_rows_direct++;
+                } else {
+                    if (base >= 0) row_layer(c, c->rowbuf, &list->hwLayers[base], st[base], bp[base], y);
+                    else memset(c->rowbuf, 0, rb4);
+                    for (int j = nvis; j-- > 0;)
+                        row_layer(c, c->rowbuf, &list->hwLayers[vis[j]], st[vis[j]], bp[vis[j]], y);
+                    rgba_to_y8_row(c->y8row, (const uint8_t *)c->rowbuf, c->w);
+                    c->n_rows_blend++;
+                }
+                uint8_t *d = dst + (size_t)y * rby;
+                if (memcmp(d, c->y8row, rby)) {
+                    memcpy(d, c->y8row, rby);
+                    if (y0 < 0) y0 = y;
+                    y1 = y + 1;
+                }
+            }
+            if (whole) { notify(c, PAGE_Y8, 0, 0); c->ovl_since_gles = 1; c->n_ovl++; c->n_y8++; }
+            else if (y0 >= 0) { notify(c, PAGE_Y8, y0, y1); c->ovl_since_gles = 1; c->n_ovl++; c->n_y8++; }
+            else c->n_same++;
+            c->last_us = (long)((now_ns() - t0) / 1000);
+            c->sum_us += (unsigned long long)c->last_us;
+            if (c->last_us > c->max_us) c->max_us = c->last_us;
+            return 0;
         }
         if (ndim) {
             /* SurfaceFlinger draws the dim layer with GLES into the framebuffer target (HWComposer_hwc1 resets skip layers to
@@ -421,7 +616,7 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
                 }
             }
             c->n_dim++;
-        } else if (page == 2) {
+        } else if (page == 2 || page == PAGE_Y8) {
             /* the dialog is gone: back to the framebuffer pages at once. Page 2 is only for frames with a dim layer; a
                picture that stays there depends on the bridge reading page 2 for every later frame as well. The page we
                go to holds an old picture, so all of it is announced. */
@@ -537,11 +732,11 @@ static void hwc_register_procs(hwc_composer_device_1_t *dev, hwc_procs_t const *
 static void hwc_dump(hwc_composer_device_1_t *dev, char *buf, int len)
 {
     struct ctx *c = (struct ctx *)dev;
-    snprintf(buf, len, "hwc_kindle: %dx%d %ld Hz, frames written here %lu + unchanged %lu (last %ld us, max %ld us, avg %ld us), rows direct %lu blended %lu, GLES frames %lu, page syncs %lu, dim frames %lu (cap %d, page 2 %s, left page 2 %lu), force_gles=%d onepage=%d\n",
+    snprintf(buf, len, "hwc_kindle: %dx%d %ld Hz, frames written here %lu + unchanged %lu (last %ld us, max %ld us, avg %ld us), rows direct %lu blended %lu, GLES frames %lu, page syncs %lu, dim frames %lu (cap %d, page 2 %s, left page 2 %lu), force_gles=%d onepage=%d y8=%d (frames %lu)\n",
              c->w, c->h, 1000000000L / c->period_ns, c->n_ovl, c->n_same, c->last_us, c->max_us,
              (c->n_ovl + c->n_same) ? (long)(c->sum_us / (c->n_ovl + c->n_same)) : 0L, c->n_rows_direct, c->n_rows_blend,
              c->n_gles, c->n_sync, c->n_dim, c->dim_cap, c->fb2_ok ? (c->fb2_failed ? "failed" : "yes") : "no bridge", c->n_leave2,
-             c->force_gles, c->onepage);
+             c->force_gles, c->onepage, c->y8_on, c->n_y8);
 }
 
 static int hwc_get_configs(hwc_composer_device_1_t *dev, int disp, uint32_t *configs, size_t *num)
@@ -592,6 +787,7 @@ static int hwc_open(const struct hw_module_t *module, const char *name, struct h
     if (hz < 10 || hz > 60) hz = 30;
     c->period_ns = 1000000000L / hz;
     c->page_bytes = (size_t)c->w * c->h * 4;
+    c->y8_bytes = (size_t)c->w * c->h;
     int fd = open(KFB_FILE, O_RDWR | O_CLOEXEC);
     if (fd < 0) { free(c); return -errno; }
     struct stat sb;
@@ -602,9 +798,12 @@ static int hwc_open(const struct hw_module_t *module, const char *name, struct h
     c->fifo = -1;
     c->page_noted = -1;
     c->onepage = access(KFB_ONEPAGE, F_OK) == 0;
+    c->y8_want = access(KFB_Y8, F_OK) == 0;
     c->dim_cap = DIM_DEFAULT;
     c->rowbuf = malloc((size_t)c->w * 4);
-    if (!c->rowbuf) { munmap(c->fb, c->page_bytes * 2); free(c); return -ENOMEM; }
+    c->y8row = malloc((size_t)c->w);
+    if (!c->rowbuf || !c->y8row) { free(c->rowbuf); free(c->y8row); munmap(c->fb, c->page_bytes * 2); free(c); return -ENOMEM; }
+    if (c->y8_want && access(KFB_Y8OK, F_OK) == 0) c->y8_on = fby8_map(c);
     pthread_mutex_init(&c->lock, NULL);
     pthread_cond_init(&c->cond, NULL);
     c->dev.common.tag = HARDWARE_DEVICE_TAG;
@@ -621,7 +820,7 @@ static int hwc_open(const struct hw_module_t *module, const char *name, struct h
     c->dev.getDisplayConfigs = hwc_get_configs;
     c->dev.getDisplayAttributes = hwc_get_attributes;
     pthread_create(&c->vthread, NULL, vsync_thread, c);
-    ALOGI("virtual e-ink composer: %dx%d, %d Hz%s", c->w, c->h, hz, c->onepage ? ", one page" : "");
+    ALOGI("virtual e-ink composer: %dx%d, %d Hz%s%s", c->w, c->h, hz, c->onepage ? ", one page" : "", c->y8_want ? (c->y8_on ? ", y8" : ", y8(wait)") : "");
     *device = &c->dev.common;
     return 0;
 }

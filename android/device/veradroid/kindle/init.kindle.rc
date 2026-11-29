@@ -37,7 +37,7 @@ on boot
     mkdir /storage/self 0755 root root
     symlink /data/media/0 /storage/self/primary
     # host <-> system control channel (see boot/lib/container.sh)
-    chmod 0777 /dev/kfb
+    chmod 0755 /dev/kfb
 
 on post-fs-data
     # no vold and no fstab: init never decides "not encrypted" by itself, so do it here. This starts the main and late_start

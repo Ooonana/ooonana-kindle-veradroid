@@ -285,6 +285,30 @@ final class Cleaner {
         return avail >= 0 ? avail : (free + buffers + cached) / 1024;
     }
 
+    /**
+     * 当前前台正在使用的第三方应用包名；若当前前台是 VeraHome（桌面等）则返回 null。
+     * 仅跳过拥有独立任务的覆盖页（PanelActivity / SettingsActivity / SwitcherActivity），
+     * 遇到 HomeActivity 或本包其他页面即视为当前在桌面/本应用内，不再下探到已退至后台的第三方任务。
+     */
+    @SuppressWarnings("deprecation")
+    static String foregroundApp(Context c) {
+        try {
+            ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(4);
+            if (tasks == null) return null;
+            String self = c.getPackageName();
+            for (ActivityManager.RunningTaskInfo t : tasks) {
+                if (t.topActivity == null) continue;
+                String pkg = t.topActivity.getPackageName();
+                if (!pkg.equals(self)) return pkg;
+                String cls = t.topActivity.getClassName();
+                if (cls != null && (cls.endsWith(".PanelActivity") || cls.endsWith(".SettingsActivity") || cls.endsWith(".SwitcherActivity"))) continue;
+                return null;
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
     /** The app the user was in before opening the panel (the task under the panel). */
     @SuppressWarnings("deprecation")
     static String previousApp(Context c) {

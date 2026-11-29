@@ -26,6 +26,7 @@ W=$T/w; X=$T/x; SYS=$T/sys; VD_TEST_PSY=$T/psy; PATH=$T/bin:\$PATH
 t() { echo "\$*" >> $T/w/log; }
 do_exit() { echo do_exit >> $T/w/calls; }; do_stop() { echo do_stop >> $T/w/calls; }
 settings_load() { :; }; settings_publish() { echo publish >> $T/w/calls; }
+eval "\$(awk '/^vd_conf_set\\(\\)/,/^}/' $H/boot/lib/common.sh)"   # the real settings.conf writer (common.sh is always loaded before usb.sh on the device)
 . $H/boot/lib/usb.sh
 case "\$1" in
 online) usb_online && echo yes || echo no ;;

@@ -19,3 +19,5 @@ PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.dex2oat-threads=1 \
     dalvik.vm.image-dex2oat-threads=1 \
     ro.vd.ram=512
+
+$(call inherit-product, device/veradroid/kindle/swiftshader.mk)

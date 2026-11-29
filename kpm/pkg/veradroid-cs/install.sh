@@ -5,7 +5,29 @@ trap '' PIPE
 export VD_MODEL=cs
 export VD_EXPERIMENTAL=1
 BASE="${VD_BASE:-https://veradroid.wenjin.jp}"
-[ -f /mnt/base-us/veradroid/network.conf ] && . /mnt/base-us/veradroid/network.conf
+load_network_conf() {
+    [ -f "$1" ] || return 0
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line=$(printf '%s' "$_line" | tr -d '\r')
+        case "$_line" in ''|'#'*) continue ;; *=*) ;; *) continue ;; esac
+        _k=${_line%%=*}; _v=${_line#*=}
+        _k=${_k#export }
+        while :; do case "$_k" in ' '*|'	'*) _k=${_k#?} ;; *) break ;; esac; done
+        while :; do case "$_k" in *' '|*'	') _k=${_k%?} ;; *) break ;; esac; done
+        case "$_k" in VD_PROXY|VD_IP|VD_DNS|VD_DIRECT) ;; *) continue ;; esac
+        while :; do case "$_v" in ' '*|'	'*) _v=${_v#?} ;; *) break ;; esac; done
+        while :; do case "$_v" in *' '|*'	') _v=${_v%?} ;; *) break ;; esac; done
+        case "$_v" in \"*\") _v=${_v#\"}; _v=${_v%\"} ;; \'*\') _v=${_v#\'}; _v=${_v%\'} ;; esac
+        case "$_v" in *[\;\|\&\$\`\(\)\<\>\\\"\'\ \	]*) continue ;; esac
+        case "$_k" in
+            VD_PROXY)  VD_PROXY=$_v ;;
+            VD_IP)     VD_IP=$_v ;;
+            VD_DNS)    VD_DNS=$_v ;;
+            VD_DIRECT) VD_DIRECT=$_v ;;
+        esac
+    done < "$1"
+}
+load_network_conf /mnt/base-us/veradroid/network.conf
 CURL_OPTS=
 [ -n "${VD_PROXY:-}" ] && CURL_OPTS="$CURL_OPTS -x $VD_PROXY"
 [ -n "${VD_IP:-}" ] && CURL_OPTS="$CURL_OPTS --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"

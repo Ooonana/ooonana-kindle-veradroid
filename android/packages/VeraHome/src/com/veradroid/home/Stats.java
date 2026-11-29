@@ -259,16 +259,30 @@ final class Stats {
 
     // ------------------------------------------------------------------ battery
 
-    static void sampleBattery(Context c) {
-        int pct = -1; boolean charging = false;
+    private static int[] readBattery(Context c) {
+        int pct = -1; int charging = 0;
         try {
             BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
             if (bm != null) {
-                pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                charging = bm.isCharging();
+                int raw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                if (raw >= 0 && raw <= 100) pct = raw;
+                charging = bm.isCharging() ? 1 : 0;
             }
         } catch (Throwable ignored) { }
-        sampleBattery(c, pct, charging);
+        if (pct < 0) {
+            try {
+                Map<String, String> st = HostLink.status(c);
+                int hp = HostLink.num(st, "battery", -1);
+                if (hp >= 0 && hp <= 100) pct = hp;
+                if ("1".equals(st.get("charging"))) charging = 1;
+            } catch (Throwable ignored) { }
+        }
+        return new int[] { pct, charging };
+    }
+
+    static void sampleBattery(Context c) {
+        int[] b = readBattery(c);
+        sampleBattery(c, b[0], b[1] == 1);
     }
 
     static void sampleBattery(Context c, int pct, boolean charging) {
@@ -279,10 +293,11 @@ final class Stats {
         long now = System.currentTimeMillis();
         int start = sp.getInt("batt." + d + ".start", -1);
         long startTs = sp.getLong("batt." + d + ".startTs", 0);
+        int prevLast = sp.getInt("batt." + d + ".last", -1);
         if (charging) {
             start = -1;
             startTs = 0;
-        } else if (start < 0 || pct > start) {
+        } else if (start < 0 || pct > start || (prevLast >= 0 && pct > prevLast + 1)) {
             start = pct;
             startTs = now;
         }
@@ -296,15 +311,8 @@ final class Stats {
     }
 
     static String[] batteryLines(Context c) {
-        int pct = -1; boolean charging = false;
-        try {
-            BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
-            if (bm != null) {
-                pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                charging = bm.isCharging();
-            }
-        } catch (Throwable ignored) { }
-        if (pct > 100) pct = 100;
+        int[] b = readBattery(c);
+        int pct = b[0]; boolean charging = b[1] == 1;
         sampleBattery(c, pct, charging);
         SharedPreferences sp = p(c);
         String d = day();

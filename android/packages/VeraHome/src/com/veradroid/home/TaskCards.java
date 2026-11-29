@@ -199,7 +199,14 @@ final class TaskCards {
         }
 
         private final Runnable redraw = new Runnable() { @Override public void run() { pending = false; refresh(); } };
-        private final Runnable tick = new Runnable() { @Override public void run() { if (attached) { tickElapsed(); h.postDelayed(this, 5000); } } };
+        private final Runnable expire = new Runnable() { @Override public void run() { if (attached) refresh(); } };
+        private final Runnable tick = new Runnable() { @Override public void run() {
+            if (!attached) return;
+            tickElapsed();
+            if (attached && getVisibility() == VISIBLE && active(m.get("state")) && showElapsed()) {
+                h.postDelayed(this, 5000);
+            }
+        } };
 
         /** 最多 2 秒画一次：文件一秒写一次（下载时），墨水屏不跟着每秒刷。 */
         void schedule() {
@@ -209,13 +216,38 @@ final class TaskCards {
             else { pending = true; h.postDelayed(redraw, wait); }
         }
 
+        /** 是否需要每 5 秒刷新“已用时间”；无已用时间显示的卡片（如 Compile）返回 false，避免墨水屏无效刷新。 */
+        boolean showElapsed() { return true; }
+
+        /** 活跃状态最长保留秒数（与 bind() 中 age 上限一致）；-1 表示无上限。 */
+        long activeMaxAgeSec() { return -1; }
+
         void refresh() {
             lastDraw = System.currentTimeMillis();
             m = read(file);
             bind(m);
             h.removeCallbacks(tick);
-            if (attached && getVisibility() == VISIBLE && active(m.get("state"))) h.postDelayed(tick, 5000);
+            h.removeCallbacks(expire);
+            if (attached && getVisibility() == VISIBLE) {
+                if (active(m.get("state"))) {
+                    if (showElapsed()) {
+                        h.postDelayed(tick, 5000);
+                    } else {
+                        long maxAge = activeMaxAgeSec();
+                        if (maxAge > 0) {
+                            long left = maxAge - (now() - num(m, "time", now()));
+                            h.postDelayed(expire, Math.max(1000L, (left + 1) * 1000L));
+                        }
+                    }
+                } else {
+                    long left = expiresInSec(m);
+                    if (left >= 0) h.postDelayed(expire, Math.max(1000L, (left + 1) * 1000L));
+                }
+            }
         }
+
+        /** 完成/错误卡还有多少秒过期自动收起；-1 表示无自动过期。 */
+        long expiresInSec(Map<String, String> m) { return -1; }
 
         /** 已用时间：宿主上次写的 elapsed（或 start）加上写完到现在的秒数。 */
         long elapsedNow(Map<String, String> m) {
@@ -226,9 +258,16 @@ final class TaskCards {
         }
 
         void tickElapsed() {
-            long e = elapsedNow(m);
-            set(elapsed, e >= 0 ? "已用 " + mmss(e) : "");
             long age = now() - num(m, "time", now());
+            long maxAge = activeMaxAgeSec();
+            if (maxAge > 0 && age >= maxAge) {
+                refresh();
+                return;
+            }
+            if (showElapsed()) {
+                long e = elapsedNow(m);
+                set(elapsed, e >= 0 ? "已用 " + mmss(e) : "");
+            }
             if (age > 90 && active(m.get("state"))) set(l2, staleText(age));
         }
 
@@ -244,13 +283,17 @@ final class TaskCards {
     /** 系统更新（关于页的整张卡片；compact = 我的 页里的小卡片）。 */
     static final class Update extends Base {
         final boolean compact;
-        Update(Context c, boolean compact) { super(c, UPDATE, 20, compact); this.compact = compact; setVisibility(GONE); }
+        final long minTimeSec;
+        Update(Context c, boolean compact) { this(c, compact, 0L); }
+        Update(Context c, boolean compact, long minTimeSec) { super(c, UPDATE, 20, compact); this.compact = compact; this.minTimeSec = minTimeSec; setVisibility(GONE); }
 
         @Override void bind(Map<String, String> m) {
             String state = m.get("state");
-            long age = now() - num(m, "time", 0);
+            long ts = num(m, "time", 0);
+            long age = now() - ts;
             boolean act = active(state) && age < 3600;
-            boolean recent = ("done".equals(state) || "error".equals(state)) && age < (compact ? 600 : 1800);
+            boolean recent = ("done".equals(state) || "error".equals(state)) && age < (compact ? 600 : 1800)
+                && (minTimeSec <= 0 || ts >= minTimeSec);
             showIf(act || recent);
             if (!(act || recent)) return;
             String mode = m.get("mode");
@@ -277,6 +320,15 @@ final class TaskCards {
             long e = elapsedNow(m);
             set(elapsed, act && e >= 0 ? "已用 " + mmss(e) : "");
         }
+
+        @Override long activeMaxAgeSec() { return 3600; }
+
+        @Override long expiresInSec(Map<String, String> m) {
+            String state = m.get("state");
+            if (!"done".equals(state) && !"error".equals(state)) return -1;
+            long left = (compact ? 600 : 1800) - (now() - num(m, "time", 0));
+            return Math.max(0, left);
+        }
     }
 
     /** 安装 APK：正在装哪个、已用多久；装完 / 失败留 10 分钟。 */
@@ -302,6 +354,15 @@ final class TaskCards {
             set(steps, "");
         }
         @Override String staleText(long age) { return ""; }
+
+        @Override long activeMaxAgeSec() { return 1800; }
+
+        @Override long expiresInSec(Map<String, String> m) {
+            String state = m.get("state");
+            if (!"done".equals(state) && !"error".equals(state)) return -1;
+            long left = 600 - (now() - num(m, "time", 0));
+            return Math.max(0, left);
+        }
     }
 
     /** 后台优化应用（compile.sh）：第几个 / 一共几个、应用名。 */
@@ -338,6 +399,7 @@ final class TaskCards {
             set(steps, "");
             set(elapsed, "");
         }
+        @Override boolean showElapsed() { return false; }
         @Override String staleText(long age) { return ""; }
         static String label(Context c, String pkg) {
             if (pkg == null) return "";

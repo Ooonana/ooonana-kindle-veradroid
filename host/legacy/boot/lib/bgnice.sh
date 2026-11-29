@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 后台应用降优先级（BG_NICE，docs/legacy-perf.md）。
 # Android 平时把后台应用放进 cpu cgroup 的 bg_non_interactive（cpu.shares 52，前台 1024：后台最多分到约 5 %），
 # 文石的老固件（i.MX6 + 512 MB）也是这么配的。老机型的 3.0 / 4.1 内核没有 CONFIG_CGROUP_SCHED（模拟器 /proc/cgroups：
@@ -7,7 +8,35 @@
 # 上一个应用、桌面不在前台时、缓存进程）的，所有线程 nice 设成 BG_NICE（10：CFS 权重 110 对 1024，约 1/10）；
 # 回到前台 / 可见（adj 变小）时每个线程放回原来的 nice（记在 $W/bgnice/<pid>）。看门狗每 20 秒一次、前台一换就一次。
 # 前台（0）、可见（100）、可感知（200，输入法）、备份（300）、重量级（400）不动。BG_NICE=0 关掉（并全部放回）。
+# 锁：看门狗每 20 秒一次，cmd.sh 前台一换又起一个（后台子 shell，sleep 2 之后）。两个同时跑会互相覆盖 $W/bgnice/<pid> 的记录
+# （一个记下的“原来的 nice”其实是另一个刚降的 10），放回时就回不到原值。mkdir 锁 + 持有者 pid；持有者没了算过期。
+# 用 /proc/self/stat 拿真正的 pid：后台子 shell 里 $$ 还是父 shell 的。
+bgnice_lock() { # 最多等几秒（0 = 拿不到就算了）
+    { read -r bl_me _ < /proc/self/stat; } 2>/dev/null || bl_me=$$
+    bl_i=0; bl_s=0
+    while ! mkdir $W/bgnice.lock 2>/dev/null; do
+        bl_o=$(cat $W/bgnice.lock/pid 2>/dev/null)
+        bl_stale=
+        if [ -n "$bl_o" ]; then kill -0 "$bl_o" 2>/dev/null || bl_stale=1   # 持有者已经没了
+        # 没写 pid（刚 mkdir 就被杀）：超过一分钟算过期
+        elif [ -n "$(find $W/bgnice.lock -maxdepth 0 -mmin +1 2>/dev/null)" ]; then bl_stale=1; fi
+        if [ -n "$bl_stale" ] && [ "$bl_s" -lt 3 ]; then bl_s=$((bl_s + 1)); rm -rf $W/bgnice.lock; continue; fi
+        [ "$bl_i" -lt "${1:-0}" ] || return 1
+        bl_i=$((bl_i + 1)); sleep 1
+    done
+    echo "$bl_me" > $W/bgnice.lock/pid
+}
+bgnice_unlock() { rm -rf $W/bgnice.lock; }
 bgnice_tick() {
+    _vmp=$(cat "$W/vdmemd.pid" 2>/dev/null)
+    [ -n "$_vmp" ] && kill -0 "$_vmp" 2>/dev/null && return 0
+    mkdir -p $W 2>/dev/null
+    bgnice_lock 0 || return 0     # 另一个正在做：这一轮交给它
+    bgnice_run; br_rc=$?
+    bgnice_unlock
+    return $br_rc
+}
+bgnice_run() {
     bn=${BG_NICE:-10}; ba=${BG_NICE_ADJ:-500}
     case "$bn" in ''|*[!0-9]*) bn=0 ;; esac
     case "$ba" in ''|*[!0-9]*) ba=500 ;; esac
@@ -75,4 +104,9 @@ bgnice_tick() {
     return 0
 }
 # 停止 / 冻结前：全部放回（BG_NICE=0 的那一次 tick）
-bgnice_restore() { BG_NICE=0 bgnice_tick; rm -rf $W/bgnice $W/bgnice.val; }
+# 停止 / 冻结时一定要放回：等正在跑的那一轮最多 15 秒，等不到也照样放回（反正要停了）
+bgnice_restore() {
+    bgnice_lock 15 || t "bgnice: another run still holds the lock after 15 s, restoring anyway" 2>/dev/null
+    BG_NICE=0 bgnice_run; rm -rf $W/bgnice $W/bgnice.val
+    bgnice_unlock
+}

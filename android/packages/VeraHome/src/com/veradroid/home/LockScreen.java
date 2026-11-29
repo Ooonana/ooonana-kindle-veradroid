@@ -32,7 +32,9 @@ import javax.crypto.spec.PBEKeySpec;
  * 存在哪：VeraHome 自己的私有目录（设备加密区，/data/user_de/0/com.veradroid.home/shared_prefs/lock.xml），
  * 只存随机盐和 PBKDF2-SHA1（20000 轮）的结果，不存密码本身。别的应用读不到；/sdcard/.vdhome 里的偏好别的应用能读，所以不放那里。
  *
- * 输错：连续错 5 次，30 秒内不让再输（时间存在文件里，重启 Android 也不清零）；之后每再错 5 次又等 30 秒。
+ * 输错：连续错 5 次，30 秒内不让再输；之后每再错一次等待时间翻倍（60 秒、2 分钟、4 分钟……），最多 1 小时，直到输对才清零。
+ * 次数和到期时间存在文件里（重启 Android、桌面进程被杀都不清零）。以前每错 5 次只等 30 秒：4 位密码约 17 小时就能试完；
+ * 现在试完一万个要一年以上。
  *
  * 忘了：没有账号可以找回。插 USB，在 Kindle 存储的 veradroid 文件夹里放一个名为 reset-pin.txt 的文件（内容随意），
  * 再打开 VeraDroid（或从屏保醒来）：宿主（lib/lock.sh）删掉这个文件并写 ctl/lock.reset，这里清掉密码。
@@ -43,7 +45,14 @@ final class LockScreen {
     static final int MIN = 4, MAX = 6;
     private static final int ITER = 20000;
     private static final int TRIES = 5;
-    private static final long WAIT_MS = 30000;
+    private static final long WAIT_MS = 30000, WAIT_MAX_MS = 3600000;
+
+    /** 第 f 次连续输错以后要等多久：不到 5 次不等；第 5 次 30 秒，之后每多错一次翻倍，最多 1 小时。 */
+    static long lockoutMs(int f) {
+        if (f < TRIES) return 0;
+        int k = Math.min(f - TRIES, 7);   // 30 s << 7 = 64 min，已经超过上限
+        return Math.min(WAIT_MS << k, WAIT_MAX_MS);
+    }
 
     private static View view;
     private static final Handler H = new Handler(Looper.getMainLooper());
@@ -76,7 +85,7 @@ final class LockScreen {
 
     static boolean valid(String pin) { return pin != null && pin.length() >= MIN && pin.length() <= MAX && pin.matches("[0-9]+"); }
 
-    /** 对就把错误次数清零；错就记一次（满 5 次开始等 30 秒）。在等待中一律算错，不去比对。 */
+    /** 对就把错误次数清零；错就记一次（满 5 次开始等，越错等得越久，见 lockoutMs）。在等待中一律算错，不去比对。 */
     static boolean check(Context c, String pin) {
         SharedPreferences p = prefs(c);
         if (waitMs(c) > 0) return false;
@@ -92,7 +101,8 @@ final class LockScreen {
         }
         int f = p.getInt("fails", 0) + 1;
         SharedPreferences.Editor e = p.edit().putInt("fails", f);
-        if (f % TRIES == 0) e.putLong("until", System.currentTimeMillis() + WAIT_MS);
+        long w = lockoutMs(f);
+        if (w > 0) e.putLong("until", System.currentTimeMillis() + w);
         e.commit();
         return false;
     }
@@ -123,14 +133,26 @@ final class LockScreen {
 
     static int fails(Context c) { return prefs(c).getInt("fails", 0); }
 
-    /** 还要等多久（毫秒）。时钟被往回拨时最多也只等 30 秒。 */
+    /** 还要等多久（毫秒）。时钟被往回拨时最多也只等这一档的时长。 */
     static long waitMs(Context c) {
-        long until = prefs(c).getLong("until", 0), now = System.currentTimeMillis();
+        SharedPreferences p = prefs(c);
+        long until = p.getLong("until", 0), now = System.currentTimeMillis();
         if (until <= now) return 0;
-        return Math.min(until - now, WAIT_MS);
+        return Math.min(until - now, Math.max(WAIT_MS, lockoutMs(p.getInt("fails", 0))));
+    }
+
+    /** “30 秒” / “4 分钟” / “1 小时” */
+    static String waitText(long ms) {
+        long s = (ms + 999) / 1000;
+        if (s < 60) return s + " 秒";
+        long m = (s + 59) / 60;
+        return m < 60 ? m + " 分钟" : "1 小时";
     }
 
     static boolean showing() { return view != null; }
+
+    /** 设了密码、而且现在锁着（锁屏盖着，或本次开机还没输对过）。管理网页（Transfer）锁着时只答状态。 */
+    static boolean locked(Context c) { return enabled(c) && (showing() || !isUnlocked(c)); }
 
     private static String hash(String pin, byte[] salt) {
         try {
@@ -158,7 +180,9 @@ final class LockScreen {
 
     private static byte[] unhex(String s) {
         byte[] b = new byte[s.length() / 2];
-        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        try {
+            for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        } catch (NumberFormatException e) { return new byte[0]; }   // a damaged lock.xml must fail the PIN check, not crash the keypad
         return b;
     }
 
@@ -240,12 +264,12 @@ final class LockScreen {
                 long w = waitMs(c);
                 H.removeCallbacks(render[0]);
                 if (w > 0) {
-                    msg.setText("已连续输错 " + fails(c) + " 次，请 " + ((w + 999) / 1000) + " 秒后再试");
+                    msg.setText("已连续输错 " + fails(c) + " 次，请 " + waitText(w) + "后再试");
                     // 不倒计时（墨水屏上每秒刷一次不值得）：到点只改一次字
                     H.postDelayed(render[0], w + 100);
                 } else {
                     int f = fails(c);
-                    msg.setText(f > 0 ? "密码不对（已错 " + f + " 次，连续错 " + TRIES + " 次要等 30 秒）" : "忘了密码：见“设置 - 设备与更新 - 锁屏密码”里的说明");
+                    msg.setText(f > 0 ? "密码不对（已错 " + f + " 次，连续错 " + TRIES + " 次起要等，越错等得越久）" : "忘了密码：见“设置 - 设备与更新 - 锁屏密码”里的说明");
                 }
             }
         };

@@ -36,6 +36,8 @@ public class HostService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        appCtx = getApplicationContext();
+        HostLink.init(this);
         observer = new CtlWatch.Listener() {
             @Override public void onCtl(final String path) {
                 if (path == null) return;
@@ -259,11 +261,17 @@ public class HostService extends Service {
         }
     }
 
+    private static Context appCtx;
+
     private static void deleteCtl(File f) {
         if (f == null) return;
         if (f.delete() || !f.exists()) return;
         String name = f.getName();
         if (name != null && name.length() > 0 && name.indexOf('/') < 0 && !name.equals(".") && !name.equals("..")) {
+            // 锁屏请求 / 密码重置 / USB 询问：宿主只认经 VeraHome 私有目录来的确认（cmd.sh ctl_ack），FIFO 来的不删
+            if (name.equals("act.lock") || name.equals("lock.reset") || name.equals("usb.ask")) {
+                if (HostReq.fire(appCtx, "ctlack", name)) return;
+            }
             HostLink.cmd("ctlack " + name);
         }
     }
@@ -393,7 +401,9 @@ public class HostService extends Service {
      * 屏幕上再弹一个框，用户点“知道了”才消失。现在只有一种：apps 文件夹里的 APK 装不上（afterboot.sh 的 apk_failed）。
      */
     private int noticeId = 7100;
-    private android.app.Dialog noticeDialog;
+    private static android.app.Dialog noticeDialog;
+    /** 提示框开着（UiMode 等它关了再弹引导） */
+    static boolean noticeShowing() { return noticeDialog != null && noticeDialog.isShowing(); }
     private android.widget.TextView noticeText;
     private android.app.Dialog usbDialog;
     /**
@@ -451,7 +461,19 @@ public class HostService extends Service {
         } catch (Throwable e) { android.util.Log.w("VeraHome", "usb dialog: " + e); }
     }
 
-    private void notice(String title, String text) {
+    private void notice(final String title, final String text) {
+        // 引导开着：先进通知栏，框等引导走完再弹，两个框不叠在一起
+        if (UiMode.oobeShowing()) {
+            final String t0 = title, x0 = text;
+            UiMode.runAfterOobe(new Runnable() { @Override public void run() { noticeDialogShow(t0, x0); } });
+            noticePost(title, text);
+            return;
+        }
+        noticePost(title, text);
+        noticeDialogShow(title, text);
+    }
+
+    private void noticePost(String title, String text) {
         try {
             android.app.Notification n = new android.app.Notification.Builder(this)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
@@ -462,6 +484,9 @@ public class HostService extends Service {
                 .build();
             ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(noticeId++, n);
         } catch (Throwable t) { android.util.Log.w("VeraHome", "notice: " + t); }
+    }
+
+    private void noticeDialogShow(String title, String text) {
         // 已经有一个提示框开着（开机时几个 APK 一起失败）：接在同一个框里，不叠好几层
         String item = title + "\n" + text;
         if (noticeDialog != null && noticeDialog.isShowing() && noticeText != null) {
@@ -486,6 +511,9 @@ public class HostService extends Service {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } }
             }));
             d.setContentView(box);
+            d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+                @Override public void onDismiss(android.content.DialogInterface di) { if (noticeDialog == d) noticeDialog = null; UiMode.noticeClosed(); }
+            });
             android.view.Window w = d.getWindow();
             if (w != null) {
                 w.setType(android.view.WindowManager.LayoutParams.TYPE_SYSTEM_ALERT);

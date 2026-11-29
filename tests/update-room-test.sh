@@ -69,7 +69,7 @@ grep -q 'vg_st=/mnt/base-us/veradroid/state/resize.state' $B && grep -q 'ST_STAT
 
 # --- VeraHome
 grep -q '几秒后会退出 Android' $J && { echo "FAIL: SysUpdate still promises Android exits in a few seconds"; fail=1; }
-grep -q 'progress(a, i.latest)' $J && grep -q 'new TaskCards.Update(a, false)' $J || { echo "FAIL: no progress card after 更新"; fail=1; }
+grep -q 'progress(a, i.latest)' $J && grep -q 'new TaskCards.Update(a, false' $J || { echo "FAIL: no progress card after 更新"; fail=1; }
 grep -q 'if (running()) { progress(a, null); return; }' $J || { echo "FAIL: 检查系统更新 during an update does not show the progress"; fail=1; }
 
 [ $fail = 0 ] && echo "update-room: ok"

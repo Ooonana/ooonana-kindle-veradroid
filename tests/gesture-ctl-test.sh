@@ -39,8 +39,9 @@ done
 [ $n -gt 0 ] || fail "no host action.sh found"
 # desktop side: stale gestures are dropped at start, act.* handling deletes the file first
 H=android/packages/VeraHome/src/com/veradroid/home/HostService.java
-grep -q 'n.startsWith("act.")) { new File(HostLink.CTL + n).delete()' $H || fail "$H does not drop stale act.* files at start"
+# (since the root-owned ctl dir: deleteCtl() = delete, else ask the host via ctlack)
+grep -q 'n.startsWith("act.")) { deleteCtl(new File(HostLink.CTL + n))' $H || fail "$H does not drop stale act.* files at start"
 grep -q 'startsWith("act.")) {' $H || fail "$H has no act.* handler"
-awk '/name.startsWith\("act."\)\) \{/{getline; print; exit}' $H | grep -q 'f.delete();' || fail "$H: act.* handler does not delete the file first"
+awk '/name.startsWith\("act."\)\) \{/{getline; print; exit}' $H | grep -q 'deleteCtl(f);' || fail "$H: act.* handler does not delete the file first"
 grep -q 'FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO' android/packages/VeraHome/src/com/veradroid/home/CtlWatch.java || fail "CtlWatch no longer watches MOVED_TO"
 echo "gesture-ctl-test: ok ($n hosts)"

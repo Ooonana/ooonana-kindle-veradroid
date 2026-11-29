@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 应用瘦身（per-app component slimming）。host/pw6、host/k49 两份完全相同（tests/appslim-test.sh 核对）。
 #
 # 大应用（番茄小说之类）自带一堆和读书无关的后台部件：字节 / 小米 / 华为 / vivo / OPPO 推送、保活“守护”服务、小游戏 / 小程序容器、

@@ -38,6 +38,13 @@ public class HostSettingsActivity extends Activity {
     private boolean system, webviewOnly;
     private boolean rotatePending;
     private Runnable pendingRotate = new Runnable() { @Override public void run() { } };
+    private final Runnable refreshCustom = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || customRefreshBox == null) return;
+            host = HostLink.kv(HostLink.KFB + "settings");
+            buildCustomRefresh();
+        }
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -158,13 +165,19 @@ public class HostSettingsActivity extends Activity {
                                         HostLink.settings(line);
                                     }
                                 }).show();
-                            dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
-                                @Override public void onCancel(android.content.DialogInterface di) {
-                                    idx[0] = committed[0];
-                                    val.setText(labels[committed[0]]);
-                                    host.put(key, values[committed[0]]);
-                                }
-                            });
+                            if (dlg != null) {
+                                dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                                    @Override public void onCancel(android.content.DialogInterface di) {
+                                        idx[0] = committed[0];
+                                        val.setText(labels[committed[0]]);
+                                        host.put(key, values[committed[0]]);
+                                    }
+                                });
+                            } else {
+                                idx[0] = committed[0];
+                                val.setText(labels[committed[0]]);
+                                host.put(key, values[committed[0]]);
+                            }
                             return;
                         }
                         committed[0] = n;
@@ -209,28 +222,31 @@ public class HostSettingsActivity extends Activity {
         section("刷新模式（与单应用优化统一，全部自带去残影）");
         stepper("全局刷新模式", "高清：最锐利 · 均衡：推荐 · 快速：快刷+停手补刷 · 极速：A2 最跟手+自动全清残影。选“自定义”才展开下方细项。",
             "KFB_SMOOTH", new String[] { "自定义", "快速（DU）", "均衡（推荐）", "高清（画质）", "极速（A2）" }, new String[] { "0", "1", "2", "3", "4" }, "2",
-            new OnSet() { @Override public void set(String v) { smoothNote(v); } });
+            new OnSet() { @Override public void set(String v) {
+                smoothNote(v);
+                handler.removeCallbacks(refreshCustom);
+                if ("0".equals(v)) handler.postDelayed(refreshCustom, 600);
+            } });
         smoothNote = Ui.text(this, "", 14, false);
         list.addView(smoothNote);
-        LinearLayout prevList = list;
         customRefreshBox = new LinearLayout(this);
         customRefreshBox.setOrientation(LinearLayout.VERTICAL);
         list.addView(customRefreshBox);
-        list = customRefreshBox;
-        section("自定义细项（仅“自定义”模式生效）");
-        stepper("局部刷新方式", "均衡：快，残影少；灰度最准：最清晰，稍慢；最快：黑白快刷+自动补刷；自动：驱动自动选。",
-            "KFB_MODE", new String[] { "均衡", "灰度最准", "最快", "自动（同 Kindle）" }, new String[] { "0", "1", "2", "3" }, "0", null);
-        stepper("快速滑动", "滚动、拖动列表时先用黑白快刷跟上手指，停下约 0.3 秒后再用 16 级灰度补刷清残影。",
-            "KFB_SCROLLDU", new String[] { "关（默认）", "开" }, new String[] { "0", "300" }, "0", null);
-        stepper("滚动更跟手（极速 A2）", "手指拖动列表时改用更快的 A2 波形（PW6 约 6~7 帧/秒），停手自动清残影。",
-            "KFB_SCROLLWFM", new String[] { "标准（默认）", "极速（A2）" }, new String[] { "0", "1" }, "0", null);
-        stepper("图片灰度", "均衡方式下，小块变化里是图片的部分用 16 级灰度刷，文字照旧快刷。",
-            "KFB_IMG", new String[] { "关（默认）", "开" }, new String[] { "0", "25" }, "0", null);
-        stepper("多大算整页", "一次变化超过屏幕的这么多，就用 16 级灰度的整页波形；小于它按局部刷新。",
-            "KFB_REAGL_MIN", new String[] { "三成", "翻页（默认）", "一半", "七成", "接近整屏" }, new String[] { "30", "35", "50", "70", "85" }, "35", null);
-        list = prevList;
-        smoothNote(host.get("KFB_SMOOTH"));
+        buildCustomRefresh();
+        smoothNote(host.get("KFB_SMOOTH") == null ? "2" : host.get("KFB_SMOOTH"));
         section("通用显示与去残影");
+        if (!"0".equals(HostLink.status(this).get("hasanim"))) {
+            boolean animExp = HostLink.animExperimental(this);
+            stepper(animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "阅读翻页滑动方向，可关闭、跟随手势或固定单手翻页方向。",
+                "KFB_ANIM_MODE", new String[] { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
+                new String[] { "0", "1", "2", "3", "4", "5" }, "0", null);
+        }
+        if (host.containsKey("KFB_IMG")) {
+            stepper("图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度；关闭可消除翻页后图片二次刷新闪烁。",
+                "KFB_IMG", new String[] { "关（默认）", "开" }, new String[] { "0", "25" }, "0", null);
+        }
+        stepper("打开软件时整屏刷新", "切换前台软件时，新软件第一屏整屏闪刷一次彻底清残影。",
+            "KFB_NEWWIN", new String[] { "关（默认）", "开" }, new String[] { "0", "1" }, "0", null);
         stepper("界面刷新节奏", "30 Hz 最省电；60 Hz 触摸更跟手（耗电略增）。重启 Android 后生效。",
             "KFB_HZ", new String[] { "30 Hz（省电）", "60 Hz（更跟手）" }, new String[] { "30", "60" }, "30", null);
         stepper("整屏闪刷周期", "每翻这么多页，整个屏幕黑白闪一下，彻底清掉残影。",
@@ -274,6 +290,27 @@ public class HostSettingsActivity extends Activity {
             @Override public void onClick(View v) { HostLink.cmd("clear"); }
         }), weight());
         list.addView(r);
+    }
+
+    private void buildCustomRefresh() {
+        if (customRefreshBox == null) return;
+        customRefreshBox.removeAllViews();
+        LinearLayout prevList = list;
+        list = customRefreshBox;
+        section("自定义细项（仅“自定义”模式生效）");
+        stepper("局部刷新方式", "均衡：快，残影少；灰度最准：最清晰，稍慢；最快：黑白快刷+自动补刷；自动：驱动自动选。",
+            "KFB_MODE", new String[] { "均衡", "灰度最准", "最快", "自动（同 Kindle）" }, new String[] { "0", "1", "2", "3" }, "0", null);
+        if (host.containsKey("KFB_SCROLLDU")) {
+            stepper("快速滑动", "滚动、拖动列表时先用黑白快刷跟上手指，停下约 0.3 秒后再用 16 级灰度补刷清残影。",
+                "KFB_SCROLLDU", new String[] { "关（默认）", "开" }, new String[] { "0", "300" }, "0", null);
+        }
+        stepper("滚动更跟手（极速 A2）", "手指拖动列表时改用更快的 A2 波形（PW6 约 6~7 帧/秒），停手自动清残影。",
+            "KFB_SCROLLWFM", new String[] { "标准（默认）", "极速（A2）" }, new String[] { "0", "1" }, "0", null);
+        if (host.containsKey("KFB_REAGL_MIN")) {
+            stepper("多大算整页", "一次变化超过屏幕的这么多，就用 16 级灰度的整页波形；小于它按局部刷新。",
+                "KFB_REAGL_MIN", new String[] { "三成", "翻页（默认）", "一半", "七成", "接近整屏" }, new String[] { "30", "35", "50", "70", "85" }, "35", null);
+        }
+        list = prevList;
     }
 
     private void smoothNote(String v) {
@@ -329,8 +366,8 @@ public class HostSettingsActivity extends Activity {
                 "IDLE_FREEZE", new String[] { "关（推荐）", "20 秒", "30 秒", "60 秒", "120 秒" }, new String[] { "0", "20", "30", "60", "120" }, "0", null);
         }
         if (host.containsKey("SAVER_EXIT_H")) {
-            stepper("长时间锁屏自动回 Kindle", "在安卓里锁屏放置超过此时间，下次唤醒时直接退回 Kindle 释放内存，避免隔夜耗电。默认已开 8 小时。",
-                "SAVER_EXIT_H", new String[] { "不自动退出", "4 小时", "8 小时（推荐）", "24 小时" }, new String[] { "0", "4", "8", "24" }, "8", null);
+            stepper("长时间锁屏自动回 Kindle", "在安卓里锁屏放置超过此时间，下次唤醒时直接退回 Kindle 释放内存，避免隔夜耗电。默认不自动退出（退回时要重新启动 Kindle 界面，约一两分钟）。",
+                "SAVER_EXIT_H", new String[] { "不自动退出", "4 小时", "8 小时", "24 小时" }, new String[] { "0", "4", "8", "24" }, "0", null);
         }
         section("内存");
         stepper("切应用自动冻结后台", "默认关闭：避免微信读书等阅读应用切到后台后因系统广播超时被强杀、下载中断或丢失缓存。仅在极度缺内存且不需要后台下载时按需开启（切走 15 秒后冻结，在“应用优化”里设了“保持后台”的应用不受影响）。",
@@ -410,7 +447,9 @@ public class HostSettingsActivity extends Activity {
         if (webviewView == null) return;
         Map<String, String> set = HostLink.kv(HostLink.KFB + "settings");
         Map<String, String> st = HostLink.kv(HostLink.CTL + "webview.status");
-        String sel = host.get("WEBVIEW"); if (sel == null || sel.length() == 0) sel = "stock";
+        String sel = set.get("WEBVIEW");
+        if (sel == null || sel.length() == 0) sel = host.get("WEBVIEW");
+        if (sel == null || sel.length() == 0) sel = "stock";
         String live = set.get("WEBVIEW_LIVE"), state = st.get("state");
         boolean have = "1".equals(set.get("WEBVIEW_HAVE")) || "ready".equals(state);
         long got = HostLink.num(st, "got", 0), total = HostLink.num(st, "total", 0);

@@ -80,6 +80,7 @@ compile_mode() {
 compile_done_filter() { # filter [target]
     case "${2:-speed}" in
         speed-profile) case "$1" in speed-profile|speed|everything) return 0 ;; esac ;;
+        quicken) case "$1" in quicken|speed-profile|speed|everything) return 0 ;; esac ;;
         interpret-only|verify-at-runtime) [ -n "$1" ] && return 0 ;;
         *) case "$1" in speed|everything) return 0 ;; esac ;;
     esac
@@ -200,6 +201,10 @@ compile_status() { # KEY=value...
 # 排队（去重）。$2=force：强制重编
 compile_enqueue() { # pkg [force]
     case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
+    # 桌面 / 输入法归 afterboot.sh 的 home_aot 编。桌面一直在跑（HostService），排进来的话工作进程要等它“退出”：
+    # 512 MB 机型上永远等不到（compile_runok 不给在跑的应用编），工作进程每 2 秒醒一次一直活到停止。更新后桌面装进
+    # /data/app，开机扫描每次都把它排进来（pw5-5192 模拟器 1.56：屏保时 pkg_busy 当成在编，整夜不冻结 Android）。
+    case "$1" in com.veradroid.home|com.veradroid.ime) return 1 ;; esac
     compile_needed "$1" "$2" || return 1
     grep -q "^$1\( \|\$\)" $CQ 2>/dev/null && return 0
     echo "$1${2:+ $2}" >> $CQ
@@ -545,24 +550,32 @@ compile_session_pending() {
 # 所以 1 GB 机型不停（nice 19 + IO 空闲照旧；内存紧时下面的 busy / memory 两条照样会停），只有 512 MB 机型
 # 为了前台应用的内存停。COMPILE_FG_ABORT=1 / 0 强制。
 compile_fg_abort() { case "${COMPILE_FG_ABORT:-auto}" in 1|on) return 0 ;; 0|off) return 1 ;; esac; lowmem_ram; }
+# 这次编的是只抽 dex 的轻编译（compile_one 在调 compile_babysit 前设 CBS_MODE）
+compile_light_run() { [ "${CBS_MODE:-}" = verify-at-runtime ]; }
 compile_babysit() { # cmd 的 pid [包]
-    killed=; cbs_miss=; t0=$(cut -d. -f1 /proc/uptime)
+    killed=; cbs_miss=; cbs_run=0; cbs_prev=$(cut -d. -f1 /proc/uptime)
     cbs_big=; [ -n "$2" ] && compile_big "$2" && cbs_big=1
     while kill -0 "$1" 2>/dev/null; do
-        # 容器冻结（屏保或回到 Kindle）时 dex2oat 也已暂停：低频休眠，跳过 /proc 扫描避免阻止深睡
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then
+        # 容器冻结（屏保、回到 Kindle 或空闲冻结）时 dex2oat 也已暂停：低频休眠，跳过 /proc 扫描避免阻止深睡；
+        # 冻结耗时不计入编译超时，醒来后刷新基准时间避免解冻首轮误杀
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then
             sleep 15
+            cbs_prev=$(cut -d. -f1 /proc/uptime)
             continue
         fi
+        cbs_now=$(cut -d. -f1 /proc/uptime)
+        cbs_dt=$((cbs_now - cbs_prev))
+        [ "$cbs_dt" -gt 0 ] && cbs_run=$((cbs_run + cbs_dt))
+        cbs_prev=$cbs_now
         # 大应用（compile_big）编着的时候有应用到了前台：停掉，不为它挤掉正在用的应用（busy：等空闲再编）
-        if [ -n "$cbs_big" ] && [ -z "$killed" ] && compile_fg_app; then
+        if [ -n "$cbs_big" ] && [ -z "$killed" ] && ! compile_light_run && compile_fg_app; then
             compile_babysit_stop busy "$2" "compile: $(compile_fg) came to the foreground while the large app $2 was being compiled, stopping it (will retry when idle)"
         fi
         # 已经决定停（killed 是原因）：cmd 还没返回时每一轮都再停一次这个包的 dex2oat / patchoat（PackageManager 可能接着编下一个
         # 代码路径），不记日志
         [ -n "$2" ] && [ -n "$killed" ] && [ "$killed" != memory ] && compile_preempt_pkg "$2"
         # 正在编的应用被打开到了前台：停掉，等它离开前台再编（compile_one 重新排队）
-        if [ -n "$2" ] && [ -z "$killed" ] && compile_fg_abort && [ "$(compile_fg)" = "$2" ]; then
+        if [ -n "$2" ] && [ -z "$killed" ] && compile_fg_abort && ! compile_light_run && [ "$(compile_fg)" = "$2" ]; then
             compile_babysit_stop foreground "$2" "compile: $2 came to the foreground, stopping its dexopt (will finish after it leaves the foreground)"
         fi
         # Android 里有安装在等安装锁：停掉，让它先装（compile_one 重新排队）
@@ -570,7 +583,10 @@ compile_babysit() { # cmd 的 pid [包]
             compile_babysit_stop session "$2" "compile: an install started inside Android is waiting for PackageManager, stopping dexopt of $2 (re-queued)"
         fi
         # 编着的时候这个应用起了进程（点开了 / 后台服务被拉起）：它拿到的是没写完的 odex，停掉，等它退出再编
-        if [ -n "$2" ] && [ -z "$killed" ] && compile_fg_abort && compile_app_running "$2"; then
+        # 只抽 dex 的轻编译（verify-at-runtime，512 MB 上的大应用，比如番茄）不停：它几乎不占 CPU / 内存，停掉以后 installd 已经截断的
+        # odex 没了，应用只能从 apk 里解释执行（pw5-5192 模拟器：番茄开机后被排进来，用户一打开就停，"restored to none"，
+        # 之后它的推送进程一直在、永远等不到“退出后再编”，冷启动几分钟、反复被杀重启）。让它编完（约 1 分钟）
+        if [ -n "$2" ] && [ -z "$killed" ] && compile_fg_abort && ! compile_light_run && compile_app_running "$2"; then
             compile_babysit_stop running "$2" "compile: $2 started while it was being compiled, stopping its dexopt (will finish after it exits)"
         fi
         # 用户在用、内存紧：停掉，等空闲再编
@@ -583,7 +599,7 @@ compile_babysit() { # cmd 的 pid [包]
         # （pw5-5182 模拟器两次："Blocked in handler on PackageManager"，PackageManager 线程停在 InstallerConnection 上，
         # 持锁的正是微信读书 653 / 679 秒的 speed 编译；用户看到的是用着应用突然回到开机画面）。以前默认 40 分钟。
         # 不管前面停没停过（以前 killed 了就不查：停了个空的那次 dex2oat 一直编到 590 秒），过了时间还有 dex2oat 就每一轮都杀。
-        if [ $(( $(cut -d. -f1 /proc/uptime) - t0 )) -ge ${COMPILE_MAX_S:-540} ]; then
+        if [ "$cbs_run" -ge ${COMPILE_MAX_S:-540} ]; then
             cbs_k=
             for p in $(pgrep dex2oat 2>/dev/null) $(pgrep patchoat 2>/dev/null); do
                 compile_match_pid "$p" "$2" || continue
@@ -657,8 +673,8 @@ compile_keep_divert() { # dir ext
 # 时按路径删的）也马上放回。cmd 结束后按结果收尾（compile_keep_end）。
 compile_keep_guard() { # cmd 的 pid  oat 目录  输出文件
     while kill -0 "$1" 2>/dev/null; do
-        # 容器冻结（屏保或回到 Kindle）时 installd/dex2oat 也已暂停：低频休眠，避免 5Hz 空转阻止深睡
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then
+        # 容器冻结（屏保、空闲冻结或回到 Kindle）时 installd/dex2oat 也已暂停：低频休眠，避免 5Hz 空转阻止深睡
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then
             sleep 10
             continue
         fi
@@ -726,17 +742,17 @@ compile_dex2oat_for() { # pkg：有给它编译的 dex2oat / patchoat 在跑
 compile_light() { # pkg [timeout]
     if compile_low_big "$1"; then       # 512 MB 的大应用：只补 verify-at-runtime（见 compile_low_big）
         compile_pm_start "$1" $W/compile.light.out -m verify-at-runtime -f "$1"
-        compile_babysit $cp_ "$1"; compile_pm_wait
+        CBS_MODE=verify-at-runtime; compile_babysit $cp_ "$1"; CBS_MODE=; compile_pm_wait
     elif [ "$2" = timeout ] && compile_has_profile "$1" && [ "${COMPILE_PROFILE_FALLBACK:-on}" != off ]; then
         compile_prof_save "$1"
         compile_pm_start "$1" $W/compile.light.out -m speed-profile -f "$1"
-        compile_babysit $cp_ "$1"; compile_pm_wait
+        CBS_MODE=speed-profile; compile_babysit $cp_ "$1"; CBS_MODE=; compile_pm_wait
         compile_prof_back "$1"
         # speed-profile 没编成时原来的 odex 还在（compile_keep_*）就留着它；一个也没有才补 interpret-only
-        [ -n "$(odex_filter "$1")" ] || { compile_pm_start "$1" $W/compile.light.out -m interpret-only -f "$1"; compile_babysit $cp_ "$1"; compile_pm_wait; }
+        [ -n "$(odex_filter "$1")" ] || { compile_pm_start "$1" $W/compile.light.out -m interpret-only -f "$1"; CBS_MODE=interpret-only; compile_babysit $cp_ "$1"; CBS_MODE=; compile_pm_wait; }
     else
         compile_pm_start "$1" $W/compile.light.out -m interpret-only -f "$1"
-        compile_babysit $cp_ "$1"; compile_pm_wait
+        CBS_MODE=interpret-only; compile_babysit $cp_ "$1"; CBS_MODE=; compile_pm_wait
     fi
 }
 # compile.restore 里第一个现在能补的包（不在前台、没有进程在跑、还是没有 odex）：补 interpret-only。
@@ -811,7 +827,7 @@ compile_one() { # pkg mode [force|stale]
     cs_ts=$(date +%s)
     [ "$mode" = speed-profile ] && compile_prof_save "$pkg"
     compile_pm_start "$pkg" $W/compile.out -m $mode $cflag $pkg
-    compile_babysit $cp_ "$pkg"
+    CBS_MODE=$mode; compile_babysit $cp_ "$pkg"; CBS_MODE=
     compile_pm_wait; rc=$?
     [ "$mode" = speed-profile ] && compile_prof_back "$pkg"
     # stale 不带 -f：PackageManager 只做了它认为需要的（relocation = patchoat）。之后还不是 UpToDate / 过滤器不对才整个重编
@@ -892,8 +908,8 @@ compile_worker() {
         tot=$(cat $W/compile.total 2>/dev/null)
         # 有安装 / 卸载在等 PackageManager 的锁：先让它做完
         if compile_held || compile_session_pending; then compile_status state=waiting reason=install code=install "index=$idx" "total=$tot" "last=$last" "msg=正在安装应用，装完马上继续"; compile_nap 3; continue; fi
-        # 冻结（回到 Kindle / 屏保）时 Android 里的命令会一直卡住：等解冻
-        if [ -f $W/frozen ] || [ -f $W/saver_frozen ]; then compile_status state=waiting reason=frozen code=frozen "index=$idx" "total=$tot" "last=$last" "msg=Android 暂停中（屏保或回到了 Kindle），回到 Android 后继续"; compile_nap 30; continue; fi
+        # 冻结（回到 Kindle / 屏保 / 空闲冻结）时 Android 里的命令会一直卡住：等解冻
+        if [ -f $W/frozen ] || [ -f $W/saver_frozen ] || [ -f $W/idlefz ]; then compile_status state=waiting reason=frozen code=frozen "index=$idx" "total=$tot" "last=$last" "msg=Android 暂停中（屏保或回到了 Kindle），回到 Android 后继续"; compile_nap 30; continue; fi
         if ! compile_battery_ok; then compile_status state=paused reason=battery code=battery "index=$idx" "total=$tot" "last=$last" "msg=电量低于 20%，插上电源后继续"; t "compile: paused, battery low"; compile_nap 300; continue; fi
         # 上次因为“在用 + 内存紧”停过：等用户不用了（COMPILE_IDLE_S 秒没摸屏）再开始，免得开了又停（手动开始时不等）
         if [ -f $W/compile.needidle ] && compile_user_busy; then

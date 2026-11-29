@@ -377,7 +377,8 @@ final class BlocksFiles {
             if (to.exists()) { VeraToast.show(a, "已经有同名的文件"); return; }
             String oldPath = f.getAbsolutePath();
             if (!f.renameTo(to)) { VeraToast.show(a, "改不了名（权限或只读）"); return; }
-            if (Lib.isBook(f.getName()) || Lib.isBook(n)) migrateReaderPrefs(a, oldPath, to.getAbsolutePath());
+            if (to.isDirectory()) migrateReaderPrefsDir(a, new File(oldPath), to);
+            else if (Lib.isBook(f.getName()) || Lib.isBook(n)) migrateReaderPrefs(a, oldPath, to.getAbsolutePath());
             changedOnDisk(parent);
         } }).show();
     }
@@ -506,6 +507,40 @@ final class BlocksFiles {
                 int colon = k.indexOf(':');
                 if (colon <= 0 || !k.substring(colon + 1).equals(oldPath)) continue;
                 String nk = k.substring(0, colon + 1) + newPath;
+                Object v = entry.getValue();
+                if (e == null) e = p.edit();
+                if (v instanceof String) e.putString(nk, (String) v);
+                else if (v instanceof Integer) e.putInt(nk, (Integer) v);
+                else if (v instanceof Long) e.putLong(nk, (Long) v);
+                else if (v instanceof Boolean) e.putBoolean(nk, (Boolean) v);
+                else if (v instanceof Float) e.putFloat(nk, (Float) v);
+                e.remove(k);
+            }
+            if (e != null) e.apply();
+        } catch (Throwable ignored) { }
+    }
+
+    /** 文件夹改名或移动后，把 reader 偏好里该目录下所有书籍的进度与书签迁到新目录。 */
+    static void migrateReaderPrefsDir(android.content.Context c, File oldDir, File newDir) {
+        if (oldDir == null || newDir == null) return;
+        String oldPrefix = oldDir.getAbsolutePath();
+        String newPrefix = newDir.getAbsolutePath();
+        while (oldPrefix.length() > 1 && oldPrefix.endsWith("/")) oldPrefix = oldPrefix.substring(0, oldPrefix.length() - 1);
+        while (newPrefix.length() > 1 && newPrefix.endsWith("/")) newPrefix = newPrefix.substring(0, newPrefix.length() - 1);
+        if (oldPrefix.equals(newPrefix)) return;
+        String match = oldPrefix + "/";
+        String repl = newPrefix + "/";
+        try {
+            android.content.SharedPreferences p = Store.prefs(c, "reader");
+            Map<String, ?> all = p.getAll();
+            android.content.SharedPreferences.Editor e = null;
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
+                String k = entry.getKey();
+                int colon = k.indexOf(':');
+                if (colon <= 0) continue;
+                String path = k.substring(colon + 1);
+                if (!path.startsWith(match)) continue;
+                String nk = k.substring(0, colon + 1) + repl + path.substring(match.length());
                 Object v = entry.getValue();
                 if (e == null) e = p.edit();
                 if (v instanceof String) e.putString(nk, (String) v);
@@ -704,36 +739,45 @@ final class BlocksFiles {
     void forget() { dirCache.clear(); images = null; rev++; }
 
     private void viewImage(final File f) {
-        final Bitmap bm = Theme.decodeAtLeast(f, a.getResources().getDisplayMetrics().widthPixels);
-        if (bm == null) { VeraToast.show(a, "无法打开这张图片"); return; }
-        final Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(Color.WHITE);
-        ImageView iv = new ImageView(a);
-        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        iv.setImageBitmap(bm);
-        box.addView(iv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        LinearLayout bar = new LinearLayout(a);
-        bar.setPadding(dp(16), dp(8), dp(16), dp(12));
-        TextView name = BlocksCards.line(a, f.getName(), 14, false);
-        bar.addView(name, Blocks.weight(1));
-        bar.addView(Blocks.button(a, "设为壁纸", false, new View.OnClickListener() { @Override public void onClick(View v) {
-            d.dismiss();
-            Theme.setWallpaper(a, f, new Theme.Done() { @Override public void done(String err) {
-                if (err == null) a.onWallpaperChanged(h.current());
-                VeraToast.show(a, err == null ? "已设为壁纸（主页 / 首页标签显示）" : err);
+        final int targetW = a.getResources().getDisplayMetrics().widthPixels;
+        new Thread(new Runnable() { @Override public void run() {
+            final Bitmap bm = Theme.decodeAtLeast(f, targetW);
+            ui.post(new Runnable() { @Override public void run() {
+                if (a.isFinishing() || a.isDestroyed()) {
+                    if (bm != null) bm.recycle();
+                    return;
+                }
+                if (bm == null) { VeraToast.show(a, "无法打开这张图片"); return; }
+                final Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                LinearLayout box = new LinearLayout(a);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setBackgroundColor(Color.WHITE);
+                ImageView iv = new ImageView(a);
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                iv.setImageBitmap(bm);
+                box.addView(iv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+                LinearLayout bar = new LinearLayout(a);
+                bar.setPadding(dp(16), dp(8), dp(16), dp(12));
+                TextView name = BlocksCards.line(a, f.getName(), 14, false);
+                bar.addView(name, Blocks.weight(1));
+                bar.addView(Blocks.button(a, "设为壁纸", false, new View.OnClickListener() { @Override public void onClick(View v) {
+                    d.dismiss();
+                    Theme.setWallpaper(a, f, new Theme.Done() { @Override public void done(String err) {
+                        if (err == null) a.onWallpaperChanged(h.current());
+                        VeraToast.show(a, err == null ? "已设为壁纸（主页 / 首页标签显示）" : err);
+                    } });
+                } }));
+                View sp = new View(a);
+                bar.addView(sp, Blocks.lp(dp(8), 1));
+                bar.addView(Blocks.button(a, "关闭", true, new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } }));
+                box.addView(bar);
+                d.setContentView(box);
+                d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { @Override public void onDismiss(android.content.DialogInterface di) { if (bm != null) bm.recycle(); } });
+                Window w = d.getWindow();
+                if (w != null) { w.setBackgroundDrawable(new ColorDrawable(Color.WHITE)); w.setWindowAnimations(0); }
+                d.show();
             } });
-        } }));
-        View sp = new View(a);
-        bar.addView(sp, Blocks.lp(dp(8), 1));
-        bar.addView(Blocks.button(a, "关闭", true, new View.OnClickListener() { @Override public void onClick(View v) { d.dismiss(); } }));
-        box.addView(bar);
-        d.setContentView(box);
-        d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() { @Override public void onDismiss(android.content.DialogInterface di) { if (bm != null) bm.recycle(); } });
-        Window w = d.getWindow();
-        if (w != null) { w.setBackgroundDrawable(new ColorDrawable(Color.WHITE)); w.setWindowAnimations(0); }
-        d.show();
+        } }, "files-view-image").start();
     }
 }

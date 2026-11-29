@@ -12,7 +12,7 @@ for h in pw6 k49 legacy; do
     sh -n $f || fail "syntax $f"
     awk '/^framework_stop\(\)/,/^}/' $f | sed -n 2,3p | grep -q '^    pm_pending_guard$' || fail "$h framework_stop does not run the guard first"
     awk '/^framework_start\(\)/,/^}/' $f | sed -n 2p | grep -q '^    pm_pending_guard$' || fail "$h framework_start does not run the guard first"
-    case $h in pw6|k49) grep -q '^        var_guard; pm_pending_guard$' host/$h/boot/lib/watchdog.sh || fail "$h watchdog tick does not run the guard" ;; esac
+    case $h in pw6|k49) grep -q '^ *var_guard; pm_pending_guard$' host/$h/boot/lib/watchdog.sh || fail "$h watchdog tick does not run the guard" ;; esac
     P=$T/pending
     # a real-looking file: 1500 lines, ~70 KB
     i=0; : > $P; while [ $i -lt 1500 ]; do echo "17941$(printf %05d $i),lipcmetrics,stats,com.lab126.powerd,2,0,NoSuchSource:1" >> $P; i=$((i + 1)); done

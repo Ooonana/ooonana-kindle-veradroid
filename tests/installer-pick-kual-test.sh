@@ -67,7 +67,7 @@ for m in host/*/kual/menu.json kual/VeraDroid/menu.json; do
 import json, sys
 its = json.load(open(sys.argv[1]))["items"][0]["items"]
 names = [i["name"] for i in its]; params = [i["params"] for i in its]
-assert "安装 / 更新（联网）" in names, names
+assert any(n.startswith("安装或更新（联网）") for n in names), names   # renamed (bilingual) in d6e11dec
 assert not any("老机型" in n or "实验机型" in n for n in names), names
 assert not any(p.endswith(" experimental") for p in params), params
 assert any(p.endswith("install.sh online") for p in params) and any(p.endswith("install.sh offline") for p in params), params

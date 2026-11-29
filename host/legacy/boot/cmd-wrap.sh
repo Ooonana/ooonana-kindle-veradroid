@@ -1,4 +1,5 @@
 #!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # VeraDroid: /system/bin/cmd inside the container (bound over the real one by container.sh, the real binary is
 # /dev/vdbin/cmd). An app (uid >= 10000) may not run "cmd package compile / bg-dexopt-job / force-dex-opt": Android 7.1
 # does not check who sends a shell command, and apps use it to recompile themselves.

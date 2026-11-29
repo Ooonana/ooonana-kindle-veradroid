@@ -76,6 +76,7 @@ final class BlocksPanel {
     private TextView notesHead;
     private final java.util.Map<String, Tile> tiles = new java.util.LinkedHashMap<String, Tile>();
     private int wifiOn = 1, invertOn = 0, btOn = 0, animOn = 0, animLast = 1, lightfOn = 0, smoothMode = 2, globalSmoothMode = 2;
+    private boolean appHasSmooth = false;
     private LinearLayout refreshBox;
     private TextView refreshHead;
     private final TextView[] refreshBtns = new TextView[4];
@@ -357,27 +358,33 @@ final class BlocksPanel {
         String p = HostService.profPkg;
         if (p == null || p.equals("home") || p.equals(ctx.getPackageName())) {
             appPkg = null;
+            appHasSmooth = false;
             vis(appBar, false);
             set(refreshHead, "刷新模式 · 全局默认");
             smoothMode = globalSmoothMode;
             paintRefresh();
             return;
         }
+        boolean sameApp = p.equals(appPkg);
         appPkg = p;
         String label = p;
         try { label = String.valueOf(ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(p, 0))); } catch (Throwable ignored) { }
         String sum = "";
         int appSmooth = globalSmoothMode;
+        boolean keepRecent = sameApp && (android.os.SystemClock.uptimeMillis() - lastRefreshSetAt <= 3000L);
+        if (!keepRecent) appHasSmooth = false;
         if (AppProf.host()) {
             String[] r = AppProf.lookup(AppProf.table(), p);
             sum = (r[0].startsWith("u") ? "" : r[0].equals("b") ? "推荐 · " : "") + AppProf.summary(r[1]);
-            String sm = AppProf.parse(r[1]).get("KFB_SMOOTH");
-            if (sm != null && sm.length() > 0) {
-                try { int v = Integer.parseInt(sm); if (v >= 1 && v <= 4) appSmooth = v; } catch (Throwable ignored) { }
+            if (!keepRecent) {
+                String sm = AppProf.parse(r[1]).get("KFB_SMOOTH");
+                if (sm != null && sm.length() > 0) {
+                    try { int v = Integer.parseInt(sm); if (v >= 0 && v <= 4) { appSmooth = v; appHasSmooth = true; } } catch (Throwable ignored) { }
+                }
             }
         }
         set(refreshHead, "刷新模式 · " + label + "（自动记忆）");
-        smoothMode = appSmooth;
+        if (!keepRecent) smoothMode = appSmooth;
         paintRefresh();
         set(appHint, label + (sum.length() > 0 ? " · " + sum : ""));
         vis(appBar, true);
@@ -385,12 +392,19 @@ final class BlocksPanel {
 
     /** 切换刷新模式：第三方应用在前台时按包名自动记忆并立即生效；桌面在前台时改全局默认。 */
     private void pickRefresh(int val) {
-        smoothMode = val;
-        paintRefresh();
+        lastRefreshSetAt = android.os.SystemClock.uptimeMillis();
         if (appPkg != null && AppProf.host()) {
+            appHasSmooth = (val >= 0);
+            smoothMode = appHasSmooth ? val : globalSmoothMode;
+            paintRefresh();
             Map<String, String> m = AppProf.parse(AppProf.lookup(AppProf.table(), appPkg)[1]);
-            m.put("KFB_SMOOTH", String.valueOf(val));
+            if (appHasSmooth) m.put("KFB_SMOOTH", String.valueOf(val));
+            else m.remove("KFB_SMOOTH");
             m.remove("KFB_MODE");
+            m.remove("KFB_SCROLLDU");
+            m.remove("KFB_CLEAN");
+            m.remove("KFB_PACE");
+            m.remove("KFB_SCROLLWFM");
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> e : m.entrySet()) {
                 if (sb.length() > 0) sb.append(';');
@@ -404,7 +418,9 @@ final class BlocksPanel {
             String sum = AppProf.summary(spec);
             set(appHint, label + (sum.length() > 0 ? " · " + sum : ""));
         } else {
+            smoothMode = val;
             globalSmoothMode = val;
+            paintRefresh();
             HostLink.settings("KFB_SMOOTH=" + val + "\n");
         }
     }
@@ -430,7 +446,7 @@ final class BlocksPanel {
         set(optLabel, "正在优化…");
         set(optHint, "清后台 → 提速 → 省电");
         final long t0 = System.currentTimeMillis();
-        Optimizer.run(ctx, Cleaner.previousApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
+        Optimizer.run(ctx, Cleaner.foregroundApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
             optRunning = false;
             set(optLabel, "优化机器状态");
             set(optHint, "用了 " + Math.max(1, (System.currentTimeMillis() - t0 + 500) / 1000) + " 秒");
@@ -516,7 +532,7 @@ final class BlocksPanel {
     }
 
     private int lightMax = 24;
-    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0;
+    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0, lastRefreshSetAt = 0;
     private int barMax(Blocks.BlockBar b) { return lightMax; }
 
     private static Icons.Kind icon(String id) {
@@ -571,7 +587,7 @@ final class BlocksPanel {
         else if ("switch".equals(id)) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
         else if ("restart".equals(id)) { HostLink.cmd("restart"); finish(); }
         else if ("stop".equals(id)) HostLink.cmd("stop");
-        else if ("clean".equals(id)) { String prev = Cleaner.previousApp(ctx); finish(); Panel.cleanNow(ctx, prev); }
+        else if ("clean".equals(id)) { String prev = Cleaner.foregroundApp(ctx); finish(); Panel.cleanNow(ctx, prev); }
     }
 
     /** 回到 VeraDroid 桌面（和经典面板的“桌面”一样）：先收起面板再开桌面。 */
@@ -647,7 +663,8 @@ final class BlocksPanel {
         Map<String, String> st = HostLink.status(ctx);
         Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
         long nowMs = android.os.SystemClock.uptimeMillis();
-        boolean guarded = (nowMs - lastLightSetAt <= 1500L) || (nowMs - lastWarmSetAt <= 1500L) || (nowMs - lastBtSetAt <= 5000L);
+        boolean guarded = (nowMs - lastLightSetAt <= 1500L) || (nowMs - lastWarmSetAt <= 1500L)
+            || (nowMs - lastBtSetAt <= 5000L) || (nowMs - lastRefreshSetAt <= 3000L);
         Transfer xfer = Transfer.get(ctx);
         String key = new java.util.TreeMap<String, String>(st).toString() + new java.util.TreeMap<String, String>(cfg).toString()
             + "|" + xfer.running() + ":" + xfer.port() + ":" + xfer.pin() + "|" + (System.currentTimeMillis() / 60000L);
@@ -680,9 +697,9 @@ final class BlocksPanel {
         if (lightfOn > 0) Panel.lightfLast = lightfOn;
         boolean hasSmooth = cfg.containsKey("KFB_SMOOTH");
         vis(refreshBox, hasSmooth);
-        if (hasSmooth) {
+        if (hasSmooth && nowMs - lastRefreshSetAt > 3000L) {
             globalSmoothMode = HostLink.num(cfg, "KFB_SMOOTH", 2);
-            if (appPkg == null) {
+            if (appPkg == null || !appHasSmooth) {
                 smoothMode = globalSmoothMode;
                 paintRefresh();
             }

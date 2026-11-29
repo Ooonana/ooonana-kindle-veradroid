@@ -239,11 +239,12 @@ class PageScrollView extends ScrollView {
     }
 
     /**
-     * 方块风格：这一屏最下面没显示全的那一条用白色盖住（它会是下一页的第一条），屏幕上不出现半行。
+     * 这一屏最下面没显示全的那一条不画（它会是下一页的第一条），屏幕上不出现半行。以前只有方块风格这样，经典风格的设置页
+     * 底下会露出半条：标题在、说明被切掉，要翻到下一屏才看得全（用户反馈：“自动优化新装的应用”）。
      */
     @Override protected void dispatchDraw(android.graphics.Canvas c) {
         int cut = -1;
-        if (Blocks.on(getContext()) && getChildCount() > 0) {
+        if (getChildCount() > 0) {
             int y = getScrollY(), h = getHeight();
             if (getChildAt(0).getHeight() > h) {
                 for (int[] it : leaves()) {

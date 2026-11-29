@@ -33,7 +33,7 @@ need   "$S/Stats.java" 'bmMemo' 'bookmark count memoized'
 need   "$S/HostLink.java" 'KV_CACHE' 'hot host files cached briefly'
 need   "$S/PageScrollView.java" 'stopsGen == layoutGen' 'page stops cached between layouts'
 # frame buffer sampling copies whole rows (not three get() per pixel)
-need   "$S/BlocksCards.java" 'mb\.get\(line, 0, line\.length\)' 'bulk row reads in sampleFb'
+need   "$S/BlocksCards.java" 'mb\.get\(line, 0, (line\.length|needLine)\)' 'bulk row reads in sampleFb'
 forbid "$S/BlocksCards.java" 'mb\.get\(o \+ 1\)' 'no per-pixel buffer reads'
 [ $fail = 0 ] && echo "home-1core: ok"
 exit $fail

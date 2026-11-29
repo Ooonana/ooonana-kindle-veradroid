@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 更新前备份和已备份的数据（设置 → 设备与更新 → 更新前备份 / 已备份的数据，VeraHome 的 BackupActivity）。
 # 这个文件在 host/pw6、host/k49、host/legacy 里是同一份（tests/backup-opt-test.sh 核对）；vd_backup_mode 块和两个安装器里的一字不差。
 #
@@ -27,9 +28,11 @@ vd_backup_mode() {
     vbc=${SYS:-/mnt/base-us/system/veradroid}/settings.conf
     if [ -z "$vbm" ] && [ -f "$vbc" ]; then
         vbm=$(sed -n 's/^UPDATE_BACKUP=//p' "$vbc" 2>/dev/null | tail -1 || true)
+        vbm=$(printf '%s' "$vbm" | tr -d ' \t\r\n')
         vbm=${vbm:-full}
     fi
     [ -n "$vbm" ] || vbm=$(head -c 16 "${VD_TOP:-/mnt/base-us}/veradroid/state/update-backup" 2>/dev/null || true)
+    vbm=$(printf '%s' "$vbm" | tr -d ' \t\r\n')
     case "$vbm" in full|light|off) echo "$vbm" ;; *) echo full ;; esac
 }
 # END vd_backup_mode
@@ -188,9 +191,16 @@ vb_setmode() { # full|light|off|?
         full|light|off)
             [ -n "${SYS:-}" ] && [ -d "$SYS" ] || { echo "error=nosys"; return 0; }
             touch "$SYS/settings.conf" 2>/dev/null
-            { grep -v '^UPDATE_BACKUP=' "$SYS/settings.conf" 2>/dev/null; echo "UPDATE_BACKUP=$1"; } > "$SYS/settings.conf.ub.tmp" \
-                && mv -f "$SYS/settings.conf.ub.tmp" "$SYS/settings.conf" || { rm -f "$SYS/settings.conf.ub.tmp"; echo "error=write"; return 0; }
+            if type vd_conf_set >/dev/null 2>&1; then   # common.sh（宿主）里有检查写满的版本；单独跑这个文件（安装器 / 测试）时用下面的老写法
+                vd_conf_set "$SYS/settings.conf" UPDATE_BACKUP "$1" || { echo "error=write"; return 0; }
+            else
+                { grep -v '^UPDATE_BACKUP=' "$SYS/settings.conf" 2>/dev/null; echo "UPDATE_BACKUP=$1"; } > "$SYS/settings.conf.ub.tmp" \
+                    && mv -f "$SYS/settings.conf.ub.tmp" "$SYS/settings.conf" || { rm -f "$SYS/settings.conf.ub.tmp"; echo "error=write"; return 0; }
+            fi
+            UPDATE_BACKUP="$1"
             ub_mirror
+            if type settings_load >/dev/null 2>&1; then settings_load >/dev/null 2>&1 || true; fi
+            if type settings_publish >/dev/null 2>&1; then settings_publish >/dev/null 2>&1 || true; fi
             vb_log "settings: UPDATE_BACKUP=$1 (from VeraHome)" ;;
         '?') ;;
         *) echo "error=bad value"; return 0 ;;

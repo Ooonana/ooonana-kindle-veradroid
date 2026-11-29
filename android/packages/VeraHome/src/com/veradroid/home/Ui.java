@@ -22,7 +22,11 @@ import android.widget.TextView;
 final class Ui {
     /** 时间格式：设置 → 外观里可以选 12 小时制（默认 24 小时）。 */
     static String clockPattern(Context c) {
-        try { return Store.prefs(c, "home").getBoolean("clock12", false) ? "a h:mm" : "HH:mm"; } catch (Throwable t) { return "HH:mm"; }
+        try {
+            android.content.SharedPreferences p = Store.prefs(c, "home");
+            boolean is12 = p.contains("clock12") ? p.getBoolean("clock12", false) : !android.text.format.DateFormat.is24HourFormat(c);
+            return is12 ? "a h:mm" : "HH:mm";
+        } catch (Throwable t) { return "HH:mm"; }
     }
     static String clock(Context c) {
         return new java.text.SimpleDateFormat(clockPattern(c), java.util.Locale.CHINA).format(new java.util.Date());

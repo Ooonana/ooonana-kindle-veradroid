@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # BEGIN vd_progress
 # “方块”风格的进度画面（安装器、开机画面、回到 Kindle 共用；docs/progress-ui.md）。同一份代码在 cloud/static/bootstrap.sh 里
 # 也有一份（# BEGIN vd_progress … # END vd_progress 之间，两份必须一样：tools/sync-progress.sh 从这里拷过去）。
@@ -184,6 +185,7 @@ vp_en_err() {
         13) echo "Cannot reach the VeraDroid server (blocked/maintenance). Network problem; try another network or the offline package." ;;
         14) echo "Network too slow, download timed out. Tap install again to resume, or use the offline package." ;;
         15) echo "Download corrupted twice (checksum). Try another network." ;;
+        16) echo "Offline package is damaged (checksum). Download it again, copy all its files to documents, eject USB safely." ;;
         21) echo "Not enough storage. Free some space and tap install again." ;;
         *) echo "Device-side error. Restart the Kindle and try again; log: veradroid/logs/install.log" ;;
     esac
@@ -345,7 +347,10 @@ vp_error() { # code 标题 说明（可多行）
             vp_stepbox; VP_CUR=$c
             vp_t $G_IX $((G_SY + $(vp_sc 232))) $G_IW $((G_SHH - $(vp_sc 260))) $(vp_sc 32) "$VP_FZR" BLACK WHITE 0 "$3"
             vp_ref $G_M $G_SY $G_BW $G_SHH GC16 ;;
-        eips) vp_eips 4 "FAILED, code $1"; vp_eips 5 ""; vp_eips 6 "$(vp_en_err "$1" | cut -c1-46)"; vp_eips 7 "$(vp_en_err "$1" | cut -c47-92)"; vp_eips 8 "$(vp_en_err "$1" | cut -c93-140)" ;;
+        # eips 一行 46 列（vp_eips 按 46 补空格）：原因按 46 列切成 4 行，最多 184 个字符（以前第 3 行切了 48 列、140 以后整段丢掉；GitHub #16）
+        eips) ve_e=$(vp_en_err "$1"); vp_eips 4 "FAILED, code $1"; vp_eips 5 ""
+              vp_eips 6 "$(printf '%s' "$ve_e" | cut -c1-46)"; vp_eips 7 "$(printf '%s' "$ve_e" | cut -c47-92)"
+              vp_eips 8 "$(printf '%s' "$ve_e" | cut -c93-138)"; vp_eips 9 "$(printf '%s' "$ve_e" | cut -c139-184)" ;;
     esac
     return 0
 }

@@ -66,6 +66,13 @@ kmsg() { [ -n "$SHUT" ] && echo "veradroid-stop: $*" > /dev/kmsg 2>/dev/null; re
 kmsg "begin"
 RS=; [ -f $W/restarting ] && RS=1
 
+_vmp=$(cat $W/vdmemd.pid 2>/dev/null)
+if [ -n "$_vmp" ] && kill -0 "$_vmp" 2>/dev/null; then
+    kill -TERM "$_vmp" 2>/dev/null
+    _vi=0; while kill -0 "$_vmp" 2>/dev/null && [ $_vi -lt 10 ]; do usleep 100000; _vi=$((_vi + 1)); done
+    kill -9 "$_vmp" 2>/dev/null
+fi
+rm -f $W/vdmemd.pid $W/vdmemd.log
 [ -d $FZ ] && android_thaw 2>/dev/null          # 冻着的进程收不到 SIGKILL
 type bg_thaw_all >/dev/null 2>&1 && bg_thaw_all 2>/dev/null
 type net_resume >/dev/null 2>&1 && net_resume     # 冻结时停下的 slirp4netns（freeze.sh）：停着收不到 SIGTERM
@@ -101,6 +108,20 @@ while [ -n "$ps" ] && [ $i -lt 10 ]; do
     [ -n "$a" ] || break
     usleep 100000; i=$((i + 1))
 done
+# 网络自愈（net_heal_kick，最长几分钟）：子 shell 连同它起的 timeout / chroot / toybox / nc 一起停。只杀子 shell 的话
+# 它们还要活几十秒，根目录和 stdout（$LOG）都在系统盘上，storage_umount 等不到就把系统盘留着挂（GitHub #5）。
+# 先 STOP 住它，免得杀子进程的时候它又起新的
+p=$(cat $W/netheal.lock/pid 2>/dev/null); [ -n "$p" ] || p=$(cat $W/netheal.pid 2>/dev/null)
+if [ -n "$p" ] && ! in_anc "$p" && kill -STOP "$p" 2>/dev/null; then
+    for c in $(pgrep -P "$p" 2>/dev/null); do
+        for cc in $(pgrep -P "$c" 2>/dev/null); do
+            for c3 in $(pgrep -P "$cc" 2>/dev/null); do kill $c3 2>/dev/null && ps="$ps $c3"; done
+            kill $cc 2>/dev/null && ps="$ps $cc"
+        done
+        kill $c 2>/dev/null && ps="$ps $c"
+    done
+    kill $p 2>/dev/null && ps="$ps $p"; kill -CONT "$p" 2>/dev/null
+fi
 for p in $ps; do kill -9 $p 2>/dev/null; done
 kmsg "helpers and container killed"
 for p in $(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null); do kill $p 2>/dev/null; done
@@ -116,10 +137,10 @@ case "$(cat $W/fwd.id 2>/dev/null)" in ipt:*) iptables -D INPUT -i "$(cut -d: -f
 [ -f $W/adbfwd.ipt ] && iptables -D INPUT -i "$(cut -d: -f2 $W/adbfwd.ipt)" -p tcp --dport "$(cut -d: -f1 $W/adbfwd.ipt)" -j ACCEPT 2>/dev/null   # 无线调试（webadmin.sh）
 rm -f $W/adbfwd.ipt $W/adbfwd.id $W/adb.until $X/ctl/adb.on $SYS/data/misc/adb/adb_keys 2>/dev/null
 [ -f $W/fwd.ipt ] && iptables -D INPUT -i "$(cut -d: -f2 $W/fwd.ipt)" -p tcp --dport "$(cut -d: -f1 $W/fwd.ipt)" -j ACCEPT 2>/dev/null
-kill $(cat $W/netheal.pid 2>/dev/null) 2>/dev/null
-rm -f $W/netheal.pid $W/net.sig $W/net.last $W/resolv.new
+rm -f $W/netheal.pid $W/net.sig $W/net.last $W/net.fail $W/netheal.sig $W/netheal.again $W/resolv.new
+rm -rf $W/netheal.lock $W/unusable.since
 rm -f $W/fwd.id $W/fwd.ipt $W/epd.log $W/pid $W/unshare.pid $W/frozen $W/saver_frozen $W/saver_nofreeze $W/slirp.sock $W/slirp.log $W/resolv.conf $W/input.log $W/input.err
-rm -rf $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/wifi.idleoff $W/exiting $W/exit.ack $W/sleep.cur $W/lastinput $W/lasttouch $W/memfg.cur
+rm -rf $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/wifi.idleoff $W/exiting $W/exit.ack $W/sleep.cur $W/sleep.ev.* $W/lastinput $W/lasttouch $W/memfg.cur
 
 # legacy（3.0 内核，只有挂载命名空间）：容器进程不会随 init 一起消失，按“根目录和容器 init 相同”逐个杀；
 # 挂载在私有挂载命名空间里，随它一起消失；下面的卸载只是兜底
@@ -153,13 +174,16 @@ freezer_cleanup
 kmsg "container mounts released"
 # 多看在前台时换过的显示密度会存进 Android 的设置文件：容器已经没了，趁系统盘还挂着把它抹掉（appprof.sh；下次开机前还会再抹一次）
 [ -f "$VD/boot/lib/appprof.sh" ] && . "$VD/boot/lib/appprof.sh" && appprof_density_scrub >> $LOG 2>&1
-[ -n "$STALE" ] && { lmk_kernel_restore 2>/dev/null || true; rm -rf $W/kfb; storage_umount; exit 0; }
+[ -n "$STALE" ] && { loopdio_restore 2>/dev/null || true; lmk_kernel_restore 2>/dev/null || true; ksm_restore 2>/dev/null || true; swapfile_off 2>/dev/null || true; rm -rf $W/kfb; sync 2>/dev/null || true; storage_umount; exit 0; }
 readahead_restore 2>/dev/null || true
+loopdio_restore 2>/dev/null || true
 dedup_stop 2>/dev/null || true
+swapfile_off 2>/dev/null || true
 zram_restore
 wifi_ps_restore
 rm -f $W/cmdline $W/power.fifo
 if [ -n "$RS" ]; then rm -f $W/restarting; elif [ -z "$SHUT" ]; then framework_start; fi
+rm -f $W/usb.switched
 [ -n "$SHUT" ] && vdkaf_stop 2>/dev/null      # Kindle 在关机：顶替框架的 vdkaf（KINDLE_UI=stop）不用再留
 rm -rf $W/kfb
 if [ -n "$SHUT" ]; then   # 关机时连自动更新也停掉（它的锁目录和日志在 /mnt/base-us 上）
@@ -179,6 +203,7 @@ sys_holders_kill
 kmsg "storage_umount"
 # 只在模拟器上验证过的机型：系统盘卸掉以前留一份宿主日志（去掉文件名），“上传测试结果”时系统盘不挂也能带上
 test_on && [ -f $LOG ] && { mkdir -p $TDIR; tail -c 300000 $LOG | redact > $TDIR/veradroid-last.log; }
+sync 2>/dev/null || true
 storage_umount
 if [ -n "$SHUT" ]; then
     t "shutdown: android stopped, system image released ($(grep -c " $SYS " /proc/mounts) mounts left)"

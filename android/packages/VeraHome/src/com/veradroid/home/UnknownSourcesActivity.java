@@ -14,6 +14,26 @@ import android.provider.Settings;
 public class UnknownSourcesActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // Exported: any app can start this page. Turning the sideload gate on is only done without asking when it already is on or
+        // when the system's own package installer asks; anyone else makes the user confirm.
+        boolean on;
+        try { on = Settings.Secure.getInt(getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1; } catch (Throwable e) { on = false; }
+        String caller = getCallingPackage();
+        boolean installer = caller != null && (caller.equals("com.android.packageinstaller") || caller.equals("com.google.android.packageinstaller")
+                || caller.equals("android"));
+        if (on || installer) { apply(); return; }
+        android.app.Dialog d = new VeraDialog.Builder(this)
+            .title("允许安装外部来源的应用？")
+            .message("有应用想打开“允许安装来源不明的应用”。只有你自己正在安装某个应用时才需要允许。")
+            .negative("不允许", new Runnable() { @Override public void run() { setResult(RESULT_CANCELED); finish(); } })
+            .positive("允许", new Runnable() { @Override public void run() { apply(); } })
+            .show();
+        if (d != null) d.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(android.content.DialogInterface x) { finish(); }   // back button: do not stay invisible
+        });
+    }
+
+    private void apply() {
         boolean ok;
         try {
             ok = Settings.Secure.getInt(getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1

@@ -38,11 +38,13 @@ final class Update {
     private Update() { }
 
     static void maybe(final Context c) {
+        HostLink.init(c);
         final Context appCtx = c.getApplicationContext();
         final SharedPreferences p = Store.prefs(appCtx, "home");
         if (!p.getBoolean("autoupdate", true)) return;
         final long now = System.currentTimeMillis();
-        if (now - p.getLong("update_checked", 0) < EVERY_MS) return;
+        long since = now - p.getLong("update_checked", 0);
+        if (since >= 0 && since < EVERY_MS) return;   // since < 0: the clock was ahead when it was saved; do not wait for it to catch up
         if (now - lastFailAt < RETRY_MS) return;
         if (!CHECKING.compareAndSet(false, true)) return;
         new Thread(new Runnable() {
@@ -61,6 +63,7 @@ final class Update {
     }
 
     private static String check(Context c) throws Exception {
+        HostLink.init(c);
         int versionCode = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
         String versionName = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
         String device = deviceId(c);
@@ -70,6 +73,7 @@ final class Update {
             + "&version_name=" + enc(versionName)
             + "&device_id=" + enc(device)
             + "&model=" + enc(model(c))
+            + "&channel=" + enc(SysUpdate.channel())
             + (token.length() > 0 ? "&token=" + enc(token) : "");
         JSONObject j = new JSONObject(get(url, c));
         if (!j.optBoolean("update", false)) return "已是最新版本";
@@ -151,6 +155,13 @@ final class Update {
             out.delete();
             return "安装包校验失败";
         }
+        int cur = 0;
+        try { cur = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode; } catch (Exception ignored) { }
+        if (pi.versionCode <= cur) {   // the host installs with -d (downgrade allowed): never hand it an APK that is not newer
+            android.util.Log.e("VeraUpdate", "downloaded versionCode " + pi.versionCode + " is not newer than " + cur);
+            out.delete();
+            return "安装包不比当前版本新，没有安装";
+        }
         out.setReadable(true, false);
         android.util.Log.d("VeraUpdate", "downloaded " + out.length() + " installing");
         HostLink.cmd("install " + out.getAbsolutePath());   // absolute path: the staging folder is not always .upload
@@ -198,6 +209,7 @@ final class Update {
 
     /** Check for a VeraHome APK update immediately (manual "check now"). */
     static void now(final Context c) {
+        HostLink.init(c);
         if (c instanceof android.app.Activity) {
             final android.app.Activity a = (android.app.Activity) c;
             if (!BindGate.ensureBound(a, "系统 OTA 更新", BindGate.OTA_REASON_TEXT, new Runnable() {

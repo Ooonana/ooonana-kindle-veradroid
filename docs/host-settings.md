@@ -369,7 +369,7 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
 
 没法在模拟器上验证的：真机上 USB 连电脑（模拟器没有 USB 主机，镜像里的 `mtp` 任务也被替换成了空任务）。
 
-## 8. 设备上的新设置入口（分支 `feat/parity-gaps`，VeraHome `HostSettingsActivity`）
+## 8. 设备上的新设置入口（VeraHome `HostSettingsActivity`）
 
 以前只有宿主 / 传书网页能改的键，现在设置页里有入口，全部走 `HostLink.settings`（`ctl/settings.new` + `apply` → `settings.conf`）。每项一行“‹ 值 ›”步进，点一下只改这一行的字。
 
@@ -396,7 +396,7 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
   从 Kindle 书库重新打开冻结的 Android 不问（那时已经过了 Kindle 自己的锁屏）。
 - 锁屏是 `TYPE_SYSTEM_ERROR` 全屏悬浮窗，盖住状态栏、面板、导航条；返回键无效；锁着时宿主手势 `panel` / `switch` / `home` / `back` 被 HostService 忽略。
   不挡回 Kindle：锁屏上有“回到 Kindle”按钮（`exit`），宿主的四角长按 `kindle` 和电源键本来就不经过 Android。
-- 输错：连续 5 次 → 30 秒不让输（存盘，重启 Android 不清零；时钟往回拨最多也只等 30 秒）；之后每再错 5 次再等 30 秒。等待时不倒计时，到点改一次字。
+- 输错：连续 5 次 → 30 秒不让输；之后每再错一次等待翻倍（60 秒、2、4、8、16、32 分钟），最多 1 小时，输对才清零（存盘，重启 Android 不清零；时钟往回拨最多也只等当前这一档）。等待时不倒计时，到点改一次字。（2026-11-26 起；以前每 5 次只等 30 秒，4 位密码约 17 小时可试完。）
 - 忘了密码：USB 连电脑，在 Kindle 存储的 `veradroid/` 里放 `reset-pin.txt`（也认 `reset-pin`、`RESET-PIN.txt`），拔线后打开 VeraDroid 或从屏保醒来：
   宿主 `lock_reset_check`（冷启动的 `after_boot`、书库解冻、屏保醒来）删掉文件并写 `ctl/lock.reset`，HostService 清掉密码并提示“锁屏密码已清除”。
 

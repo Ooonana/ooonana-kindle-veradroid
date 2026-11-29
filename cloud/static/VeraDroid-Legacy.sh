@@ -18,17 +18,6 @@ mkdir -p /mnt/us/veradroid/logs 2>/dev/null
 if : >>"$LOG" 2>/dev/null; then exec >>"$LOG" 2>&1; fi   # 写不了日志也继续
 echo "==== $(date) online install: uid=$(id -u 2>/dev/null) fw=$(head -1 /etc/prettyversion.txt 2>/dev/null) exp=${VD_EXPERIMENTAL:-0}"
 rm -f /tmp/vd-progress.on
-# say / fail：整屏写（screen 在下面定义，调用时才找；中文写不出来时 eips 写第二个参数里的英文）。安装器画了整屏进度画面
-# （/tmp/vd-progress.on）时不再往上写：出错原因和代码已经在画面上
-say() { echo "$1"; [ -f /tmp/vd-progress.on ] && return 0; if type screen >/dev/null 2>&1; then EN=${2:-VeraDroid}; screen "$1"; EN=; else eips 1 2 "${2:-VeraDroid}" >/dev/null 2>&1 || true; fi; }
-fail() { echo "$1"; if [ ! -f /tmp/vd-progress.on ] && type screen >/dev/null 2>&1; then EN="${2:-VeraDroid: install failed}|Log: veradroid/logs/install.log"; screen "$1" "日志：veradroid/logs/install.log"; EN=; fi; sleep 10; exit 1; }
-[ "$(id -u 2>/dev/null)" = 0 ] || fail "VeraDroid：需要 root 权限，请确认越狱已生效" "VeraDroid: needs root (is the jailbreak active?)"
-command -v curl >/dev/null 2>&1 || fail "VeraDroid：找不到 curl，无法联网安装；请改用离线整包" "VeraDroid: no curl; use the offline package"
-# ---- 只在模拟器上验证过的机型（3.0 内核 PW2 / PW3 / Voyage，4.1 内核 PW4 / 入门款 2019 / Oasis 2 / Oasis 3）----
-# 先在屏幕上把风险说清楚，要用户在 10 秒到 2 分钟之内再点一次本脚本才继续（Kindle 上没有键盘，这是最简单的“确认”）。
-# 真机验证过的实验机型（PW5 / KT5 / KT6 / Scribe，4.9 / 5.x 内核）不经过这里，流程和以前一样。
-EMU=
-case "$(uname -r)" in 3.*) EMU="3.0 内核（PW2 / PW3 / Voyage 一代）"; EMU_EN="kernel 3.0 (PW2/PW3/Voyage)" ;; 4.1.*) EMU="4.1 内核（PW4 / 入门款 2019 / Oasis 2 / Oasis 3）"; EMU_EN="kernel 4.1 (PW4/KT4/Oasis 2/Oasis 3)" ;; esac
 EN=   # eips 后备时显示的英文（eips 没有中文字形）
 screen() { # 多行文字，整屏显示。优先 fbink + Kindle 自带中文字体（eips 没有中文字形）；都不行就用 eips 写 $EN 里的英文（| 分行）
     eips -c >/dev/null 2>&1 || true
@@ -52,6 +41,30 @@ screen() { # 多行文字，整屏显示。优先 fbink + Kindle 自带中文字
     fi
     r=1; printf '%s\n' "${EN:-$txt}" | tr '|' '\n' | while IFS= read -r l; do eips 1 $r "$l" >/dev/null 2>&1 || true; r=$((r + 2)); done
 }
+# say / fail：整屏写（中文写不出来时 eips 写第二个参数里的英文）。安装器画了整屏进度画面
+# （/tmp/vd-progress.on）时不再往上写：出错原因和代码已经在画面上
+say() { echo "$1"; [ -f /tmp/vd-progress.on ] && return 0; if type screen >/dev/null 2>&1; then EN=${2:-VeraDroid}; screen "$1"; EN=; else eips 1 2 "${2:-VeraDroid}" >/dev/null 2>&1 || true; fi; }
+fail() {
+    echo "$1"
+    if [ ! -f /tmp/vd-progress.on ]; then
+        if type screen >/dev/null 2>&1; then
+            EN="${2:-VeraDroid: install failed}|Log: veradroid/logs/install.log"
+            screen "$1" "日志：veradroid/logs/install.log"
+            EN=
+        else
+            eips 1 2 "${2:-VeraDroid: install failed}" >/dev/null 2>&1 || true
+            eips 1 4 "Log: veradroid/logs/install.log" >/dev/null 2>&1 || true
+        fi
+    fi
+    sleep 10; exit 1
+}
+[ "$(id -u 2>/dev/null)" = 0 ] || fail "VeraDroid：需要 root 权限，请确认越狱已生效" "VeraDroid: needs root (is the jailbreak active?)"
+command -v curl >/dev/null 2>&1 || fail "VeraDroid：找不到 curl，无法联网安装；请改用离线整包" "VeraDroid: no curl; use the offline package"
+# ---- 只在模拟器上验证过的机型（3.0 内核 PW2 / PW3 / Voyage，4.1 内核 PW4 / 入门款 2019 / Oasis 2 / Oasis 3）----
+# 先在屏幕上把风险说清楚，要用户在 10 秒到 2 分钟之内再点一次本脚本才继续（Kindle 上没有键盘，这是最简单的“确认”）。
+# 真机验证过的实验机型（PW5 / KT5 / KT6 / Scribe，4.9 / 5.x 内核）不经过这里，流程和以前一样。
+EMU=
+case "$(uname -r)" in 3.*) EMU="3.0 内核（PW2 / PW3 / Voyage 一代）"; EMU_EN="kernel 3.0 (PW2/PW3/Voyage)" ;; 4.1.*) EMU="4.1 内核（PW4 / 入门款 2019 / Oasis 2 / Oasis 3）"; EMU_EN="kernel 4.1 (PW4/KT4/Oasis 2/Oasis 3)" ;; esac
 if [ -z "$EMU" ]; then
     EN="VeraDroid OLD-model installer|This Kindle is not an old model (kernel $(uname -r)).|Nothing was changed.|PW6: use the PW6 script from the website;|PW5 / Kindle 2022 / 2024: the Experimental one."
     screen "VeraDroid 老机型安装" "-------------------------------" "这台 Kindle 不是老机型（内核 $(uname -r)）。" \
@@ -94,19 +107,21 @@ say "VeraDroid：正在下载安装器…" "VeraDroid: downloading the installer
 # 和 PW6 / PW5 / KT5 / KT6 共用的 bootstrap.sh 分开，发布老机型时不动它们的安装器
 BS_URL="$BASE/bootstrap.sh"; [ -n "$EMU" ] && BS_URL="$BASE/static/bootstrap-legacy.sh"
 BS_ALT="https://dl.wenjin.jp/bootstrap.sh"; [ -n "$EMU" ] && BS_ALT="https://dl.wenjin.jp/static/bootstrap-legacy.sh"
+BSF="/tmp/vd-bootstrap.$$.sh"
+trap 'rm -f "$BSF"' EXIT
 dl_bs() {
-    rm -f /tmp/vd-bootstrap.sh
+    rm -f "$BSF"
     for u in "$BS_URL?t=$(date +%s)" "$BS_ALT?t=$(date +%s)"; do
-        curl -fsSL --retry 2 --connect-timeout 20 --max-time 120 "$u" -o /tmp/vd-bootstrap.sh && [ -s /tmp/vd-bootstrap.sh ] && sh -n /tmp/vd-bootstrap.sh 2>/dev/null && return 0
+        curl -fsSL --retry 2 --connect-timeout 20 --max-time 120 "$u" -o "$BSF" && [ -s "$BSF" ] && sh -n "$BSF" 2>/dev/null && return 0
         echo "dl_bs: failed or truncated from $u"
-        rm -f /tmp/vd-bootstrap.sh
+        rm -f "$BSF"
     done
     return 1
 }
 dl_bs || fail "VeraDroid：下载安装器失败或不完整，请检查 Wi-Fi；国内网络可改用离线整包" "VeraDroid: installer download failed or truncated (Wi-Fi?)"
-VD_INSTALLER="$0" sh /tmp/vd-bootstrap.sh
+VD_INSTALLER="$0" sh "$BSF"
 rc=$?
-rm -f /tmp/vd-bootstrap.sh
+rm -f "$BSF"
 echo "bootstrap rc=$rc"
 [ "$rc" = 0 ] || fail "VeraDroid：安装失败（代码 $rc）" "VeraDroid: install failed (code $rc)"
 # 安装器不认这个文件名、不会删它；整个脚本已经在 { } 里读完了，自己删掉是安全的（卸载也不会留下这个入口）

@@ -91,6 +91,7 @@ final class Transfer {
     private static Transfer inst;
 
     static synchronized Transfer get(Context c) {
+        HostLink.init(c);
         if (inst == null) inst = new Transfer(c.getApplicationContext());
         return inst;
     }
@@ -100,19 +101,22 @@ final class Transfer {
     final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newCachedThreadPool();
+    /** At most this many connections are served at once (a thread each); the rest are closed straight away. */
+    static final int MAX_CONN = 16, MAX_CONN_PER_IP = 10;
+    /** A request head must arrive within HEAD_DEADLINE_MS in total and no read may stall for more than HEAD_READ_MS (slow-drip clients). */
+    static final int HEAD_READ_MS = 10000, HEAD_DEADLINE_MS = 20000, BODY_READ_MS = 60000;
+    private final ConnGate gate = new ConnGate(MAX_CONN, MAX_CONN_PER_IP);
     private final SecureRandom rnd = new SecureRandom();
     private ServerSocket server;
     private volatile boolean running;
     private int port = PORT;
     private String lastError = "";
-    private String pin = "";
+    private final PinGuard guard = new PinGuard(rnd);
     private String session = "";
     private String csrf = "";      // 每个会话一个：所有 POST 都要在 X-VD-Token 头里带上（别的网站拿不到它，没法替你点删除）
     private WebAdmin admin;
     private long idleMs = 30 * 60 * 1000L;
     private long lastUse, lastPoke;
-    private int failures;
-    private long lockedUntil;
     final List<Task> tasks = new ArrayList<Task>();
     private int taskSeq = 0;
     private int received;
@@ -146,7 +150,7 @@ final class Transfer {
     boolean running() { return running; }
     /** 上次有人用传书网页到现在多久（毫秒）；没开着时是 -1。 */
     long idleMs() { return running ? System.currentTimeMillis() - lastUse : -1; }
-    String pin() { return pin; }
+    String pin() { return guard.pin(); }
     /** 正在用的端口（8080 被占时是备用端口）。 */
     int port() { return port; }
     /** 上次打不开的原因（给屏幕看的中文）；打开成功后是空的。 */
@@ -190,11 +194,10 @@ final class Transfer {
             return false;
         }
         lastError = "";
-        pin = String.format(Locale.US, "%04d", rnd.nextInt(10000));
+        guard.reset();
         session = Long.toHexString(rnd.nextLong()) + Long.toHexString(rnd.nextLong());
         csrf = Long.toHexString(rnd.nextLong()) + Long.toHexString(rnd.nextLong());
         if (admin == null) admin = new WebAdmin(this, ctx);
-        failures = 0; lockedUntil = 0;
         // “自动关闭”的设置：以前只有从设置页打开时才读，从下拉面板 / 传书页打开一律 30 分钟
         try { setIdleMinutes(Store.prefs(ctx, "home").getInt("xfer_idle", 30)); } catch (Throwable ignored) { }
         running = true;
@@ -261,7 +264,11 @@ final class Transfer {
         while (running) {
             try {
                 final Socket s = server.accept();
-                pool.execute(new Runnable() { @Override public void run() { handle(s); } });
+                final String ip = s.getInetAddress() == null ? "?" : s.getInetAddress().getHostAddress();
+                if (!gate.tryAcquire(ip)) { try { s.close(); } catch (Exception ignored) { } continue; }
+                try {
+                    pool.execute(new Runnable() { @Override public void run() { try { handle(s); } finally { gate.release(ip); } } });
+                } catch (Throwable e) { gate.release(ip); try { s.close(); } catch (Exception ignored) { } }
             } catch (Exception e) {
                 if (!running) break;
             }
@@ -279,11 +286,12 @@ final class Transfer {
 
     private void handle(Socket s) {
         try {
-            s.setSoTimeout(60000);
+            s.setSoTimeout(HEAD_READ_MS);
             InputStream in = new BufferedInputStream(s.getInputStream(), 65536);
             OutputStream out = s.getOutputStream();
-            Req r = readHead(in);
+            Req r = readHead(in, System.nanoTime() + HEAD_DEADLINE_MS * 1000000L);
             if (r == null) return;
+            s.setSoTimeout(BODY_READ_MS);
             r.ip = s.getInetAddress().getHostAddress();
             lastUse = System.currentTimeMillis();
             if (lastUse - lastPoke > 20000) { lastPoke = lastUse; HostLink.cmd("poke"); }   // somebody is using it: keep the Kindle from going to sleep
@@ -296,10 +304,11 @@ final class Transfer {
         }
     }
 
-    private Req readHead(InputStream in) throws IOException {
+    private Req readHead(InputStream in, long deadlineNanos) throws IOException {
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         int state = 0, c;
         while ((c = in.read()) >= 0) {
+            if (System.nanoTime() - deadlineNanos > 0) return null;   // slow drip: give up
             bo.write(c);
             if (bo.size() > 32768) return null;
             if (c == '\r' && (state == 0 || state == 2)) state++;
@@ -401,7 +410,7 @@ final class Transfer {
             String given = new String(body(r, in, 256), "UTF-8").trim();
             if (given.startsWith("pin=")) given = given.substring(4);
             int verdict = checkPin(given);
-            if (verdict == 2) json(out, 429, obj("ok", false, "msg", "输错次数太多，请 1 分钟后再试"));
+            if (verdict == 2) json(out, 429, obj("ok", false, "msg", "输错次数太多，请稍后再试（连续输错会越等越久，错太多次 PIN 会自动换新的，以 Kindle 屏幕上显示的为准）"));
             else if (verdict == 0) send(out, 200, "application/json", "{\"ok\":true}".getBytes("UTF-8"), "Set-Cookie: vdt=" + session + "; Path=/; HttpOnly; SameSite=Strict\r\n");
             else json(out, 401, obj("ok", false, "msg", "PIN 不对"));
             return;
@@ -412,6 +421,12 @@ final class Transfer {
         if (r.method.equals("POST")) {
             String tok = r.h.get("x-vd-token");
             if (tok == null || !constEq(tok, csrf)) { json(out, 403, obj("ok", false, "msg", "页面已过期，请刷新", "csrf", true)); return; }
+        }
+        // Kindle 上的锁屏还锁着（LockScreen）：网页的 PIN 只是传输用的，不能绕过锁屏去截屏、看文件、删东西、开 SSH……
+        // 只答 /api/state（页面据此显示“已锁屏”），其余一律 423，包括上传。
+        if (LockScreen.locked(ctx) && !(r.method.equals("GET") && r.path.equals("/api/state"))) {
+            json(out, 423, obj("ok", false, "locked", true, "msg", "Kindle 上的 VeraDroid 已锁屏：请先在 Kindle 上输入锁屏密码解锁，再刷新这个网页"));
+            return;
         }
         if (admin != null && admin.handle(r, in, out)) return;
 
@@ -466,7 +481,7 @@ final class Transfer {
         String ver = "";
         try { ver = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; } catch (Exception ignored) { }
         return obj("ok", true, "name", Update.model(ctx), "free", d.getUsableSpace(), "received", received,
-            "idleMin", idleMs / 60000, "books", BOOKS, "kindle", KINDLE, "token", csrf, "home", ver);
+            "idleMin", idleMs / 60000, "books", BOOKS, "kindle", KINDLE, "token", csrf, "home", ver, "locked", LockScreen.locked(ctx));
     }
 
     private JSONObject tasksJson() {
@@ -504,13 +519,7 @@ final class Transfer {
      * 4 位 PIN 几秒就能试完。登录和“加 SSH 公钥”前的再次确认共用这一个计数。
      */
     int checkPin(String given) {
-        if (given == null) given = "";
-        synchronized (loginLock) {
-            if (System.currentTimeMillis() < lockedUntil) return 2;
-            if (pin.length() == 4 && constEq(given, pin)) { failures = 0; return 0; }
-            if (++failures >= 5) { lockedUntil = System.currentTimeMillis() + 60000; failures = 0; }
-            return 1;
-        }
+        return guard.check(given, System.currentTimeMillis());
     }
 
     // Kindle 的书库会把 documents 里的 .sh 当成“书”，点一下就以 root 运行（VeraDroid 自己的启动入口就是这样）。
@@ -528,7 +537,7 @@ final class Transfer {
         File f = new File(dirFor(which), name);
         if (!f.isFile()) return obj("ok", false, "msg", "文件不存在");
         if (!f.delete()) return obj("ok", false, "msg", "删除失败（文件受保护或书库为只读挂载）");
-        if (Lib.isBook(name)) Lib.scan(ctx, 0);
+        if (Lib.isBook(name)) { Lib.purgeReaderState(ctx, f.getAbsolutePath()); Lib.scan(ctx, 0); }
         return obj("ok", true);
     }
 
@@ -603,6 +612,8 @@ final class Transfer {
         return n;
     }
 
+    private static final Object FILE_LOCK = new Object();
+
     static File uniqueFile(File dir, String name) {
         dir.mkdirs();
         String cn = cleanName(name);
@@ -651,36 +662,127 @@ final class Transfer {
      * writes (ctl/inst.<name>). Returns the host's output ("Success" or the reason), or null when nothing came back in
      * INSTALL_WAIT_MS. {@code p} gets the elapsed minutes once a minute.
      */
+    /** Ensure staged APK filenames only use ASCII [A-Za-z0-9._-] without leading dots or "..". */
+    static String safeApkName(String prefix, String raw) {
+        String s = raw == null ? "" : raw.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (s.toLowerCase(Locale.US).endsWith(".apk")) s = s.substring(0, s.length() - 4);
+        if (s.length() > 64) s = s.substring(0, 64);
+        s = s.replaceAll("\\.{2,}", ".");
+        while (s.startsWith(".")) s = s.substring(1);
+        while (s.endsWith(".") || s.endsWith("_") || s.endsWith("-")) s = s.substring(0, s.length() - 1);
+        if (s.isEmpty()) s = String.valueOf(System.currentTimeMillis());
+        String p = (prefix == null || prefix.isEmpty()) ? "" : prefix.replaceAll("[^A-Za-z0-9._-]", "").replaceAll("\\.{2,}", ".");
+        while (p.startsWith(".")) p = p.substring(1);
+        while (p.endsWith(".")) p = p.substring(0, p.length() - 1);
+        return (p.isEmpty() ? "" : p + "-") + s + ".apk";
+    }
+
+    private static long pkgUpdateTime(Context c, android.content.pm.PackageInfo want) {
+        if (c == null || want == null || want.packageName == null) return -1L;
+        try { return c.getPackageManager().getPackageInfo(want.packageName, 0).lastUpdateTime; } catch (Exception e) { return -1L; }
+    }
+
+    private static boolean installedAfter(Context c, android.content.pm.PackageInfo want, boolean alreadyInstalled, long prevUpdateTime) {
+        if (c == null || want == null || !installedNow(c, want)) return false;
+        if (!alreadyInstalled) return true;
+        long cur = pkgUpdateTime(c, want);
+        return cur > 0 && cur != prevUpdateTime;
+    }
+
     static String hostInstall(File staged, InstallProgress p) {
-        File res = new File(HostLink.CTL + "inst." + staged.getName());
-        boolean hadOld = res.isFile();
-        long oldMod = hadOld ? res.lastModified() : 0L;
-        long oldLen = hadOld ? res.length() : -1L;
-        boolean sawGone = !hadOld || res.delete();
-        HostLink.cmd("install " + staged.getAbsolutePath());   // absolute: the host accepts the shared and our own staging folder
-        long start = System.currentTimeMillis(), until = start + INSTALL_WAIT_MS;
-        int shown = 0;
-        while (System.currentTimeMillis() < until) {
-            try { Thread.sleep(1500); } catch (InterruptedException e) { return null; }
-            if (!res.isFile()) {
-                sawGone = true;
-            } else if (sawGone || res.lastModified() != oldMod || res.length() != oldLen) {
-                String out = "";
-                java.io.BufferedReader r = null;
-                try {
-                    r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(res), "UTF-8"));
-                    String line; StringBuilder sb = new StringBuilder();
-                    while ((line = r.readLine()) != null) sb.append(line).append(' ');
-                    out = sb.toString().trim();
-                } catch (Exception ignored) { }
-                finally { if (r != null) try { r.close(); } catch (Exception ignored) { } }
-                res.delete();
-                return out.length() == 0 ? "宿主没有给出结果" : out;
-            }
-            int m = (int) ((System.currentTimeMillis() - start) / 60000L);
-            if (m != shown && p != null) { shown = m; p.minutes(m); }
+        return hostInstall(null, staged, null, p);
+    }
+
+    static String hostInstall(Context ctx, File staged, android.content.pm.PackageInfo want, InstallProgress p) {
+        if (ctx != null) HostLink.init(ctx);
+        String nm = staged.getName();
+        File renamed = null;
+        if (!nm.matches("[A-Za-z0-9_-][A-Za-z0-9._-]*") || nm.contains("..")) {
+            File cand = new File(staged.getParentFile(), safeApkName("apk-" + (System.currentTimeMillis() % 100000L), nm));
+            if (staged.renameTo(cand)) { staged = cand; renamed = cand; }
         }
-        return null;
+        try {
+            if (want == null && ctx != null) want = apkInfo(ctx, staged);
+            boolean alreadyInstalled = ctx != null && installedNow(ctx, want);
+            long prevUpdateTime = alreadyInstalled ? pkgUpdateTime(ctx, want) : -1L;
+            File res = new File(HostLink.CTL + "inst." + staged.getName());
+            boolean hadOld = res.isFile();
+            long oldMod = hadOld ? res.lastModified() : 0L;
+            long oldLen = hadOld ? res.length() : -1L;
+            boolean sawGone = !hadOld || res.delete();
+            File stFile = new File(HostLink.CTL + "apkinst.status");
+            long oldStMod = stFile.isFile() ? stFile.lastModified() : 0L;
+            String oldStStart = stFile.isFile() ? HostLink.kv(stFile.getPath()).get("start") : null;
+            final java.util.concurrent.atomic.AtomicReference<String> sendErr = new java.util.concurrent.atomic.AtomicReference<String>();
+            final HostLink.InstallCallback sendCb = new HostLink.InstallCallback() {
+                @Override public void onError(String reason) { sendErr.compareAndSet(null, reason); }
+            };
+            HostLink.sendInstall(ctx, staged.getAbsolutePath(), sendCb);   // absolute: the host accepts the shared and our own staging folder
+            long retryMs = Math.max(25000L, staged.length() / (2L * 1024L * 1024L) * 1000L);
+            long noAckTimeoutMs = Math.max(90000L, retryMs + 60000L);
+            long startUp = android.os.SystemClock.uptimeMillis(), untilUp = startUp + INSTALL_WAIT_MS;
+            long lastPkgCheck = startUp;
+            boolean accepted = false, retried = false;
+            int shown = 0;
+            while (android.os.SystemClock.uptimeMillis() < untilUp) {
+                try { Thread.sleep(1500); } catch (InterruptedException e) { return null; }
+                if (!res.isFile()) {
+                    sawGone = true;
+                } else if (sawGone || res.lastModified() != oldMod || res.length() != oldLen) {
+                    String out = "";
+                    java.io.BufferedReader r = null;
+                    try {
+                        r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(res), "UTF-8"));
+                        String line; StringBuilder sb = new StringBuilder();
+                        while ((line = r.readLine()) != null) sb.append(line).append(' ');
+                        out = sb.toString().trim();
+                    } catch (Exception ignored) { }
+                    finally { if (r != null) try { r.close(); } catch (Exception ignored) { } }
+                    res.delete();
+                    return out.length() == 0 ? "宿主没有给出结果" : out;
+                }
+                long nowUp = android.os.SystemClock.uptimeMillis();
+                long elapsed = nowUp - startUp;
+                if (ctx != null && want != null && nowUp - lastPkgCheck >= 5000L) {
+                    lastPkgCheck = nowUp;
+                    if (installedAfter(ctx, want, alreadyInstalled, prevUpdateTime)) {
+                        res.delete();
+                        return "Success";
+                    }
+                }
+                if (!accepted && stFile.isFile()) {
+                    long stMod = stFile.lastModified();
+                    Map<String, String> stMap = HostLink.kv(stFile.getPath());
+                    String stStart = stMap.get("start");
+                    boolean fresh = oldStMod == 0L || stMod != oldStMod
+                        || (stStart != null && !stStart.equals(oldStStart));
+                    if (fresh && staged.getName().equals(stMap.get("name"))) {
+                        accepted = true;
+                    }
+                }
+                if (!accepted && sendErr.get() != null) {
+                    android.util.Log.e("Transfer", "hostInstall: sendInstall failed for " + staged.getName() + ": " + sendErr.get());
+                    return sendErr.get();
+                }
+                if (!accepted && !retried && elapsed >= retryMs) {
+                    retried = true;
+                    android.util.Log.w("Transfer", "hostInstall: no host ack in " + (retryMs / 1000L) + "s for " + staged.getName() + ", resending");
+                    HostLink.sendInstall(ctx, staged.getAbsolutePath(), sendCb);
+                } else if (!accepted && elapsed >= noAckTimeoutMs) {
+                    if (installedAfter(ctx, want, alreadyInstalled, prevUpdateTime)) {
+                        res.delete();
+                        return "Success";
+                    }
+                    android.util.Log.e("Transfer", "hostInstall: no host ack in " + (noAckTimeoutMs / 1000L) + "s for " + staged.getName());
+                    return "宿主未响应安装请求，请重启 VeraDroid 后重试";
+                }
+                int m = (int) (elapsed / 60000L);
+                if (m != shown && p != null) { shown = m; p.minutes(m); }
+            }
+            return null;
+        } finally {
+            if (renamed != null) renamed.delete();
+        }
     }
 
     /** Package name and versionCode of an APK file, or null. */
@@ -704,7 +806,7 @@ final class Transfer {
                     if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
                     staged.setReadable(true, false);
                     android.content.pm.PackageInfo want = apkInfo(ctx, staged);
-                    String out = hostInstall(staged, new InstallProgress() {
+                    String out = hostInstall(ctx, staged, want, new InstallProgress() {
                         @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; }
                     });
                     if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
@@ -765,12 +867,12 @@ final class Transfer {
             if (part.filename == null || part.filename.length() == 0) { mp.skip(); continue; }
             if (isScript(cleanName(part.filename))) {
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", "不支持上传脚本文件"));
+                results.put(obj("ok", false, "name", part.filename, "state", "error", "msg", "不支持上传脚本文件", "error", "不支持上传脚本文件"));
                 continue;
             }
             if ("gallery".equals(to) && !cleanName(part.filename).toLowerCase(Locale.US).matches(".*\\.(jpe?g|png|webp)")) {
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", "壁纸图库只收 jpg / png / webp 图片"));
+                results.put(obj("ok", false, "name", part.filename, "state", "error", "msg", "壁纸图库只收 jpg / png / webp 图片", "error", "壁纸图库只收 jpg / png / webp 图片"));
                 continue;
             }
             // 主题文件（壁纸 / 图标 / statusbar.json / .zip 主题包）先放到暂存目录，再交给 Theme 导入
@@ -780,19 +882,31 @@ final class Transfer {
             long rem = Math.max(0L, mp.remaining) + (mp.lim - mp.pos);
             if (destUsable < 64L * 1024 * 1024 || rem > destUsable - 64L * 1024 * 1024) {
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", "空间不够：剩余 " + (destUsable >> 20) + " MB（至少要留 64 MB）"));
+                String em = "空间不够：剩余 " + (destUsable >> 20) + " MB（至少要留 64 MB）";
+                results.put(obj("ok", false, "name", part.filename, "state", "error", "msg", em, "error", em));
                 continue;
             }
             Task t = newTask("upload", part.filename);
-            File dest = uniqueFile(destDir, part.filename);
+            boolean stageApk = folder == null && !"theme".equals(to) && isApk(part.filename);
+            File dest = stageApk
+                    ? new File(destDir, "up-" + t.id + "-" + (System.currentTimeMillis() % 1000000L) + ".apk")
+                    : uniqueFile(destDir, part.filename);
             t.total = -1;
             // 放进文件夹的先写成隐藏的临时文件、写完再改名：桌面按目录修改时间发现新图片，不能让它读到半个文件
-            final File part0 = folder != null ? new File(folder, ".vdpart-" + t.id + "-" + System.currentTimeMillis()) : dest;
+            File part0 = folder != null ? new File(folder, ".vdpart-" + t.id + "-" + System.currentTimeMillis()) : dest;
             FileOutputStream fo;
             File lib = null;      // 加密的 Kindle 书库：先收进自己的私有目录，再请宿主（root，有密钥）代写（webadmin.sh libput）
             String libId = null;
             try {
-                fo = new FileOutputStream(part0);
+                if (part0 == dest && !stageApk) {
+                    synchronized (FILE_LOCK) {
+                        if (dest.exists()) dest = uniqueFile(destDir, part.filename);
+                        part0 = dest;
+                        fo = new FileOutputStream(part0);
+                    }
+                } else {
+                    fo = new FileOutputStream(part0);
+                }
             } catch (IOException e) {
                 part0.delete();   // 有的错误（比如加密的书库）是文件已经建出来了才失败
                 String m = String.valueOf(e.getMessage());
@@ -808,7 +922,7 @@ final class Transfer {
                 t.state = "error"; t.msg = m.contains("Required key not available") ? "这台 Kindle 的书库是加密的，这个文件夹写不进去（书请放到书库最外层，或用数据线拷）" : "不能写入：" + m;
                 // 跳过这一个、接着收后面的：以前直接答复并关连接，请求体剩下的没读，浏览器看到的是连接被重置，前面传好的结果也没了
                 mp.skip();
-                results.put(obj("ok", false, "name", part.filename, "msg", t.msg));
+                results.put(obj("ok", false, "name", part.filename, "state", t.state, "msg", t.msg, "error", t.msg));
                 continue;
                 }
             }
@@ -820,7 +934,7 @@ final class Transfer {
                 part0.delete();
                 if (lib != null) lib.delete();
                 t.state = "error"; t.msg = "上传中断";
-                json(out, 200, obj("ok", false, "msg", "上传中断"));
+                json(out, 200, obj("ok", false, "msg", "上传中断", "error", "上传中断"));
                 return;
             }
             fo.close();
@@ -829,17 +943,30 @@ final class Transfer {
                 lib.delete();
                 if ("1".equals(kv.get("ok"))) { received++; t.state = "done"; t.msg = "已由宿主写进加密的 Kindle 书库：" + kv.get("name"); Lib.scan(ctx, 0); }
                 else { t.state = "error"; t.msg = "写进加密的 Kindle 书库失败（" + (kv.isEmpty() ? "宿主没有回应" : kv.get("error")) + "）"; }
-                results.put(obj("ok", "done".equals(t.state), "name", kv.containsKey("name") ? kv.get("name") : dest.getName(), "task", t.id, "state", t.state, "msg", t.msg));
+                boolean libOk = !"error".equals(t.state);
+                JSONObject libRes = obj("ok", libOk, "name", kv.containsKey("name") ? kv.get("name") : dest.getName(), "task", t.id, "state", t.state, "msg", t.msg);
+                if (!libOk) libRes.put("error", t.msg);
+                results.put(libRes);
                 continue;
             }
-            if (part0 != dest && !part0.renameTo(dest)) { part0.delete(); t.state = "error"; t.msg = "保存失败"; results.put(obj("ok", false, "name", dest.getName(), "msg", t.msg)); continue; }
+            if (part0 != dest) {
+                boolean moved;
+                synchronized (FILE_LOCK) {
+                    if (dest.exists()) dest = uniqueFile(destDir, part.filename);
+                    moved = part0.renameTo(dest);
+                }
+                if (!moved) { part0.delete(); t.state = "error"; t.msg = "保存失败"; results.put(obj("ok", false, "name", dest.getName(), "state", t.state, "msg", t.msg, "error", t.msg)); continue; }
+            }
             if ("theme".equals(to)) {
-                received++;
                 t.msg = Theme.importFile(ctx, dest);
                 t.state = t.msg.startsWith("导入失败") || t.msg.startsWith("不认识") || t.msg.contains("没有可用") ? "error" : "done";
+                if ("done".equals(t.state)) received++;
             } else if (folder != null) { received++; dest.setReadable(true, false); t.state = "done"; t.msg = "已保存到 " + dest.getName(); if (Lib.isBook(dest.getName())) Lib.scan(ctx, 0); }
             else afterFile(dest, t);
-            results.put(obj("name", dest.getName(), "task", t.id, "state", t.state, "msg", t.msg));
+            boolean itemOk = !"error".equals(t.state);
+            JSONObject itemRes = obj("ok", itemOk, "name", dest.getName(), "task", t.id, "state", t.state, "msg", t.msg);
+            if (!itemOk) itemRes.put("error", t.msg);
+            results.put(itemRes);
         }
         json(out, 200, obj("ok", true, "results", results));
     }
@@ -1000,8 +1127,14 @@ final class Transfer {
             return;
         }
         if (!isApk(f.getName())) {
-            File dest = uniqueFile(targetDir(f.getName(), to), f.getName());
-            if (!f.renameTo(dest)) {
+            File target = targetDir(f.getName(), to);
+            File dest;
+            boolean renamed;
+            synchronized (FILE_LOCK) {
+                dest = uniqueFile(target, f.getName());
+                renamed = f.renameTo(dest);
+            }
+            if (!renamed) {
                 File tmp = new File(dest.getParentFile(), ".vdpart-" + t.id + "-" + System.nanoTime());
                 FileOutputStream o = null;
                 InputStream i = null;
@@ -1012,7 +1145,12 @@ final class Transfer {
                     while ((n = i.read(b)) > 0) o.write(b, 0, n);
                     o.close(); o = null;
                     i.close(); i = null;
-                    if (!tmp.renameTo(dest)) {
+                    boolean moved;
+                    synchronized (FILE_LOCK) {
+                        if (dest.exists()) dest = uniqueFile(target, f.getName());
+                        moved = tmp.renameTo(dest);
+                    }
+                    if (!moved) {
                         tmp.delete(); f.delete();
                         t.state = "error"; t.msg = "保存失败";
                         return;
@@ -1096,6 +1234,7 @@ final class Transfer {
                 received++;
                 t.state = "done";
                 t.msg = "已由宿主写进加密的 Kindle 书库：" + kv.get("name");
+                Lib.scan(ctx, 0);
             } else {
                 t.state = "error";
                 t.msg = "写进加密的 Kindle 书库失败（" + (kv.isEmpty() ? "宿主没有回应" : kv.get("error")) + "）";

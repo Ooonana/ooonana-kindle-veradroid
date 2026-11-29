@@ -4,7 +4,30 @@
 # Set /mnt/base-us/veradroid/autoupdate to 0 to disable, to notify to only write $VD/update.available (no install).
 VD=/mnt/base-us/veradroid
 BASE=https://veradroid.wenjin.jp
-[ -f "$VD/network.conf" ] && . "$VD/network.conf"
+load_network_conf() {
+    [ -f "$1" ] || return 0
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line=$(printf '%s' "$_line" | tr -d '\r')
+        case "$_line" in ''|'#'*) continue ;; *=*) ;; *) continue ;; esac
+        _k=${_line%%=*}; _v=${_line#*=}
+        _k=${_k#export }
+        while :; do case "$_k" in ' '*|'	'*) _k=${_k#?} ;; *) break ;; esac; done
+        while :; do case "$_k" in *' '|*'	') _k=${_k%?} ;; *) break ;; esac; done
+        case "$_k" in VD_PROXY|VD_IP|VD_DNS|VD_DIRECT|BASE) ;; *) continue ;; esac
+        while :; do case "$_v" in ' '*|'	'*) _v=${_v#?} ;; *) break ;; esac; done
+        while :; do case "$_v" in *' '|*'	') _v=${_v%?} ;; *) break ;; esac; done
+        case "$_v" in \"*\") _v=${_v#\"}; _v=${_v%\"} ;; \'*\') _v=${_v#\'}; _v=${_v%\'} ;; esac
+        case "$_v" in *[\;\|\&\$\`\(\)\<\>\\\"\'\ \	]*) continue ;; esac
+        case "$_k" in
+            VD_PROXY)  VD_PROXY=$_v ;;
+            VD_IP)     VD_IP=$_v ;;
+            VD_DNS)    VD_DNS=$_v ;;
+            VD_DIRECT) VD_DIRECT=$_v ;;
+            BASE)      case "$_v" in http://*|https://*) BASE=$_v ;; esac ;;
+        esac
+    done < "$1"
+}
+load_network_conf "$VD/network.conf"
 CURL_OPTS=
 [ -n "${VD_PROXY:-}" ] && CURL_OPTS="$CURL_OPTS -x $VD_PROXY"
 [ -n "${VD_IP:-}" ] && CURL_OPTS="$CURL_OPTS --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"
@@ -92,6 +115,13 @@ ver_gt() {
 cur_version() {
     cat "$VD/version" 2>/dev/null || cat /mnt/base-us/system/veradroid/version 2>/dev/null || cat /mnt/base-us/veradroid-version 2>/dev/null || echo 0   # root-legacy
 }
+au_channel() {
+    _ac=$(cat "$VD/channel" 2>/dev/null | tr -d '\r\n')
+    if [ -z "$_ac" ] && [ -f /mnt/base-us/system/veradroid/settings.conf ]; then
+        _ac=$(sed -n 's/^UPDATE_CHANNEL=//p' /mnt/base-us/system/veradroid/settings.conf 2>/dev/null | tail -1 | tr -d '\r\n')
+    fi
+    case "$_ac" in beta) echo beta ;; *) echo stable ;; esac
+}
 sleep 120
 while :; do
     au_mine
@@ -100,14 +130,24 @@ while :; do
     # Old installs may not have a version file at all. Treat them as 0 so
     # auto-update can still bring them forward instead of silently skipping.
     [ -n "$cur" ] || cur=0
+    ch=$(au_channel)
     # 与 bootstrap.sh 一致：4.9 内核机型（PW5/KT5/KT6）跟随 k49 包的版本，不跟 PW6 的 /api/bootstrap
-    # 与 bootstrap.sh 一致：3.0 / 4.1 内核（legacy 整包：Cortex-A9 系统 + binder 模块）跟随 bootstrap-legacy.json；
-    # 以前 3.0 去比 /api/bootstrap（PW6 包的版本号），4.1 去比 k49 包的版本号：比的都不是自己装的那个包
-    case "$(uname -r)" in
-        3.*|4.1.*) meta="$BASE/static/bootstrap-legacy.json?t=$(date +%s)" ;;
-        4.*) meta="$BASE/static/bootstrap-k49.json?t=$(date +%s)" ;;
-        *) meta="$BASE/api/bootstrap" ;;
-    esac
+    # 与 bootstrap.sh 一致：3.0 / 4.1 内核（legacy 整包：Cortex-A9 系统 + binder 模块）跟随 bootstrap-legacy.json（beta 通道请求 -beta.json）
+    if [ "$ch" = beta ]; then
+        export VD_CHANNEL=beta
+        case "$(uname -r)" in
+            3.*|4.1.*) meta="$BASE/static/bootstrap-legacy-beta.json?t=$(date +%s)" ;;
+            4.*) meta="$BASE/static/bootstrap-k49-beta.json?t=$(date +%s)" ;;
+            *) meta="$BASE/static/bootstrap-pw6-beta.json?t=$(date +%s)" ;;
+        esac
+    else
+        unset VD_CHANNEL 2>/dev/null || VD_CHANNEL=
+        case "$(uname -r)" in
+            3.*|4.1.*) meta="$BASE/static/bootstrap-legacy.json?t=$(date +%s)" ;;
+            4.*) meta="$BASE/static/bootstrap-k49.json?t=$(date +%s)" ;;
+            *) meta="$BASE/api/bootstrap" ;;
+        esac
+    fi
     json=$(au_meta "$meta" 2>/dev/null) || { sleep 3600; continue; }
     # 版本号有 "version":"x" 和 "version": "x" 两种写法
     new=$(printf '%s' "$json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
@@ -115,14 +155,17 @@ while :; do
     # loop 镜像机型停机时系统盘已卸载，回退读镜像外的 $VD/model；4.9.* 内核一律置 VD_EXPERIMENTAL=1
     m=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat "$VD/model" 2>/dev/null)
     case "$m" in ''|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
-    case "$(uname -r)" in 4.9.*) export VD_EXPERIMENTAL=1 ;; esac
+    case "$(uname -r)" in 3.*|4.1.*|4.9.*) export VD_EXPERIMENTAL=1 ;; esac
     [ -n "$new" ] || { sleep 3600; continue; }
     # 只往新版本更新：本地版本更新（比如用离线包装了新版）时绝不降级（KT6 模拟器实测 0.25 被拉回 0.24）
     # 只在模拟器上验证过的机型（$VD/tested = emulator-only）：内核模块（binder / uinput / zram）换了的更新绝不在后台悄悄装，
     # 要用户自己再点一次“VeraDroid 安装（实验机型）”（会再看到警告并确认）。模块没变（kmod 编号相同）的更新照常自动装。
     # 0.8.13 起：元数据里有每个套件的编号（"kmodsets"）时只看这台机器加载的那一套变没变（au_kmod_mine）；
     # 没有，或认不出这台机器用哪一套时，照旧比整体编号（"kmod" 和 $VD/kmod.id，0.8.12 及以前的更新程序只会比这个）。
-    if [ "$(cat "$VD/tested" 2>/dev/null)" = emulator-only ]; then
+    au_emuonly=0
+    [ "$(cat "$VD/tested" 2>/dev/null)" = emulator-only ] && au_emuonly=1
+    case "$(uname -r)" in 3.*|4.1.*) au_emuonly=1 ;; esac
+    if [ "$au_emuonly" = 1 ]; then
         nk=$(printf '%s' "$json" | sed -n 's/.*"kmod": *"\([^"]*\)".*/\1/p')
         ks=$(printf '%s' "$json" | sed -n 's/.*"kmodsets": *"\([^"]*\)".*/\1/p'); mine=; kok=
         [ -n "$ks" ] && mine=$(au_kmod_mine)

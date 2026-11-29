@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 锁屏密码（VeraHome 的 LockScreen.java，docs/host-settings.md 第 9 节）。密码本身只在 Android 里（VeraHome 私有目录，加盐哈希）；
 # 宿主只做两件事：
 #   lock_request      屏保前 / 醒来后让桌面盖上锁屏（ctl/act.lock；没设密码时桌面什么都不做）

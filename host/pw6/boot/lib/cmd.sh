@@ -3,6 +3,21 @@
 # 一行一条：exit stop restart diag diag-upload feedback clear invert status apply | light N | warmth N | wifi 0|1
 #   compile all|<包> | localupdate check|install（完整列表见 docs/host-settings.md）
 numeric() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
+# 桌面看完的 $X/ctl/<名字>（目录属 root，桌面自己删不掉）。命令 FIFO 是 666、Android 里任何应用都能写：
+# act.lock（锁屏请求）、lock.reset（密码重置）、usb.ask（USB 询问）被别的应用抢先删掉，就能躲过锁屏 / 吞掉提示。
+# 这三个只认 wa 来的（VeraHome 私有目录里的请求，webadmin.sh 的 wa_request 核对属主是 VeraHome），FIFO 来的不删。
+ctl_ack() { # 名字 来源（fifo | wa）
+    case "$1" in
+        act.lock|lock.reset|usb.ask)
+            [ "$2" = wa ] || { t "ctlack $1 refused: only VeraHome (wa) may acknowledge it"; return 0; }
+            rm -f "$X/ctl/$1" ;;
+        app|storage.notice|usb.gone|saver.listed|storage.result|optimize.result)
+            rm -f "$X/ctl/$1" ;;
+        notice.*|act.*)
+            case "$1" in */*|*..*) ;; *) rm -f "$X/ctl/$1" ;; esac ;;
+    esac
+    return 0
+}
 # 调亮度（桌面面板的亮度条、管理网页、优化建议都走这里）。自动亮度开着（powerd flAuto=1）时 powerd 按光线传感器隔一会儿
 # 就把亮度改回去，看起来就是“调了没反应”（PW5 签名版等带传感器的机型；桌面的“自动”开关只在宿主认出传感器时才显示，
 # 认不出时用户关不掉它）。手动调了就是要手动：先把自动关掉。设完读回来，对不上就记一行（诊断里看得到是哪一步没生效）。
@@ -98,11 +113,13 @@ DIAG_URL=https://veradroid.wenjin.jp/api/diag/upload
 diag_result() { printf '%s\n' "$@" > $X/ctl/diag.upload.tmp && mv -f $X/ctl/diag.upload.tmp $X/ctl/diag.upload.result; touch $X/ctl/diag.upload.done; }
 diag_upload() {
     rm -f $X/ctl/diag.upload.result
-    fb=$X/ctl/feedback.txt; note=
+    fb=$X/home/feedback.txt
+    [ -f "$fb" ] && [ ! -L "$fb" ] || fb=$X/ctl/feedback.txt
+    note=
     if [ "$1" = note ]; then
         # 先拿走：诊断要跑一两分钟，这期间别的上传（桌面崩溃时自动触发的）不该把这段话带走
         if [ -f "$fb" ] && [ ! -L "$fb" ]; then note=$W/feedback.$$; head -c 4000 "$fb" > "$note" 2>/dev/null || note=; fi
-        rm -f "$fb"
+        rm -f "$X/home/feedback.txt" "$X/ctl/feedback.txt"
         [ -n "$note" ] || { diag_result ok=0 "error=no feedback text"; return 1; }
     fi
     diag_save
@@ -199,6 +216,7 @@ wifi_unhex() {
 wifi_psk_put() { # 网络名十六进制 密码十六进制
     wifi_unhex "$1" >/dev/null || { echo "error=bad name"; return 0; }
     case "$2" in ''|*[!0-9a-f]*) echo "error=bad password"; return 0 ;; esac
+    [ $((${#2} % 2)) -eq 0 ] && [ ${#2} -le 128 ] || { echo "error=bad password"; return 0; }
     ( umask 077; printf '%s\n%s\n' "$1" "$2" > $W/wifi.psk.tmp && mv -f $W/wifi.psk.tmp $W/wifi.psk ) && echo "ok=1" || echo "error=store"
 }
 # wificonnect <网络名的 UTF-8 字节，十六进制>：十六进制只有 0-9a-f，不会有引号、空格、换行能混进 root 的命令行；
@@ -332,6 +350,39 @@ opt_run() {
       echo "compile_pending=$cp"; echo "compile_kicked=$ck"; echo "wifips=$ps"; } > "$r.tmp.$_op" && chmod 644 "$r.tmp.$_op" 2>/dev/null && mv -f "$r.tmp.$_op" $r
     t "optimize: MemAvailable $b -> $a MB, zram ${zo:-?}/${zc:-?} MB, compile pending $cp (started $ck), wifi ps ${ps:-?}"
 }
+# 切后台瞬时主动瘦身：新前台接管后异步通知刚退到后台的第三方 App 释放 Bitmap/Skia 缓存（15 秒同包冷却防抖）
+bg_trim_pkg() {
+    [ "${BG_TRIM:-1}" = 0 ] && return 0
+    _bt_prev=$1; _bt_new=$2
+    [ -n "$_bt_prev" ] && [ "$_bt_prev" != "$_bt_new" ] || return 0
+    case "$_bt_prev" in
+        ''|*[!A-Za-z0-9._]*|home|com.veradroid.home|com.veradroid.ime|android|com.android.systemui) return 0 ;;
+    esac
+    [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] || [ -f "$W/idlefz" ] && return 0
+    _bt_now=$(date +%s)
+    mkdir -p "$W/bgtrim" 2>/dev/null
+    _bt_last=$(cat "$W/bgtrim/$_bt_prev" 2>/dev/null)
+    if numeric "$_bt_last" && [ $((_bt_now - _bt_last)) -lt "${BG_TRIM_COOLDOWN:-15}" ]; then
+        return 0
+    fi
+    echo "$_bt_now" > "$W/bgtrim/$_bt_prev" 2>/dev/null || true
+    type adb_sh >/dev/null 2>&1 || return 0
+    (
+        _bt_d=${BG_TRIM_DELAY:-1}
+        [ "$_bt_d" -gt 0 ] 2>/dev/null && sleep "$_bt_d"
+        [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] || [ -f "$W/idlefz" ] && exit 0
+        [ "$(cat "$W/appprof.pkg" 2>/dev/null)" = "$_bt_prev" ] && exit 0
+        if type adb_sh_t >/dev/null 2>&1; then
+            adb_sh_t 10 "am send-trim-memory $_bt_prev COMPLETE" >/dev/null 2>&1
+        else
+            adb_sh "am send-trim-memory $_bt_prev COMPLETE" >/dev/null 2>&1
+        fi
+    ) </dev/null >/dev/null 2>&1 3>&- &
+}
+# 整包更新：后台脱离 cmd/watchdog 进程，stop.sh 杀掉 cmd 也能继续下载/替换；优先直连主站，仅在 network.conf 显式配置 VD_DIRECT 时先试直链；白名单解析 network.conf
+do_fullupdate() {
+    ( setsid sh -c 'm=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat /mnt/base-us/veradroid/model 2>/dev/null); case "$m" in ""|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac; _ch=$(cat /mnt/base-us/veradroid/channel 2>/dev/null | tr -d "\r\n"); [ -n "$_ch" ] || _ch=$(sed -n "s/^UPDATE_CHANNEL=//p" /mnt/base-us/system/veradroid/settings.conf 2>/dev/null | tail -1 | tr -d "\r\n"); [ "$_ch" = beta ] && export VD_CHANNEL=beta; export VD_FROM_HOME=1; B=/tmp/vd-fullupdate-bootstrap.sh; cd /; U=/dev/shm/veradroid/kfb/ctl/update.status; VD_PROXY=; VD_IP=; VD_DNS=; VD_DIRECT=; _nc=/mnt/base-us/veradroid/network.conf; if [ -f "$_nc" ] && [ ! -L "$_nc" ]; then while IFS= read -r _l || [ -n "$_l" ]; do _l=$(printf "%s" "$_l" | tr -d "\r"); case "$_l" in VD_PROXY=*) _v=$(printf "%s" "${_l#VD_PROXY=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!A-Za-z0-9._:/@-]*) ;; *) VD_PROXY=$_v ;; esac ;; VD_IP=*) _v=$(printf "%s" "${_l#VD_IP=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.]*) ;; *) VD_IP=$_v ;; esac ;; VD_DNS=*) _v=$(printf "%s" "${_l#VD_DNS=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.,]*) ;; *) VD_DNS=$_v ;; esac ;; VD_DIRECT=*) _v=$(printf "%s" "${_l#VD_DIRECT=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in http://*|https://*) case "$_v" in *[!A-Za-z0-9._:/-]*) ;; *) VD_DIRECT=$_v ;; esac ;; esac ;; esac; done < "$_nc"; fi; CO=; [ -n "$VD_PROXY" ] && CO="$CO -x $VD_PROXY"; [ -n "$VD_IP" ] && CO="$CO --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"; [ -n "$VD_DNS" ] && CO="$CO --dns-servers $VD_DNS"; printf "state=checking\nstep=net\nlabel=正在连接更新服务器\nmode=manual\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; brc=1; if { [ -n "$VD_DIRECT" ] && curl $CO -fsSL --connect-timeout 8 --max-time 90 "${VD_DIRECT%/}/bootstrap.sh" -o "$B" && [ -s "$B" ] && sh -n "$B"; } || { curl $CO -fsSL --retry 3 --connect-timeout 20 --max-time 180 https://veradroid.wenjin.jp/bootstrap.sh -o "$B" && [ -s "$B" ] && sh -n "$B"; }; then sh "$B"; brc=$?; [ "$brc" = 0 ] || { grep -q "^state=error" $U 2>/dev/null || { printf "state=error\ncode=14\nlabel=更新没有装上\nline2=日志在 Kindle 的 veradroid/logs/install-detail.log\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; }; }; else printf "state=error\ncode=13\nlabel=连不上 VeraDroid 服务器（下载安装器失败）\nline2=可能被墙或服务器在维护，不是机器的问题。可以在 存储与连接 → 网络诊断 里看看是哪一步不通。\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; fi; rm -f "$B"; if [ "$brc" = 0 ] && [ ! -f /mnt/base-us/veradroid/state/install.incomplete ]; then i=0; while [ $i -lt 3 ]; do sleep 2; P=$(cat /dev/shm/veradroid/pid 2>/dev/null); if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then break; fi; sh /mnt/base-us/veradroid/boot/veradroid.sh home; i=$((i+1)); done; fi; exit "$brc"' > /tmp/veradroid-fullupdate.log 2>&1; echo $? > /tmp/veradroid-fullupdate.rc ) </dev/null >/dev/null 2>&1 3>&- &
+}
 cmd_listen() {
     mkdir -p $X/ctl
     cmdfifo=$X/ctl/cmd
@@ -344,11 +395,30 @@ cmd_listen() {
         [ -p $cmdfifo ] || usleep 100000
     done
     [ -p $cmdfifo ] || { t "cmd: cannot create $cmdfifo"; return 1; }
-    chmod 666 $cmdfifo
+    chmod 622 $cmdfifo
     # 读写方式打开一次，一直留着：这样同时来的几条命令（比如“开传书”紧跟着“查状态”）不会因为读端反复开关而丢掉
     exec 3<>$cmdfifo
+    trap 'exec 3>&- 3<&- 2>/dev/null; exit 0' TERM INT
+    # The FIFO is 0666: any Android app can write to it. Commands with root-level effects (install / uninstall / fullupdate /
+    # uninstallapp / diag-upload / feedback) only count when they carry this per-run secret, which only the wa request path
+    # (webadmin.sh: request file in VeraHome's private dir, owner-checked) knows. Not exported, never written to a file.
+    CMD_TOK=$(tr -d '-' < /proc/sys/kernel/random/uuid 2>/dev/null)
+    [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=
     while :; do
-        read -r c a <&3 || { usleep 300000; continue; }
+        if ! read -r c a <&3; then
+            usleep 300000
+            if [ ! -p "$cmdfifo" ]; then
+                rm -f "$cmdfifo" 2>/dev/null; mkfifo "$cmdfifo" 2>/dev/null && chmod 622 "$cmdfifo" 2>/dev/null
+            fi
+            [ -p "$cmdfifo" ] && exec 3<>$cmdfifo 2>/dev/null || true
+            continue
+        fi
+        trusted=0
+        if [ -n "$CMD_TOK" ] && [ "$c" = "$CMD_TOK" ]; then trusted=1; c=${a%% *}; case "$a" in *" "*) a=${a#* } ;; *) a= ;; esac; fi
+        case "$c" in install|uninstall|fullupdate|uninstallapp|diag-upload|feedback)
+            [ $trusted = 1 ] || { t "cmd: '$c' refused from the FIFO (writable by every app; only VeraHome through wa may send it)"; continue; } ;;
+        esac
         case "$c" in
         exit)    do_exit ;;
         usbswitch) type usb_switch >/dev/null 2>&1 && usb_switch ;;   # 插线提示里点了“切换”：回到 Kindle 进 USB 传输（usb.sh）
@@ -371,12 +441,15 @@ cmd_listen() {
                   if [ -s "$SYS$sc_f" ]; then t "screenshot saved (screencap)"
                   else rm -f "$SYS$sc_f"; t "screenshot failed (0 bytes)"; fi
               fi ) </dev/null 3>&- & ;;
-        fg)      type appprof_fg >/dev/null 2>&1 && appprof_fg "$a" ;;       # 前台应用变了（VeraHome 的任务栈监听），见 appprof.sh
+        fg)      _fg_prev=$(cat $W/appprof.pkg 2>/dev/null)
+                 type appprof_fg >/dev/null 2>&1 && appprof_fg "$a"       # 前台应用变了（VeraHome 的任务栈监听），见 appprof.sh
+                 bg_trim_pkg "$_fg_prev" "$(cat $W/appprof.pkg 2>/dev/null)" ;;
         appset)  type appprof_set >/dev/null 2>&1 && appprof_set "$a" ;;     # 存某个应用的显示设置：appset <pkg>|<spec>
         appdisp)
             # appdisp <pkg>|<KEY=value;...>   or appdisp home
             # 新桌面不再发 appdisp <pkg>|...（改发 fg）；"appdisp home" 和老桌面照旧能用
-            if [ "$a" = home ] && type appprof_fg >/dev/null 2>&1; then appprof_fg home; continue; fi
+            _fg_prev=$(cat $W/appprof.pkg 2>/dev/null)
+            if [ "$a" = home ] && type appprof_fg >/dev/null 2>&1; then appprof_fg home; bg_trim_pkg "$_fg_prev" "$(cat $W/appprof.pkg 2>/dev/null)"; continue; fi
             # 每个应用的显示参数单独放在 settings.app 里（settings_load 最后读它），只接受显示相关的键和数字值。
             # 以前是把原文追加进 settings.conf：那是 root 会 source 的文件，任何应用都能借这条命令在宿主上执行代码；
             # 而且每次切换应用都用旧副本盖掉 settings.conf，面板里刚改的设置会被还原。
@@ -398,22 +471,15 @@ cmd_listen() {
             epd_send HOLD ${KFB_HOLD:-70}
             epd_send_smooth
             echo "$apkg" > $W/appprof.pkg
+            bg_trim_pkg "$_fg_prev" "$apkg"
             t "app display $apkg: $(cat $SYS/settings.app 2>/dev/null | tr '\n' ';')" ;;   # 文件不存在时 "< 文件 2>/dev/null" 的报错照样进日志（重定向从左往右）
-        status)  status_write ;;
+        status)  ( status_write ) </dev/null >/dev/null 2>&1 3>&- & ;;
         wa)      type wa_request >/dev/null 2>&1 && wa_request "$a" ;;   # 管理网页：参数只是一个编号，真正的请求在 VeraHome 的私有目录里
         apply)   settings_apply ;;
-        ctlack)
-            case "$a" in
-                app|storage.notice|usb.ask|usb.gone|lock.reset|saver.listed|storage.result|optimize.result)
-                    rm -f "$X/ctl/$a" ;;
-                notice.*|act.*)
-                    case "$a" in */*|*..*) ;; *) rm -f "$X/ctl/$a" ;; esac ;;
-            esac ;;
+        ctlack)  ctl_ack "$a" fifo ;;
         rotate)  # rotate 0|90|180|270
             case "$a" in 0|90|180|270)
-                touch $SYS/settings.conf
-                grep -v "^KFB_ROTATE=" $SYS/settings.conf > $SYS/settings.conf.tmp 2>/dev/null
-                echo "KFB_ROTATE=$a" >> $SYS/settings.conf.tmp; mv -f $SYS/settings.conf.tmp $SYS/settings.conf
+                vd_conf_set $SYS/settings.conf KFB_ROTATE "$a" || t "settings: could not save KFB_ROTATE (disk full?), settings.conf left as it was"
                 settings_load; settings_publish; rotate_apply ;;
             esac ;;
         invert)
@@ -423,14 +489,18 @@ cmd_listen() {
         lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
         warmth)  numeric "$a" && { lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
         sleeptime) numeric "$a" && [ "$a" -ge 60 ] && lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
-        fwd)     numeric "$a" && fwd_on "$a" ;;
+        # 命令 FIFO 是 666（Android 里任何应用都能写）：端口要限在 1024–65535，否则一个应用就能让 Kindle 的防火墙放行 22 等宿主自己的端口
+        fwd)     numeric "$a" && [ ${#a} -le 5 ] && [ "$a" -ge 1024 ] && [ "$a" -le 65535 ] && fwd_on "$a" ;;
         fwdoff)  fwd_off ;;
-        fullupdate) # 整包更新：后台脱离 cmd 进程，stop.sh 杀掉 cmd 也能继续下载/替换；安装器和它的输出放在 /tmp（以前在系统盘里：sh 一直开着它，安装器自己调的 stop.sh 就卸不掉系统盘）；实验机型沿用安装时的 model；支持 network.conf 代理/直链与 sh -n 语法校验
-            ( setsid sh -c 'm=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat /mnt/base-us/veradroid/model 2>/dev/null); case "$m" in ""|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac; export VD_FROM_HOME=1; B=/tmp/vd-fullupdate-bootstrap.sh; cd /; U=/dev/shm/veradroid/kfb/ctl/update.status; [ -f /mnt/base-us/veradroid/network.conf ] && . /mnt/base-us/veradroid/network.conf; CO=; [ -n "${VD_PROXY:-}" ] && CO="$CO -x $VD_PROXY"; [ -n "${VD_IP:-}" ] && CO="$CO --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"; [ -n "${VD_DNS:-}" ] && CO="$CO --dns-servers $VD_DNS"; D=${VD_DIRECT-https://dl.wenjin.jp}; printf "state=checking\nstep=net\nlabel=正在连接更新服务器\nmode=manual\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; brc=1; if { [ -n "$D" ] && curl $CO -fsSL --connect-timeout 8 --max-time 90 "${D%/}/bootstrap.sh" -o "$B" && [ -s "$B" ] && sh -n "$B"; } || { curl $CO -fsSL --retry 3 --connect-timeout 20 --max-time 180 https://veradroid.wenjin.jp/bootstrap.sh -o "$B" && [ -s "$B" ] && sh -n "$B"; }; then sh "$B"; brc=$?; [ "$brc" = 0 ] || { grep -q "^state=error" $U 2>/dev/null || { printf "state=error\ncode=14\nlabel=更新没有装上\nline2=日志在 Kindle 的 veradroid/logs/install-detail.log\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; }; }; else printf "state=error\ncode=13\nlabel=连不上 VeraDroid 服务器（下载安装器失败）\nline2=可能被墙或服务器在维护，不是机器的问题。可以在 存储与连接 → 网络诊断 里看看是哪一步不通。\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; fi; rm -f "$B"; if [ "$brc" = 0 ] && [ ! -f /mnt/base-us/veradroid/state/install.incomplete ]; then i=0; while [ $i -lt 3 ]; do sleep 2; P=$(cat /dev/shm/veradroid/pid 2>/dev/null); if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then break; fi; sh /mnt/base-us/veradroid/boot/veradroid.sh home; i=$((i+1)); done; fi; exit "$brc"' > /tmp/veradroid-fullupdate.log 2>&1; echo $? > /tmp/veradroid-fullupdate.rc ) </dev/null >/dev/null 2>&1 3>&- & ;;
+        fullupdate) do_fullupdate ;;
         uninstall) # 卸载 VeraDroid：交给 uninstall.sh（先拷到 tmpfs 再跑，因为它会删掉 $VD）。
             # 这里以前内联着旧流程：先 stop.sh（卸载 loop 系统盘）再 mv data/media，PW5 / KT5 / KT6 上 Android 里的书会被一起删掉。
             if [ -f "$VD/boot/uninstall.sh" ]; then
-                cp "$VD/boot/uninstall.sh" /dev/shm/vd-uninstall.sh && ( cd / && setsid sh /dev/shm/vd-uninstall.sh ) </dev/null >/dev/null 2>&1 3>&- &
+                if cp -f "$VD/boot/uninstall.sh" /tmp/vd-uninstall.sh && chmod 755 /tmp/vd-uninstall.sh; then
+                    ( cd / && setsid sh /tmp/vd-uninstall.sh ) </dev/null >/dev/null 2>&1 3>&- &
+                else
+                    t "uninstall: failed to copy uninstall.sh"
+                fi
             else
                 t "uninstall: $VD/boot/uninstall.sh missing, nothing done"
             fi ;;
@@ -446,48 +516,107 @@ cmd_listen() {
             case "$a" in ''|*[!A-Za-z0-9._]*) ;; *)
                 rm -f $X/ctl/uninst.$a
                 ( type compile_hold >/dev/null 2>&1 && compile_hold
+                  _pu=0
+                  while [ $_pu -lt 10 ]; do
+                      adb_sh "cmd package path android" >/dev/null 2>&1 && break
+                      sleep 1; _pu=$((_pu + 1))
+                  done
                   r=$(adb_sh "cmd package uninstall --user 0 $a" 2>&1 | tr '\n' ' ')
+                  case "$r" in
+                      *"Can't find service"*|*"Broken pipe"*|*"Timed out"*|*"DeadObjectException"*)
+                          t "uninstallapp: $a transient error ($r), retrying in 2s"
+                          sleep 2
+                          r=$(adb_sh "cmd package uninstall --user 0 $a" 2>&1 | tr '\n' ' ') ;;
+                  esac
+                  case "$r" in
+                      *Success*) ;;
+                      *)
+                          t "uninstallapp: $a --user 0 failed ($r), retrying without --user 0"
+                          r2=$(adb_sh "cmd package uninstall $a" 2>&1 | tr '\n' ' ')
+                          case "$r2" in
+                              *"Can't find service"*|*"Broken pipe"*|*"Timed out"*|*"DeadObjectException"*)
+                                  sleep 2
+                                  r2=$(adb_sh "cmd package uninstall $a" 2>&1 | tr '\n' ' ') ;;
+                          esac
+                          case "$r2" in *Success*) r=$r2 ;; *) [ -n "$r2" ] && r=$r2 ;; esac ;;
+                  esac
                   type compile_release >/dev/null 2>&1 && compile_release
                   echo "$r" > $X/ctl/uninst.$a.tmp && chmod 644 $X/ctl/uninst.$a.tmp && mv -f $X/ctl/uninst.$a.tmp $X/ctl/uninst.$a ) 3>&- & ;;
             esac ;;
         install) # 传书网页 / 商店 / OTA 的 apk：root 身份 pm install；接受 .upload 或 /data/local/tmp 绝对路径
             case "$a" in
               # 第三种：VeraHome 自己的数据目录（共享存储写不进去时的退路，Transfer.tmpDir）
-              /data/local/tmp/*|/data/media/0/.upload/*|/data/data/com.veradroid.home/files/upload/*) ipath=$a ;;
+              /data/vd-stage/*|/data/local/tmp/*|/data/media/0/.upload/*|/data/data/com.veradroid.home/files/upload/*|/data/user/0/com.veradroid.home/files/upload/*) ipath=$a ;;
               ''|*[!A-Za-z0-9._]*) ipath= ;;
               *) ipath=/data/media/0/.upload/$a ;;
             esac
             case "$ipath" in *[!A-Za-z0-9._/-]*|*..*) ipath= ;; esac     # 路径会进 root 的命令行：只允许普通文件名字符
             if [ -n "$ipath" ]; then
+                _hpath=$SYS$ipath
+                case "$ipath" in
+                    /data/user/0/com.veradroid.home/files/upload/*|/data/data/com.veradroid.home/files/upload/*)
+                        _rel=${ipath#*/com.veradroid.home/files/upload/}
+                        for _cand in "$SYS/data/user/0/com.veradroid.home/files/upload/$_rel" "$SYS/data/data/com.veradroid.home/files/upload/$_rel"; do
+                            if [ -f "$_cand" ] && [ ! -L "$_cand" ]; then _hpath=$_cand; break; fi
+                        done ;;
+                esac
                 iname=${ipath##*/}
+                case "$ipath" in /data/vd-stage/*) _stg=$SYS$ipath ;; *) _stg= ;; esac   # root-owned verified copy (wa_install): gone when this install ends
                 rm -f $X/ctl/inst.$iname
                 ( upload_dir_fix 2>/dev/null; chmod 777 $SYS/data/local/tmp 2>/dev/null
                   # 桌面的进度卡片（我的 页）：正在装哪个、从什么时候开始（大应用要装几分钟）
-                  type vp_kvw >/dev/null 2>&1 && vp_kvw $X/ctl/apkinst.status state=installing "name=$iname" "start=$(date +%s)"
+                  if type wa_apkinst_status >/dev/null 2>&1; then wa_apkinst_status installing "$iname" "start=$(date +%s)"
+                  elif type vp_kvw >/dev/null 2>&1; then vp_kvw $X/ctl/apkinst.status state=installing "name=$iname" "start=$(date +%s)"; fi
+                  t "install: start $iname (ipath=$ipath)"
                   # 不是 APK、32 位库不全（apk_precheck / apk_abi_check，afterboot.sh）：不装，直接把原因给传书网页 / 商店
-                  if type apk_precheck >/dev/null 2>&1 && bad=$(apk_precheck "$SYS$ipath"); then
+                  if type apk_precheck >/dev/null 2>&1 && bad=$(apk_precheck "$_hpath"); then
                       echo "$bad" > $X/ctl/inst.$iname.tmp && chmod 644 $X/ctl/inst.$iname.tmp && mv -f $X/ctl/inst.$iname.tmp $X/ctl/inst.$iname
-                      type vp_kvw >/dev/null 2>&1 && vp_kvw $X/ctl/apkinst.status state=error "name=$iname" "result=$bad"
+                      if type wa_apkinst_status >/dev/null 2>&1; then wa_apkinst_status error "$iname" "result=$bad"
+                      elif type vp_kvw >/dev/null 2>&1; then vp_kvw $X/ctl/apkinst.status state=error "name=$iname" "result=$bad"; fi
                       t "install: $iname refused before pm: $bad"
+                      [ -n "$_stg" ] && rm -f "$_stg"
                       exit 0
                   fi
                   type compile_hold >/dev/null 2>&1 && compile_hold      # 后台编译拿着 PackageManager 的锁：先让开（compile.sh）
                   # pm/app_process crashes in libjavacore on this rootfs; cmd package
                   # shares PackageManager but initializes cleanly. It reads the APK
                   # from stdin with -S <size>.
-                  sz=$(stat -c%s "$SYS$ipath" 2>/dev/null)
+                  sz=$(stat -c%s "$_hpath" 2>/dev/null)
                   # 装的时候屏保不冻结 Android（sleep.sh 看 $W/installing，和 after_boot 同一个标记）：大应用在 512 MB 机型上
                   # 刚升级完要装十几分钟（系统自己的 dexopt 拿着安装锁），冻在中间会让安装卡住、PackageManager 被 Watchdog 杀
                   read -r ipid _ < /proc/self/stat; alive $W/installing || echo "$ipid" > $W/installing
+                  _pi=0
+                  while [ $_pi -lt 15 ]; do
+                      adb_sh "cmd package path android" >/dev/null 2>&1 && break
+                      sleep 1; _pi=$((_pi + 1))
+                  done
                   r=$(adb_sh "cmd package install -r -d -g -S $sz < $ipath" 2>&1 | tr '\n' ' ')
+                  case "$r" in
+                      *"Unknown option"*"-g"*|*"Unknown argument"*"-g"*|*"Bad option"*"-g"*)
+                          t "install: $iname retrying without -g"
+                          r=$(adb_sh "cmd package install -r -d -S $sz < $ipath" 2>&1 | tr '\n' ' ') ;;
+                  esac
+                  case "$r" in
+                      *"Can't find service"*|*"Broken pipe"*|*"Timed out"*|*"DeadObjectException"*)
+                          t "install: $iname transient error ($r), retrying in 3s"
+                          sleep 3
+                          r=$(adb_sh "cmd package install -r -d -g -S $sz < $ipath" 2>&1 | tr '\n' ' ')
+                          case "$r" in
+                              *"Unknown option"*"-g"*|*"Unknown argument"*"-g"*|*"Bad option"*"-g"*)
+                                  r=$(adb_sh "cmd package install -r -d -S $sz < $ipath" 2>&1 | tr '\n' ' ') ;;
+                          esac ;;
+                  esac
                   [ "$(cat $W/installing 2>/dev/null)" = "$ipid" ] && rm -f $W/installing
                   # 失败时把 PackageManager 的代码换成看得懂的原因放在前面（传书网页显示“安装失败：”加这一行）
-                  case "$r" in *Success*) ;; *) type apk_fail_reason >/dev/null 2>&1 && r="$(apk_fail_reason "$r" "$SYS$ipath")（$r）" ;; esac
+                  case "$r" in *Success*) ;; *) type apk_fail_reason >/dev/null 2>&1 && r="$(apk_fail_reason "$r" "$_hpath")（$r）" ;; esac
                   # 有的阅读应用把自己也注册成桌面（稻壳阅读器）：装上以后按主页键会弹“选择主屏幕应用”。每次装完都把桌面固定回 VeraHome。
                   adb_sh 'cmd package set-home-activity com.veradroid.home/.HomeActivity' >/dev/null 2>&1
                   echo "$r" > $X/ctl/inst.$iname.tmp && chmod 644 $X/ctl/inst.$iname.tmp && mv -f $X/ctl/inst.$iname.tmp $X/ctl/inst.$iname
+                  [ -n "$_stg" ] && rm -f "$_stg"      # the verified copy is not needed any more (not at the end: compile_watch / shizuku_start can run long)
                   case "$r" in *Success*) ist=done ;; *) ist=error ;; esac
-                  type vp_kvw >/dev/null 2>&1 && vp_kvw $X/ctl/apkinst.status "state=$ist" "name=$iname" "result=$r"
+                  if type wa_apkinst_status >/dev/null 2>&1; then wa_apkinst_status "$ist" "$iname" "result=$r"
+                  elif type vp_kvw >/dev/null 2>&1; then vp_kvw $X/ctl/apkinst.status "state=$ist" "name=$iname" "result=$r"; fi
+                  t "install: done $iname -> $ist"
                   # 装好了：后台低优先级预编译（compile.sh；packages.list 变了，扫描会找到新装的包）
                   type compile_release >/dev/null 2>&1 && compile_release
                   # 装完 / 更新完：按清单停用这个应用的后台组件（appslim.sh；新版本可能换了组件名）
@@ -497,7 +626,7 @@ cmd_listen() {
             fi ;;
         netdiag) # 桌面“网络诊断”：Wi-Fi / 域名解析 / 服务器 / 速度，结果写 ctl/netdiag.status（progress.sh 的 vp_netdiag）
             type vp_netdiag >/dev/null 2>&1 && ( vp_netdiag $X/ctl/netdiag.status ) </dev/null >/dev/null 2>&1 3>&- & ;;
-        saver)   type saver_cmd >/dev/null 2>&1 && saver_cmd "$a" ;;   # saver list | done（saver.sh）：屏保挑选页要看 veradroid/screensaver 里的图
+        saver)   type saver_cmd >/dev/null 2>&1 && ( saver_cmd "$a" ) </dev/null >/dev/null 2>&1 3>&- & ;;   # saver list | done（saver.sh）：屏保挑选页要看 veradroid/screensaver 里的图
         appslim) type appslim_cmd >/dev/null 2>&1 && ( appslim_cmd "$a" ) 3>&- & ;;   # appslim <包> | all | restore（appslim.sh，后台瘦身）
         compile) type compile_cmd >/dev/null 2>&1 && compile_cmd "$a" ;;   # compile all | compile <包>（compile.sh）；进度 ctl/compile.status
         webview) case "$a" in get|cancel) type webview_cmd >/dev/null 2>&1 && webview_cmd "$a" ;; esac ;;   # 新网页内核下载 / 取消（container.sh webview_dl，进度 ctl/webview.status）
@@ -506,13 +635,21 @@ cmd_listen() {
                 check) ( VD=$VD sh $VD/boot/lib/localupdate.sh check > $X/ctl/update.local.tmp 2>/dev/null; mv -f $X/ctl/update.local.tmp $X/ctl/update.local ) 3>&- & ;;
                 install) cp $VD/boot/lib/localupdate.sh $W/localupdate.sh && ( cd / && setsid sh $W/localupdate.sh install --start ) </dev/null >/dev/null 2>&1 3>&- & ;;
             esac ;;
+        reclaim) # 清理残留空间（boot/lib/reclaim.sh）：只清 VeraDroid 自己留下的没用的东西，不动书和备份。结果：ctl/reclaim.result（mb= free= time=）
+            if [ -f "$VD/boot/lib/reclaim.sh" ]; then
+                ( . "$VD/boot/lib/reclaim.sh"; vd_reclaim full >/dev/null 2>&1
+                  { echo "mb=$VDR_FREED_MB"; echo "free=$(( $(vdr_free_kb) / 1024 ))"; echo "time=$(date +%s)"; } > "$X/ctl/reclaim.result.tmp" 2>/dev/null \
+                      && mv -f "$X/ctl/reclaim.result.tmp" "$X/ctl/reclaim.result" ) 3>&- &
+            else
+                t "reclaim: $VD/boot/lib/reclaim.sh missing"
+            fi ;;
         storage) # storage info | resize <MB> | auto on|off（storage.sh）。结果：ctl/storage、ctl/storage.result
             type st_cmd >/dev/null 2>&1 && case "$a" in
                 info) ( st_cmd info ) 3>&- & ;;
                 "resize "*) sa=${a#resize }; st_num "$sa" && ( st_cmd resize "$sa" ) 3>&- & ;;
                 "auto on"|"auto off") st_cmd auto "${a#auto }" ;;
             esac ;;
-        bt)      type bt_cmd >/dev/null 2>&1 && bt_cmd "$a" ;;   # bt map/swap/bridge、scan/list/bond/connect/disconnect/unbond/enable/disable（bt.sh，参数在那里校验）
+        bt)      type bt_cmd >/dev/null 2>&1 && bt_cmd "$a" 3>&- ;;   # bt map/swap/bridge、scan/list/bond/connect/disconnect/unbond/enable/disable（bt.sh，参数在那里校验）
         optimize) ( opt_run ) 3>&- & ;;   # 面板的“优化机器状态”（opt_run）
         poke|dl.active) touch $W/dl.active 2>/dev/null; lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
         wifi)    case "$a" in 0|1) wifi_set "$a"; status_write ;; esac ;;   # 只开关 Wi-Fi，不动飞行模式和蓝牙（common.sh wifi_set）
@@ -522,8 +659,7 @@ cmd_listen() {
         dns)     case "$a" in ali) a=aliyun ;; dnspod) a=tencent ;; esac
                  case "$a" in
                      auto|aliyun|tencent|google)
-                         grep -v "^DNS_MODE=" $SYS/settings.conf > $SYS/settings.conf.tmp 2>/dev/null
-                         echo "DNS_MODE=$a" >> $SYS/settings.conf.tmp; mv -f $SYS/settings.conf.tmp $SYS/settings.conf
+                         vd_conf_set $SYS/settings.conf DNS_MODE "$a" || t "settings: could not save DNS_MODE (disk full?), settings.conf left as it was"
                          settings_load; settings_publish; dns_apply ;;
                  esac ;;
         esac

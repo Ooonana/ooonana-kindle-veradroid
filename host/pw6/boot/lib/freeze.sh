@@ -50,7 +50,12 @@ android_freeze() {
     rm -f $W/idlefz        # 空闲冻结（idle.sh）中：从这里起归屏保 / 返回 Kindle 管
     sync
     if fz_signal; then
-        kill -STOP $(ns_pids) 2>/dev/null
+        _sp=$(ns_pids)
+        [ -n "$_sp" ] || { t "freeze: signal mode found no container pids"; return 1; }
+        kill -STOP $_sp 2>/dev/null
+        usleep 100000
+        _sp2=$(ns_pids)
+        [ -n "$_sp2" ] && kill -STOP $_sp2 2>/dev/null
         echo FROZEN > $FZ/state
         net_pause
         cpu_gov_set powersave 2>/dev/null || true
@@ -137,11 +142,13 @@ freezer_cleanup() {
     rm -f $W/fzmode
 }
 # 安装 APK / dex2oat / patchoat / 后台预编译期间禁止空闲冻结与屏保冻结，避免 540s 预编译超时强杀或 Watchdog 杀 system_server
+# 只认“真的在装 / 在编”：预编译工作进程（compile.pid）大部分时间在等（前台应用、内存、电量低于 20%、等解冻……），
+# 一等就是几小时。以前（1.54 起）只要它活着就算忙：屏保不冻结 Android、空闲冻结也不做，整夜跑着（PW5 / KT6“更新后掉电快”）。
+# 它真在编时 compile.status 是 running（并且进程还在），dex2oat / patchoat 也在跑，下面两条已经认得出来。
 pkg_busy() {
     alive $W/installing && return 0
-    alive $W/compile.pid && return 0
     alive $W/aot.pid && return 0
-    [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] && return 0
+    [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] && alive $W/compile.pid && return 0
     type compile_held >/dev/null 2>&1 && compile_held && return 0
     if type compile_session_pending >/dev/null 2>&1; then
         compile_session_pending && return 0

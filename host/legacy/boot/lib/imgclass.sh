@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Per-class system images (docs/per-model-images.md): an image built for one hardware class carries ro.vd.class in
 # build.prop. Before the container starts, check that this Kindle can run it at all; the installer already refuses a
 # wrong-class bundle, this catches what got past it (a hand-copied rootfs, a restored backup).

@@ -27,6 +27,8 @@ overcommit_restore() {
 # 反复回收、卡死，严重时看门狗整机重启（2026-11-21 社区“用完微信读书 Kindle 无限重启”排查时发现；不是重启循环的直接原因）。
 LMK_SYS=${LMK_SYS:-/sys/module/lowmemorykiller/parameters}
 lmk_kernel_tune() {
+    # 看门狗每轮都调：没有内核 LMK 的机器（PW4 等 4.1 内核，只有 lmkd）先返回，不读 meminfo；值已经是我们的就不再写（GitHub #30）
+    [ -f "$LMK_SYS/minfree" ] || return 0
     mt=
     if [ -z "$LMK_MEMINFO" ] && [ -n "$_LMK_MEMTOTAL" ]; then
         mt=$_LMK_MEMTOTAL
@@ -42,6 +44,8 @@ lmk_kernel_tune() {
     [ -f "$mf" ] || return 0
     # 第一次改之前记下 Kindle 原来的值（看门狗每一轮都会再调一次：已经记过就不再记，免得把我们自己的值当成原值）
     lk_new=; [ -f $W/lmk.state ] || { { cat "$mf"; [ -f "$ad" ] && cat "$ad"; } > $W/lmk.state.tmp 2>/dev/null && mv -f $W/lmk.state.tmp $W/lmk.state && lk_new=1; }
+    lk_cur=; read -r lk_cur < "$mf" 2>/dev/null
+    [ "$lk_cur" = 2048,3072,4096,8192,14336,16384 ] && [ -f $W/lmk.state ] && return 0
     echo 2048,3072,4096,8192,14336,16384 > "$mf" 2>/dev/null || return 1
     [ -f "$ad" ] && echo 0,100,200,300,900,906 > "$ad" 2>/dev/null || true
     [ -n "$lk_new" ] && t "lmk: kernel minfree 8/12/16/32/56/64MB (stock $(head -n 1 $W/lmk.state) saved, restored on stop)"
@@ -122,42 +126,148 @@ heap_va_fix() { # build.prop
     return 0
 }
 
+zram_algo_lz4() {
+    _za_f=${1:-/sys/block/zram0}/comp_algorithm
+    [ -w "$_za_f" ] || return 0
+    for _za_a in zstd lz4 lzo; do
+        if grep -qw "$_za_a" "$_za_f" 2>/dev/null; then
+            echo "$_za_a" > "$_za_f" 2>/dev/null && break
+        fi
+    done
+}
+swapon_prio() { # <prio> <dev_or_file>
+    swapon -p "$1" "$2" 2>/dev/null || swapon "$2" 2>/dev/null
+}
+KSM_SYS=${KSM_SYS:-/sys/kernel/mm/ksm}
+ksm_on() {
+    [ -w "$KSM_SYS/run" ] || return 0
+    [ -f "$W/ksm.state" ] || cat "$KSM_SYS/run" > "$W/ksm.state" 2>/dev/null || true
+    [ -w "$KSM_SYS/pages_to_scan" ] && echo 64 > "$KSM_SYS/pages_to_scan" 2>/dev/null || true
+    [ -w "$KSM_SYS/sleep_millisecs" ] && echo 500 > "$KSM_SYS/sleep_millisecs" 2>/dev/null || true
+    echo 1 > "$KSM_SYS/run" 2>/dev/null && t "ksm: on (pages_to_scan=64, sleep_millisecs=500)"
+    return 0
+}
+ksm_restore() {
+    [ -f "$W/ksm.state" ] || return 0
+    [ -w "$KSM_SYS/run" ] && cat "$W/ksm.state" > "$KSM_SYS/run" 2>/dev/null || true
+    rm -f "$W/ksm.state"
+    return 0
+}
+swapfile_mb() {
+    case "${SWAPFILE_MB:-auto}" in
+        auto)
+            _sm_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
+            if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then echo 256; else echo 0; fi ;;
+        *[!0-9]*|'') echo 0 ;;
+        *) echo "$SWAPFILE_MB" ;;
+    esac
+}
+swapfile_on() {
+    _sf_n=$(swapfile_mb)
+    [ "$_sf_n" -gt 0 ] 2>/dev/null || return 0
+    [ -n "$SYS" ] && [ -d "$SYS" ] || return 0
+    _sf="$SYS/vdswap.img"
+    grep -q "^$_sf " /proc/swaps 2>/dev/null && { touch "$W/swapfile.on" 2>/dev/null || true; return 0; }
+    command -v swapon >/dev/null 2>&1 && command -v mkswap >/dev/null 2>&1 || { t "swapfile: no swapon/mkswap"; return 0; }
+    _sf_have=$(( $(stat -c %s "$_sf" 2>/dev/null || echo 0) / 1048576 ))
+    if [ "$_sf_have" != "$_sf_n" ]; then
+        rm -f "$_sf"
+        _sf_free=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2{print $4}')
+        [ -n "$_sf_free" ] || _sf_free=$(df -m "$SYS" 2>/dev/null | awk 'NR==2{print $4}')
+        if [ -z "$_sf_free" ] || [ "$_sf_free" -le 512 ] 2>/dev/null || [ "$_sf_free" -lt "$_sf_n" ] 2>/dev/null; then
+            t "swapfile: not enough space on $SYS (${_sf_free:-?} MB free, need >512 MB)"
+            return 0
+        fi
+        t "swapfile: creating ${_sf_n} MB $_sf"
+        nice -n 10 dd if=/dev/zero of="$_sf" bs=1048576 count="$_sf_n" 2>/dev/null \
+            && chmod 600 "$_sf" \
+            && mkswap "$_sf" >/dev/null 2>&1 \
+            || { rm -f "$_sf"; t "swapfile: create failed"; return 0; }
+    else
+        chmod 600 "$_sf" 2>/dev/null || true
+    fi
+    swapon_prio 10 "$_sf" || { mkswap "$_sf" >/dev/null 2>&1 && swapon_prio 10 "$_sf"; } || { t "swapfile: swapon failed"; return 0; }
+    touch "$W/swapfile.on" 2>/dev/null || true
+    t "swapfile: ${_sf_n} MB on ($_sf, prio 10)"
+}
+swapfile_off() {
+    _sf="$SYS/vdswap.img"
+    if [ -n "$SYS" ] && grep -q "^$_sf " /proc/swaps 2>/dev/null; then
+        if swapoff "$_sf" 2>/dev/null; then
+            rm -f "$W/swapfile.on"
+            t "swapfile: off ($_sf kept)"
+        else
+            t "swapfile: swapoff failed"
+        fi
+    else
+        rm -f "$W/swapfile.on" 2>/dev/null || true
+    fi
+    return 0
+}
+vm_tune_on() {
+    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}"; do
+        _vt_k=${_vt_kv%%:*}; _vt_v=${_vt_kv#*:}; _vt_f=/proc/sys/vm/$_vt_k
+        [ -w "$_vt_f" ] || continue
+        [ -f "$W/vm.$_vt_k.orig" ] || cat "$_vt_f" > "$W/vm.$_vt_k.orig" 2>/dev/null || true
+        echo "$_vt_v" > "$_vt_f" 2>/dev/null || true
+    done
+}
+vm_tune_restore() {
+    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio; do
+        [ -f "$W/vm.$_vt_k.orig" ] || continue
+        [ -w "/proc/sys/vm/$_vt_k" ] && cat "$W/vm.$_vt_k.orig" > "/proc/sys/vm/$_vt_k" 2>/dev/null || true
+        rm -f "$W/vm.$_vt_k.orig"
+    done
+}
+
 zram_on() {
     overcommit_on
     heap_fix
     lmk_kernel_tune
+    vm_tune_on
+    ksm_on
     Z=/sys/block/zram0
-    [ "${ZRAM_MB:-0}" -gt 0 ] && [ -e $Z/disksize ] || return 0
-    if ! grep -q '^/dev/zram0 ' /proc/swaps; then
-        [ "$(cat $Z/disksize)" != 0 ] && echo 1 > $Z/reset
-        [ "$(cat $Z/disksize)" = 0 ] || { t "zram0 busy, skipped"; return 0; }
-        echo ${ZRAM_MB}M > $Z/disksize && mkswap /dev/zram0 >/dev/null && swapon -p 100 /dev/zram0 || {
-            echo 1 > $Z/reset 2>/dev/null; t "zram failed"; return 0; }
+    if [ "${ZRAM_MB:-0}" -gt 0 ] && [ -e $Z/disksize ]; then
+        if ! grep -q '^/dev/zram0 ' /proc/swaps; then
+            [ "$(cat $Z/disksize)" != 0 ] && echo 1 > $Z/reset
+            if [ "$(cat $Z/disksize)" = 0 ]; then
+                zram_algo_lz4 "$Z"
+                echo ${ZRAM_MB}M > $Z/disksize && mkswap /dev/zram0 >/dev/null && swapon_prio 100 /dev/zram0 || {
+                    echo 1 > $Z/reset 2>/dev/null; t "zram failed"; }
+            else
+                t "zram0 busy, skipped"
+            fi
+        fi
+        [ -f $W/zram.state ] || echo "$(cat /proc/sys/vm/swappiness) $(cat $W/vm.page-cluster.orig 2>/dev/null || cat /proc/sys/vm/page-cluster)" > $W/zram.state
+        # swappiness：957 MB 的 PW6 用 40（100 会把正在用的应用页也换出去，再用时要从 zram 解压回来）。
+        # 512 MB 机型用 100：内存紧的时候 40 让内核去扔文件页（应用的 odex / apk 代码），下一次用到就是一次读盘的主缺页；
+        # 换成往 zram 里压匿名页更便宜。KT5 模拟器（stop，3 轮脚本操作）：微信读书主缺页 −25 %，直接回收次数减半；
+        # PW5 模拟器冷启动到主界面 81 / 97 / 70 s -> 62 / 65 / 45 s（docs/slim-android.md 第 7 节）。设置里写 VM_SWAPPINESS 可覆盖。
+        sw=40; lowmem_ram && sw=100
+        echo ${VM_SWAPPINESS:-$sw} > /proc/sys/vm/swappiness
+        echo 0 > /proc/sys/vm/page-cluster
+        # 实验用：kswapd 提前多少开始回收（watermark_scale_factor，万分之几，内核默认 10）。空 = 不动
+        if [ -n "$VM_WATERMARK" ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
+            [ -f $W/wsf.state ] || cat /proc/sys/vm/watermark_scale_factor > $W/wsf.state
+            echo "$VM_WATERMARK" > /proc/sys/vm/watermark_scale_factor 2>/dev/null
+        fi
+        type zram_extra >/dev/null 2>&1 && zram_extra     # zram0 被占着、比 ZRAM_MB 小：再加一块（memkeep.sh）
+        t "zram ${ZRAM_MB}MB on"
     fi
-    [ -f $W/zram.state ] || echo "$(cat /proc/sys/vm/swappiness) $(cat /proc/sys/vm/page-cluster)" > $W/zram.state
-    # swappiness：957 MB 的 PW6 用 40（100 会把正在用的应用页也换出去，再用时要从 zram 解压回来）。
-    # 512 MB 机型用 100：内存紧的时候 40 让内核去扔文件页（应用的 odex / apk 代码），下一次用到就是一次读盘的主缺页；
-    # 换成往 zram 里压匿名页更便宜。KT5 模拟器（stop，3 轮脚本操作）：微信读书主缺页 −25 %，直接回收次数减半；
-    # PW5 模拟器冷启动到主界面 81 / 97 / 70 s -> 62 / 65 / 45 s（docs/slim-android.md 第 7 节）。设置里写 VM_SWAPPINESS 可覆盖。
-    sw=40; lowmem_ram && sw=100
-    echo ${VM_SWAPPINESS:-$sw} > /proc/sys/vm/swappiness
-    echo 0 > /proc/sys/vm/page-cluster
-    # 实验用：kswapd 提前多少开始回收（watermark_scale_factor，万分之几，内核默认 10）。空 = 不动
-    if [ -n "$VM_WATERMARK" ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
-        [ -f $W/wsf.state ] || cat /proc/sys/vm/watermark_scale_factor > $W/wsf.state
-        echo "$VM_WATERMARK" > /proc/sys/vm/watermark_scale_factor 2>/dev/null
-    fi
-    type zram_extra >/dev/null 2>&1 && zram_extra     # zram0 被占着、比 ZRAM_MB 小：再加一块（memkeep.sh）
-    t "zram ${ZRAM_MB}MB on"
+    swapfile_on
 }
 zram_restore() {
     type mem_keep_off >/dev/null 2>&1 && mem_keep_off
     overcommit_restore
     lmk_kernel_restore
+    _had_pc=0; [ -f $W/vm.page-cluster.orig ] && _had_pc=1
+    vm_tune_restore
+    ksm_restore
+    swapfile_off
     [ -f $W/zram.state ] || return 0
     read sw pc < $W/zram.state
     echo $sw > /proc/sys/vm/swappiness
-    [ -n "$pc" ] && echo $pc > /proc/sys/vm/page-cluster
+    [ "$_had_pc" = 0 ] && [ -n "$pc" ] && echo $pc > /proc/sys/vm/page-cluster
     rm -f $W/zram.state
     [ -f $W/wsf.state ] && cat $W/wsf.state > /proc/sys/vm/watermark_scale_factor 2>/dev/null; rm -f $W/wsf.state
 }
@@ -196,11 +306,15 @@ readahead_on() {
     for b in /sys/block/mmcblk0 /sys/block/loop[0-9]*; do
         f=$b/queue/read_ahead_kb
         [ -w "$f" ] || continue
-        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue ;; esac
+        ra=${READAHEAD_KB:-128}
+        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue; ra=${LOOP_READAHEAD_KB:-64} ;; esac
         old=$(cat "$f" 2>/dev/null); [ -n "$old" ] || continue
-        [ "$old" -lt "${READAHEAD_KB:-128}" ] 2>/dev/null || continue
+        case "$b" in
+            */loop*) [ "$old" = "$ra" ] && continue ;;
+            *) [ "$old" -lt "$ra" ] 2>/dev/null || continue ;;
+        esac
         echo "$b $old" >> $W/readahead.saved
-        echo "${READAHEAD_KB:-128}" > "$f" 2>/dev/null
+        echo "$ra" > "$f" 2>/dev/null
     done
     return 0
 }

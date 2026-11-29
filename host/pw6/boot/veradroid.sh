@@ -40,7 +40,7 @@ if [ "$1" = "--in-ns" ]; then run_in_ns "$2" "$3" "$4"; exit 1; fi
 if [ "$1" = "--in-chroot" ]; then HOSTNS=1 run_in_ns "$2" "$3" "$4"; exit 1; fi
 # 回到 Kindle 的后备入口（action.sh exit_send：命令监听 8 秒没接走 exit）：在这个新进程里直接做 do_exit
 if [ "$1" = "--exit" ]; then
-    : >>"$LOG" 2>/dev/null && exec >>$LOG 2>&1
+    ( : >>"$LOG" ) 2>/dev/null && exec >>$LOG 2>&1
     t "return to kindle: the command listener did not take exit, doing it directly (pid $$)"
     do_exit; exit 0
 fi
@@ -48,7 +48,7 @@ fi
 # 日志只留最近约 512 KB：以前从不清理，低内存机型上看门狗每 20 秒还写一行
 [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 1048576 ] && { tail -c 524288 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"; }
 # 日志写不进去（系统盘只读 / 挂载点不可写）时 exec 重定向失败会让整个脚本当场退出、什么都不留：先试，不行就写 tmpfs
-if : >>"$LOG" 2>/dev/null; then exec >>$LOG 2>&1
+if ( : >>"$LOG" ) 2>/dev/null; then exec >>$LOG 2>&1
 else vd_slog "cannot write $LOG (system image read-only or missing?): logging to /tmp/veradroid-start.log"; exec >>/tmp/veradroid-start.log 2>&1; fi
 # 脱离启动环境：新会话、干净环境、oom 调成 0，不被书库启动器的进程组牵连
 if [ -z "$VERADROID_DETACHED" ]; then
@@ -126,7 +126,7 @@ keepawake_heal 2>/dev/null
 
 # 把输出接回系统盘上的日志（之前为了让 stop.sh 能卸载系统盘挪到了 /tmp）。系统盘没挂上时不接：exec 重定向失败会让整个脚本退出，
 # 也不要在镜像下面的裸目录里建一个日志文件。
-log_reopen() { if [ ! -f "$SYSTEM_IMG" ] || grep -q " $SYS " /proc/mounts; then exec >>$LOG 2>&1; fi; }
+log_reopen() { if [ -d "$SYS" ] && { [ ! -f "$SYSTEM_IMG" ] || grep -q " $SYS " /proc/mounts; } && ( : >>"$LOG" ) 2>/dev/null; then exec >>$LOG 2>&1; fi; }
 open_app() { echo "$APP" > $X/ctl/app.tmp && mv -f $X/ctl/app.tmp $X/ctl/app; t "open: $APP"; }
 
 start_helpers() {
@@ -143,6 +143,13 @@ start_helpers() {
     type usb_watch_start >/dev/null 2>&1 && usb_watch_start   # 插 USB 线时问要不要切到 USB 传输（usb.sh）
     cmd_listen &
     echo $! > $W/cmd.pid
+    if [ "${VDMEMD:-1}" != 0 ] && [ -x "$VD/bin/vdmemd" ]; then
+        _vmp=$(cat "$W/vdmemd.pid" 2>/dev/null)
+        if ! { [ -n "$_vmp" ] && kill -0 "$_vmp" 2>/dev/null; }; then
+            ( cd / && exec env VDMEMD_FREEZE="${VDMEMD_FREEZE:-1}" VDMEMD_PARASITE="${VDMEMD_PARASITE:-1}" VDMEMD_EXCLUDE="${VDMEMD_EXCLUDE:-}" IDLE_FREEZE_EXCLUDE="${IDLE_FREEZE_EXCLUDE:-}" "$VD/bin/vdmemd" -w "$W" -x "$X" ) </dev/null >>$W/vdmemd.log 2>&1 &
+            echo $! > "$W/vdmemd.pid"
+        fi
+    fi
     jankrec_start      # 卡顿记录（JANKREC=1 才开）
     # 关机钩子：Kindle 关机 / 重启时先停 Android、卸载系统盘，否则 /mnt/base-us 卸不掉（EBUSY），用户存储会脏。
     # 冻结期间也要留着（do_exit 不杀它）。cwd 设成 /、输出写 tmpfs：自己绝不能占着 /mnt/base-us 或系统盘。
@@ -168,16 +175,33 @@ P=$(cat $W/pid 2>/dev/null)
 # 社区（KPW6 KUAL 越狱）：“不时出 bug 之后点启动就进不去系统，只能用更新脚本进”。更新脚本能进是因为它先完整 stop.sh、再冷启动；
 # 而“启动”看到 Android 还在（冻着或在跑）就只解冻 / 打开应用——那个 Android 要是已经坏了（system_server / surfaceflinger 没了、
 # 容器 init 早就退出而 pid 号被别的进程用了），解冻出来还是坏的，怎么点都一样。现在先看一眼：坏了就和更新脚本一样完整停掉再冷启动。
+# system_server / surfaceflinger 崩了以后 init 会重启 zygote，zygote 再拉起 system_server：这 10–40 秒里点“启动”/ 解冻，
+# 以前当成“坏了”，完整 stop.sh（老机型还要冷启动 Kindle 框架，PW4 上 3 分多钟）再冷启动（GitHub #7）。现在：没冻着、zygote 在，
+# 第一次看到缺就记下时间（$W/unusable.since），UNUSABLE_GRACE_S（45 秒）内当它在自己重启，照常解冻 / 打开应用；还缺才判坏。
 android_unusable() { # 输出原因；能用时什么都不输出
-    au_c=$(cat /proc/$P/comm 2>/dev/null)
-    [ "$au_c" = init ] || { echo "pid $P is '$au_c', not the container's init"; return 0; }
+    au_pr=${VD_TEST_PROC:-/proc}
+    au_c=$(cat $au_pr/$P/comm 2>/dev/null)
+    [ "$au_c" = init ] || { rm -f $W/unusable.since; echo "pid $P is '$au_c', not the container's init"; return 0; }
     [ -f $W/booted ] || return 0                   # 还在开机：不判断
     au_l=$(cat $FZ/cgroup.procs 2>/dev/null); [ -n "$au_l" ] || au_l=$(ns_pids 2>/dev/null)
     [ -n "$au_l" ] || return 0
-    au_ss=; au_sf=
+    au_ss=; au_sf=; au_zy=
     for au_p in $au_l; do
-        case "$(cat /proc/$au_p/comm 2>/dev/null)" in system_server) au_ss=1 ;; surfaceflinger) au_sf=1 ;; esac
+        case "$(cat $au_pr/$au_p/comm 2>/dev/null)" in system_server) au_ss=1 ;; surfaceflinger) au_sf=1 ;; zygote|zygote64|main) au_zy=1 ;; esac
     done
+    if [ -n "$au_ss" ] && [ -n "$au_sf" ]; then rm -f $W/unusable.since; return 0; fi
+    if [ -n "$au_zy" ] && [ ! -f $W/frozen ] && [ ! -f $W/saver_frozen ]; then
+        au_now=$(cut -d. -f1 $au_pr/uptime 2>/dev/null); au_s=$(cat $W/unusable.since 2>/dev/null)
+        # 没记过、或者是 5 分钟以前另一回记的（那回后来好了，没人再来看）：从现在算
+        case "$au_s" in ''|*[!0-9]*) au_s=$au_now ;; esac
+        [ "$au_now" -ge "$au_s" ] 2>/dev/null && [ $((au_now - au_s)) -le 300 ] || au_s=$au_now
+        echo "$au_s" > $W/unusable.since
+        if [ -n "$au_now" ] && [ $((au_now - au_s)) -lt "${UNUSABLE_GRACE_S:-45}" ]; then
+            t "android (pid $P): system_server / surfaceflinger missing for $((au_now - au_s))s but zygote is up: restarting by itself, not stopping it" >&2
+            return 0
+        fi
+    fi
+    rm -f $W/unusable.since
     [ -n "$au_ss" ] || echo "system_server is gone"
     [ -n "$au_sf" ] || echo "surfaceflinger is gone"
     return 0
@@ -190,7 +214,9 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null && ! { [ -d $W/starting ] && vd_lock_al
         splash "VeraDroid 上次运行出了问题，正在重新启动…" 36 || eips 1 2 "VeraDroid: restarting after a problem" >/dev/null 2>&1
         exec >>/tmp/veradroid-stop.log 2>&1
         VD_STOP_REASON="start: android not usable ($au_why)" sh $VD/boot/stop.sh >/dev/null 2>&1
-        storage_mount; log_reopen
+        # 系统盘挂不回来：这一轮的日志还在 /tmp，诊断包里看不到；把 stop 的日志尾巴留进 start.log（在 Kindle 盘上，GitHub #7）
+        storage_mount || { tail -c 16384 /tmp/veradroid-stop.log >> "$VD_START_LOG" 2>/dev/null; }
+        log_reopen
         P=
     fi
 fi
@@ -370,6 +396,7 @@ start_helpers
 # 直接跑 $VD 里的那份会让 /mnt/base-us 在关机时卸不掉（EBUSY），哪怕 VeraDroid 早就停了。
 [ -x "$VD/boot/lib/auto-update.sh" ] && cp "$VD/boot/lib/auto-update.sh" "$W/auto-update.sh.tmp" 2>/dev/null && mv -f "$W/auto-update.sh.tmp" "$W/auto-update.sh" && ( cd / && exec setsid sh $W/auto-update.sh ) </dev/null >/dev/null 2>&1 &
 after_boot &
+echo $! > $W/afterboot.pid
 t "started"
 vd_slog "started (container up, android booting)"
 exit 0

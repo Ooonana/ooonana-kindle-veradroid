@@ -28,6 +28,8 @@ overcommit_restore() {
 # 反复回收、卡死，严重时看门狗整机重启（2026-11-21 社区“用完微信读书 Kindle 无限重启”排查时发现；不是重启循环的直接原因）。
 LMK_SYS=${LMK_SYS:-/sys/module/lowmemorykiller/parameters}
 lmk_kernel_tune() {
+    # 看门狗每轮都调：没有内核 LMK 的机器（PW4 等 4.1 内核，只有 lmkd）先返回，不读 meminfo；值已经是我们的就不再写（GitHub #30）
+    [ -f "$LMK_SYS/minfree" ] || return 0
     mt=$(awk '/^MemTotal:/{print $2}' ${LMK_MEMINFO:-/proc/meminfo})
     [ -n "$mt" ] && [ "$mt" -lt 700000 ] || return 0
     mf=$LMK_SYS/minfree
@@ -35,6 +37,8 @@ lmk_kernel_tune() {
     [ -f "$mf" ] || return 0
     # 第一次改之前记下 Kindle 原来的值（看门狗每一轮都会再调一次：已经记过就不再记，免得把我们自己的值当成原值）
     lk_new=; [ -f $W/lmk.state ] || { { cat "$mf"; [ -f "$ad" ] && cat "$ad"; } > $W/lmk.state.tmp 2>/dev/null && mv -f $W/lmk.state.tmp $W/lmk.state && lk_new=1; }
+    lk_cur=; read -r lk_cur < "$mf" 2>/dev/null
+    [ "$lk_cur" = 2048,3072,4096,8192,14336,16384 ] && [ -f $W/lmk.state ] && return 0
     echo 2048,3072,4096,8192,14336,16384 > "$mf" 2>/dev/null || return 1
     [ -f "$ad" ] && echo 0,100,200,300,900,906 > "$ad" 2>/dev/null || true
     [ -n "$lk_new" ] && t "lmk: kernel minfree 8/12/16/32/56/64MB (stock $(head -n 1 $W/lmk.state) saved, restored on stop)"
@@ -100,6 +104,49 @@ heap_values() {
     echo "${HEAP_GROWTH:-$_hg} ${HEAP_SIZE:-$_hs}"
 }
 
+zram_algo_lz4() {
+    _za_f=${1:-/sys/block/zram0}/comp_algorithm
+    [ -w "$_za_f" ] || return 0
+    for _za_a in zstd lz4 lzo; do
+        if grep -qw "$_za_a" "$_za_f" 2>/dev/null; then
+            echo "$_za_a" > "$_za_f" 2>/dev/null && break
+        fi
+    done
+}
+swapon_prio() { # <prio> <dev_or_file>
+    swapon -p "$1" "$2" 2>/dev/null || swapon "$2" 2>/dev/null
+}
+KSM_SYS=${KSM_SYS:-/sys/kernel/mm/ksm}
+ksm_on() {
+    [ -w "$KSM_SYS/run" ] || return 0
+    [ -f "$W/ksm.state" ] || cat "$KSM_SYS/run" > "$W/ksm.state" 2>/dev/null || true
+    [ -w "$KSM_SYS/pages_to_scan" ] && echo 64 > "$KSM_SYS/pages_to_scan" 2>/dev/null || true
+    [ -w "$KSM_SYS/sleep_millisecs" ] && echo 500 > "$KSM_SYS/sleep_millisecs" 2>/dev/null || true
+    echo 1 > "$KSM_SYS/run" 2>/dev/null && t "ksm: on (pages_to_scan=64, sleep_millisecs=500)"
+    return 0
+}
+ksm_restore() {
+    [ -f "$W/ksm.state" ] || return 0
+    [ -w "$KSM_SYS/run" ] && cat "$W/ksm.state" > "$KSM_SYS/run" 2>/dev/null || true
+    rm -f "$W/ksm.state"
+    return 0
+}
+vm_tune_on() {
+    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}"; do
+        _vt_k=${_vt_kv%%:*}; _vt_v=${_vt_kv#*:}; _vt_f=/proc/sys/vm/$_vt_k
+        [ -w "$_vt_f" ] || continue
+        [ -f "$W/vm.$_vt_k.orig" ] || cat "$_vt_f" > "$W/vm.$_vt_k.orig" 2>/dev/null || true
+        echo "$_vt_v" > "$_vt_f" 2>/dev/null || true
+    done
+}
+vm_tune_restore() {
+    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio; do
+        [ -f "$W/vm.$_vt_k.orig" ] || continue
+        [ -w "/proc/sys/vm/$_vt_k" ] && cat "$W/vm.$_vt_k.orig" > "/proc/sys/vm/$_vt_k" 2>/dev/null || true
+        rm -f "$W/vm.$_vt_k.orig"
+    done
+}
+
 zram_grow() {
     mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
     [ -n "$mt" ] && [ "$mt" -lt 700000 ] || return 0
@@ -114,62 +161,72 @@ zram_grow() {
     case "$prio" in ""|-*) prio=100 ;; esac      # 内核自动分配的负优先级 swapon -p 不接受
     swapoff /dev/zram0 2>/dev/null || { t "zram: swapoff failed"; return 0; }
     echo 1 > $Z/reset
-    if echo $want > $Z/disksize && mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p ${prio:-100} /dev/zram0 2>/dev/null; then
+    zram_algo_lz4 "$Z"
+    if echo $want > $Z/disksize && mkswap /dev/zram0 >/dev/null 2>&1 && swapon_prio "${prio:-100}" /dev/zram0; then
         t "zram0 resized to 256MB"
     else
         # 扩不成就恢复成原来的 128 MB，不能让 Kindle 没有交换区
-        echo 1 > $Z/reset; echo $((128 * 1024 * 1024)) > $Z/disksize && mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p ${prio:-100} /dev/zram0 2>/dev/null
+        echo 1 > $Z/reset; zram_algo_lz4 "$Z"; echo $((128 * 1024 * 1024)) > $Z/disksize && mkswap /dev/zram0 >/dev/null 2>&1 && swapon_prio "${prio:-100}" /dev/zram0
         t "zram: resize failed, restored 128MB"
     fi
 }
 zram_on() {
     overcommit_on
     heap_fix
+    vm_tune_on
     tune_apply
     lmk_kernel_tune
+    ksm_on
     Z=/sys/block/zram0
-    swapfile_on        # 只在 256 MB 机型上做（在 zram 之后用：优先级低）
-    [ -e $Z/disksize ] || return 0
-    [ "${ZRAM_MB:-0}" -gt 0 ] || return 0
-    # 3.0 内核（zram 是我们加载的模块，Kindle 自己没开）：按内存定大小，压缩后满载约占三分之一
-    # 4.1 内核（zram 编进内核了）同样按内存封顶：默认的 512 在 512 MB 机型上压满要占约 170 MB 实际内存
-    case "$(uname -r)" in 3.*|4.1.*) mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
-        if [ "$mt" -lt 400000 ] 2>/dev/null; then [ "$ZRAM_MB" -gt 160 ] && ZRAM_MB=160; else [ "$ZRAM_MB" -gt 256 ] && ZRAM_MB=256; fi ;; esac
-    # 512 MB 机型上 Kindle 自己已经开了 128 MB 的 zram0，其中大半被 Kindle 的 Java 界面占着；系统一跑起来交换区就满，
-    # 一直在回收内存（KT5 模拟器实测 SwapFree 0、kswapd 长期占 CPU），非常卡。Android 启动前内存还宽裕时把它扩到
-    # 256 MB（压缩后满载约占 85 MB 实际内存）。swapoff 要把已经换出的页读回来：可用内存不够就不动。扩大后不改回去。
-    zram_grow
-    if ! grep -q '^/dev/zram0 ' /proc/swaps; then
-        [ "$(cat $Z/disksize)" != 0 ] && echo 1 > $Z/reset
-        [ "$(cat $Z/disksize)" = 0 ] || { t "zram0 busy, skipped"; return 0; }
-        echo $((ZRAM_MB * 1048576)) > $Z/disksize && mkswap /dev/zram0 >/dev/null && swapon -p 100 /dev/zram0 || {
-            echo 1 > $Z/reset 2>/dev/null; t "zram failed"; return 0; }
+    if [ -e $Z/disksize ] && [ "${ZRAM_MB:-0}" -gt 0 ]; then
+        # 3.0 内核（zram 是我们加载的模块，Kindle 自己没开）：按内存定大小，压缩后满载约占三分之一
+        # 4.1 内核（zram 编进内核了）同样按内存封顶：默认的 512 在 512 MB 机型上压满要占约 170 MB 实际内存
+        case "$(uname -r)" in 3.*|4.1.*) mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+            if [ "$mt" -lt 400000 ] 2>/dev/null; then [ "$ZRAM_MB" -gt 160 ] && ZRAM_MB=160; else [ "$ZRAM_MB" -gt 256 ] && ZRAM_MB=256; fi ;; esac
+        # 512 MB 机型上 Kindle 自己已经开了 128 MB 的 zram0，其中大半被 Kindle 的 Java 界面占着；系统一跑起来交换区就满，
+        # 一直在回收内存（KT5 模拟器实测 SwapFree 0、kswapd 长期占 CPU），非常卡。Android 启动前内存还宽裕时把它扩到
+        # 256 MB（压缩后满载约占 85 MB 实际内存）。swapoff 要把已经换出的页读回来：可用内存不够就不动。扩大后不改回去。
+        zram_grow
+        if ! grep -q '^/dev/zram0 ' /proc/swaps; then
+            [ "$(cat $Z/disksize)" != 0 ] && echo 1 > $Z/reset
+            if [ "$(cat $Z/disksize)" = 0 ]; then
+                zram_algo_lz4 "$Z"
+                echo $((ZRAM_MB * 1048576)) > $Z/disksize && mkswap /dev/zram0 >/dev/null && swapon_prio 100 /dev/zram0 || {
+                    echo 1 > $Z/reset 2>/dev/null; t "zram failed"; }
+            else
+                t "zram0 busy, skipped"
+            fi
+        fi
+        [ -f $W/zram.state ] || echo "$(cat /proc/sys/vm/swappiness) $(cat $W/vm.page-cluster.orig 2>/dev/null || cat /proc/sys/vm/page-cluster)" > $W/zram.state
+        # swappiness：957 MB 的 PW6 用 40（100 会把正在用的应用页也换出去，再用时要从 zram 解压回来）。
+        # 512 MB 机型用 100：内存紧的时候 40 让内核去扔文件页（应用的 odex / apk 代码），下一次用到就是一次读盘的主缺页；
+        # 换成往 zram 里压匿名页更便宜（docs/slim-android.md 第 7 节）。设置里写 VM_SWAPPINESS 可覆盖。
+        sw=40; lowmem_ram && sw=100
+        echo ${VM_SWAPPINESS:-$sw} > /proc/sys/vm/swappiness
+        echo 0 > /proc/sys/vm/page-cluster
+        # 实验用：kswapd 提前多少开始回收（watermark_scale_factor，万分之几，内核默认 10）。空 = 不动
+        if [ -n "$VM_WATERMARK" ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
+            [ -f $W/wsf.state ] || cat /proc/sys/vm/watermark_scale_factor > $W/wsf.state
+            echo "$VM_WATERMARK" > /proc/sys/vm/watermark_scale_factor 2>/dev/null
+        fi
+        type zram_extra >/dev/null 2>&1 && zram_extra     # zram0 被占着、比 ZRAM_MB 小：再加一块（memkeep.sh）
+        t "zram ${ZRAM_MB}MB on"
     fi
-    [ -f $W/zram.state ] || echo "$(cat /proc/sys/vm/swappiness) $(cat /proc/sys/vm/page-cluster)" > $W/zram.state
-    # swappiness：957 MB 的 PW6 用 40（100 会把正在用的应用页也换出去，再用时要从 zram 解压回来）。
-    # 512 MB 机型用 100：内存紧的时候 40 让内核去扔文件页（应用的 odex / apk 代码），下一次用到就是一次读盘的主缺页；
-    # 换成往 zram 里压匿名页更便宜（docs/slim-android.md 第 7 节）。设置里写 VM_SWAPPINESS 可覆盖。
-    sw=40; lowmem_ram && sw=100
-    echo ${VM_SWAPPINESS:-$sw} > /proc/sys/vm/swappiness
-    echo 0 > /proc/sys/vm/page-cluster
-    # 实验用：kswapd 提前多少开始回收（watermark_scale_factor，万分之几，内核默认 10）。空 = 不动
-    if [ -n "$VM_WATERMARK" ] && [ -w /proc/sys/vm/watermark_scale_factor ]; then
-        [ -f $W/wsf.state ] || cat /proc/sys/vm/watermark_scale_factor > $W/wsf.state
-        echo "$VM_WATERMARK" > /proc/sys/vm/watermark_scale_factor 2>/dev/null
-    fi
-    type zram_extra >/dev/null 2>&1 && zram_extra     # zram0 被占着、比 ZRAM_MB 小：再加一块（memkeep.sh）
-    t "zram ${ZRAM_MB}MB on"
+    swapfile_on        # 256 MB 机型或显式 SWAPFILE_MB>0：在 zram 之后作为二层溢流运存（prio 10）
 }
 zram_restore() {
     type mem_keep_off >/dev/null 2>&1 && mem_keep_off
     overcommit_restore
     lmk_kernel_restore
     tune_restore
+    _had_pc=0; [ -f $W/vm.page-cluster.orig ] && _had_pc=1
+    vm_tune_restore
+    ksm_restore
     swapfile_off
     [ -f $W/zram.state ] || return 0
     read sw pc < $W/zram.state
     echo $sw > /proc/sys/vm/swappiness
-    [ -n "$pc" ] && echo $pc > /proc/sys/vm/page-cluster
+    [ "$_had_pc" = 0 ] && [ -n "$pc" ] && echo $pc > /proc/sys/vm/page-cluster
     rm -f $W/zram.state
     [ -f $W/wsf.state ] && cat $W/wsf.state > /proc/sys/vm/watermark_scale_factor 2>/dev/null; rm -f $W/wsf.state
 }
@@ -209,11 +266,15 @@ readahead_on() {
     for b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]*; do
         f=$b/queue/read_ahead_kb
         [ -w "$f" ] || continue
-        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue ;; esac
+        ra=${READAHEAD_KB:-128}
+        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue; ra=${LOOP_READAHEAD_KB:-64} ;; esac
         old=$(cat "$f" 2>/dev/null); [ -n "$old" ] || continue
-        [ "$old" -lt "${READAHEAD_KB:-128}" ] 2>/dev/null || continue
+        case "$b" in
+            */loop*) [ "$old" = "$ra" ] && continue ;;
+            *) [ "$old" -lt "$ra" ] 2>/dev/null || continue ;;
+        esac
         echo "$b $old" >> $W/readahead.saved
-        echo "${READAHEAD_KB:-128}" > "$f" 2>/dev/null
+        echo "$ra" > "$f" 2>/dev/null
     done
     return 0
 }
@@ -224,51 +285,64 @@ readahead_restore() {
     return 0
 }
 
-# ---- 交换文件（legacy：3.0 内核没有 zram，CONFIG_SWAP=y、有 mkswap / swapon）----
-# 256 MB 的 PW2 上 Kindle 自己开机后就用掉约 228 MB（模拟器实测），Android 没有交换区根本起不来。
-# 内存不到约 400 MB 时（SWAPFILE_MB=auto），Android 运行期间在用户分区上开一个交换文件；停的时候 swapoff
-# （USB 连电脑时用户分区要能卸下来）。文件留着，下次不用再写一遍；卸载时删掉。
-# 用户分区剩余空间不够（交换文件 + 200 MB）就不开，记日志。
-SWAPFILE=/mnt/base-us/veradroid-swap
+# ---- 交换文件（两级混合虚拟运存：存储转运存，挂在 zRAM 之后作为二层溢流运存）----
+# 物理内存 < 400 MB（256 MB 机型，或用户显式设置 SWAPFILE_MB > 0）且 $SYS ext4 剩余空间 > 512 MB 时，
+# 创建/复用 $SYS/vdswap.img（默认 256 MB，chmod 600，swapon -p 10）。停机时安全 swapoff 并保留文件供下次秒启。
 swapfile_mb() {
     case "${SWAPFILE_MB:-auto}" in
-        auto) mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo); if [ -n "$mt" ] && [ "$mt" -lt 400000 ]; then echo 256; else echo 0; fi ;;
+        auto)
+            _sm_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
+            if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then echo 256; else echo 0; fi ;;
         *[!0-9]*|'') echo 0 ;;
         *) echo "$SWAPFILE_MB" ;;
     esac
 }
 swapfile_on() {
-    n=$(swapfile_mb); [ "$n" -gt 0 ] 2>/dev/null || return 0
-    grep -q "^$SWAPFILE " /proc/swaps && return 0
+    _sf_n=$(swapfile_mb)
+    [ "$_sf_n" -gt 0 ] 2>/dev/null || return 0
+    [ -n "$SYS" ] && [ -d "$SYS" ] || return 0
+    _sf="$SYS/vdswap.img"
+    grep -q "^$_sf " /proc/swaps 2>/dev/null && { touch "$W/swapfile.on" 2>/dev/null || true; return 0; }
     command -v swapon >/dev/null 2>&1 && command -v mkswap >/dev/null 2>&1 || { t "swapfile: no swapon/mkswap"; return 0; }
-    have=$(( $(stat -c %s "$SWAPFILE" 2>/dev/null || echo 0) / 1048576 ))
-    if [ "$have" != "$n" ]; then
-        rm -f "$SWAPFILE"
-        free_mb=$(df -m /mnt/base-us 2>/dev/null | awk 'NR==2{print $4}')
-        [ -n "$free_mb" ] && [ "$free_mb" -ge $((n + 200)) ] 2>/dev/null || { t "swapfile: not enough space on the user storage (${free_mb:-?} MB free, need $((n + 200)))"; return 0; }
-        t "swapfile: creating ${n} MB $SWAPFILE"
-        nice -n 10 dd if=/dev/zero of="$SWAPFILE" bs=1048576 count=$n 2>/dev/null && mkswap "$SWAPFILE" >/dev/null 2>&1 \
-            || { rm -f "$SWAPFILE"; t "swapfile: create failed"; return 0; }
+    _sf_have=$(( $(stat -c %s "$_sf" 2>/dev/null || echo 0) / 1048576 ))
+    if [ "$_sf_have" != "$_sf_n" ]; then
+        rm -f "$_sf"
+        _sf_free=$(df -Pm "$SYS" 2>/dev/null | awk 'NR==2{print $4}')
+        [ -n "$_sf_free" ] || _sf_free=$(df -m "$SYS" 2>/dev/null | awk 'NR==2{print $4}')
+        if [ -z "$_sf_free" ] || [ "$_sf_free" -le 512 ] 2>/dev/null || [ "$_sf_free" -lt "$_sf_n" ] 2>/dev/null; then
+            t "swapfile: not enough space on $SYS (${_sf_free:-?} MB free, need >512 MB)"
+            return 0
+        fi
+        t "swapfile: creating ${_sf_n} MB $_sf"
+        nice -n 10 dd if=/dev/zero of="$_sf" bs=1048576 count="$_sf_n" 2>/dev/null \
+            && chmod 600 "$_sf" \
+            && mkswap "$_sf" >/dev/null 2>&1 \
+            || { rm -f "$_sf"; t "swapfile: create failed"; return 0; }
+    else
+        chmod 600 "$_sf" 2>/dev/null || true
     fi
-    swapon "$SWAPFILE" 2>/dev/null || { mkswap "$SWAPFILE" >/dev/null 2>&1 && swapon "$SWAPFILE" 2>/dev/null; } || { t "swapfile: swapon failed"; return 0; }
-    [ -f $W/zram.state ] || echo "$(cat /proc/sys/vm/swappiness) $(cat /proc/sys/vm/page-cluster)" > $W/zram.state
-    echo ${VM_SWAPPINESS:-60} > /proc/sys/vm/swappiness
-    echo 0 > /proc/sys/vm/page-cluster
-    touch $W/swapfile.on
-    t "swapfile: ${n} MB on ($SWAPFILE)"
+    swapon_prio 10 "$_sf" || { mkswap "$_sf" >/dev/null 2>&1 && swapon_prio 10 "$_sf"; } || { t "swapfile: swapon failed"; return 0; }
+    if [ ! -f $W/zram.state ]; then
+        echo "$(cat /proc/sys/vm/swappiness) $(cat $W/vm.page-cluster.orig 2>/dev/null || cat /proc/sys/vm/page-cluster)" > $W/zram.state
+        echo ${VM_SWAPPINESS:-60} > /proc/sys/vm/swappiness
+        echo 0 > /proc/sys/vm/page-cluster
+    fi
+    touch "$W/swapfile.on" 2>/dev/null || true
+    t "swapfile: ${_sf_n} MB on ($_sf, prio 10)"
 }
 swapfile_off() {
-    [ -f $W/swapfile.on ] || return 0
-    if ! grep -q "^$SWAPFILE " /proc/swaps 2>/dev/null; then
-        rm -f $W/swapfile.on
-        return 0
-    fi
-    if swapoff "$SWAPFILE" 2>/dev/null; then
-        rm -f $W/swapfile.on
-        t "swapfile: off"
+    _sf="$SYS/vdswap.img"
+    if [ -n "$SYS" ] && grep -q "^$_sf " /proc/swaps 2>/dev/null; then
+        if swapoff "$_sf" 2>/dev/null; then
+            rm -f "$W/swapfile.on"
+            t "swapfile: off ($_sf kept)"
+        else
+            t "swapfile: swapoff failed"
+        fi
     else
-        t "swapfile: swapoff failed"
+        rm -f "$W/swapfile.on" 2>/dev/null || true
     fi
+    return 0
 }
 
 # ---- 机型调优（models/<机型>.conf 的键，都可以在 settings.conf 里改；空 = 不动，和以前一样）----------------------------
@@ -399,14 +473,47 @@ proc_limit_apply() {
     t "am: background process limit $PROC_LIMIT (${r:-no reply})"
 }
 
+# 回环设备直读写（LOOP_DIO，默认 1）：内核支持 LOOP_SET_DIRECT_IO（>=4.4）时立即生效，3.0.35 / 4.1.15 不支持时优雅降级由 dedup_start 兜底。
+loopdio_set() { # loopN 0|1
+    f=/sys/block/$1/loop/dio
+    [ -r "$f" ] || return 1
+    [ "$(cat "$f")" = "$2" ] && return 0
+    "$VD/bin/vdloopdio" "$(loop_dev $1)" $2 2>>$LOG
+}
+loopdio_on() {
+    [ "${LOOP_DIO:-1}" = 1 ] && [ -x "$VD/bin/vdloopdio" ] || return 0
+    d=$(awk '$2 == "/mnt/base-us" {print $1}' /proc/mounts | tail -1)
+    n=$(echo "${d##*/}" | sed 's/^loop//')
+    case "$d" in /dev/loop*)
+        if [ -n "$n" ] && [ "$(cat /sys/block/loop$n/loop/dio 2>/dev/null)" = 0 ] && loopdio_set loop$n 1; then
+            echo loop$n > $W/loopdio.base; t "loop dio: /mnt/base-us (loop$n) direct"
+        fi ;;
+    esac
+    for l in $(img_loops); do loopdio_set $l 1 && t "loop dio: system image ($l) direct"; done
+    return 0
+}
+loopdio_restore() {
+    [ -f $W/loopdio.base ] || return 0
+    l=$(cat $W/loopdio.base); rm -f $W/loopdio.base
+    [ -x "$VD/bin/vdloopdio" ] && loopdio_set $l 0 && t "loop dio: /mnt/base-us ($l) back to buffered"
+    return 0
+}
+
 # 页缓存去重（CACHE_DEDUP，默认 1；docs/legacy-perf.md）。系统盘是 vfat 上的 ext4 镜像（loop1），vfat 本身又挂在 eMMC 分区上的 loop0：
 # 缓冲方式的 loop 让 Android 读过的每一页在页缓存里存三份（ext4 文件、vfat 上的镜像文件、loop0 下的块设备）。4.9 以后的机型用
-# loop 直读写（k49 的 loopdio_on）；4.1 / 3.0 内核没有这个功能，只能定期把后两份丢掉：bin/vdloopdio --drop 对镜像文件和 loop0 的
+# loop 直读写（loopdio_on）；4.1 / 3.0 内核没有这个功能，只能定期把后两份丢掉：bin/vdloopdio --drop 对镜像文件和 loop0 的
 # 后端做 posix_fadvise(DONTNEED)，只丢干净、没映射的页，脏页照常写回。PW4 5.18.1 模拟器，微信读书从桌面冷启动（150 秒窗口）：
 # 显示出来 44.5 s -> 13.6 s，读盘 0.80 GB -> 0.13 GB，workingset_refault 20 万 -> 1 万页，整机 CPU（不含微信读书）23.7 % -> 6.9 %。
 # Android 冻着（返回 Kindle / 屏保）时不丢，30 秒才看一次。
 dedup_start() {
     [ "${CACHE_DEDUP:-1}" = 1 ] && [ -x "$VD/bin/vdloopdio" ] && [ -f "$SYSTEM_IMG" ] || return 0
+    # 若内核支持并已对系统盘开启 LOOP_SET_DIRECT_IO，无需轮询 --drop
+    _dd_dio=1; _dd_any=0
+    for _dd_l in $(img_loops); do
+        _dd_any=1
+        [ "$(cat /sys/block/$_dd_l/loop/dio 2>/dev/null)" = 1 ] || { _dd_dio=0; break; }
+    done
+    [ "$_dd_any" = 1 ] && [ "$_dd_dio" = 1 ] && return 0
     d=$(awk '$2 == "/mnt/base-us" {print $1}' /proc/mounts | tail -1)
     n=$(echo "${d##*/}" | sed 's/^loop//'); bk=
     case "$d" in /dev/loop*) bk=$(cat /sys/block/loop$n/loop/backing_file 2>/dev/null) ;; esac

@@ -11,7 +11,8 @@ trap 'rm -rf "$T"' EXIT
 for h in pw6 k49; do
     f=host/$h/boot/lib/watchdog.sh
     sh -n $f || fail "syntax $f"
-    grep -q '^        if \[ -f \$W/saver_frozen \] || \[ -f \$W/frozen \] || \[ -f \$W/idlefz \]; then BAT_POKE_T=0; else bat_poke_tick; fi$' $f ||
+    # frozen / saver-frozen: no poke and BAT_POKE_T=0 (poke right after the thaw); idle-freeze (idlefz, 1.19+): no poke, timer kept
+    grep -A1 '^        if \[ -f \$W/saver_frozen \] || \[ -f \$W/frozen \]; then BAT_POKE_T=0$' $f | grep -q '^        elif \[ ! -f \$W/idlefz \]; then bat_poke_tick; fi$' ||
         fail "$h: watchdog loop does not poke the battery (or pokes while frozen)"
     rm -rf $T/*; mkdir -p $T/ps/bat $T/ps/ac
     echo Battery > $T/ps/bat/type; echo USB_DCP > $T/ps/ac/type; : > $T/ps/bat/uevent; : > $T/ps/ac/uevent

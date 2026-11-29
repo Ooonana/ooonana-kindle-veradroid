@@ -201,7 +201,7 @@ final class Dl {
             } catch (Exception e) { }
             if (!valid) clear(out);
         }
-        if (planned > 1 && segs <= 1) { clear(out); planned = 0; }          // the source stopped doing Range (or all probes failed): start again whole
+        if (planned > 1 && segs == 1) { clear(out); planned = 0; }          // a probe answered without Range: start again whole. segs 0 = no probe answered (network blip): keep the pieces
         int n = (size > 0 && planned > 1) ? planned : (segs > 1 && size >= SEG_MIN && !(out.isFile() && out.length() > 0)) ? segs : 1;
         if (n <= 1) { single(src, out, size, p, mirror, meter); return; }
 
@@ -210,7 +210,7 @@ final class Dl {
         final long len = (size + n - 1) / n;
         final Exception[] err = new Exception[1];
         final HttpURLConnection[] activeConns = new HttpURLConnection[n];
-        List<Thread> ts = new ArrayList<Thread>();
+        final List<Thread> ts = new ArrayList<Thread>();
         for (int i = 0; i < n; i++) {
             final int idx = i;
             final long a = i * len, b = Math.min(size, a + len) - 1;
@@ -218,11 +218,35 @@ final class Dl {
             if (f.length() > b - a + 1) f.delete();
             if (a + f.length() > b) continue;
             Thread t = new Thread(new Runnable() { @Override public void run() {
-                try { range(src, f, a + f.length(), b, mirror, meter, activeConns, idx); }
-                catch (Exception e) { synchronized (err) { if (err[0] == null) err[0] = e; } }
+                try {
+                    synchronized (err) {
+                        if (err[0] instanceof HttpError) {
+                            int c = ((HttpError) err[0]).code;
+                            if (c == 401 || c == 403 || c == 404 || c == 429) return;
+                        }
+                    }
+                    range(src, f, a + f.length(), b, mirror, meter, activeConns, idx);
+                } catch (Exception e) {
+                    boolean fatal = false;
+                    synchronized (err) {
+                        if (e instanceof HttpError) {
+                            HttpError he = (HttpError) e;
+                            if (he.code == 401 || he.code == 403 || he.code == 404 || he.code == 429) {
+                                fatal = true;
+                                if (!(err[0] instanceof HttpError)) err[0] = he;
+                            } else if (err[0] == null) {
+                                err[0] = e;
+                            }
+                        } else if (err[0] == null) {
+                            err[0] = e;
+                        }
+                    }
+                    if (fatal) abortActive(activeConns, ts);
+                }
             }}, "StoreSeg" + i);
-            t.start(); ts.add(t);
+            ts.add(t);
         }
+        for (Thread t : ts) t.start();
         boolean alive = true;
         while (alive) {
             alive = false;
@@ -237,6 +261,9 @@ final class Dl {
                 }
             }
         }
+        Exception firstErr;
+        synchronized (err) { firstErr = err[0]; }
+        if (firstErr instanceof HttpError) throw firstErr;
         if (meter != null && meter.cancel) {
             long r = Math.max(0, meter.rate());
             android.util.Log.i("VeraStore", "slow source " + host(src) + " " + (r >> 10) + " KB/s, switching (" + (have(out) >> 10) + " KB kept)");
@@ -245,7 +272,7 @@ final class Dl {
         for (int i = 0; i < n; i++) {
             long a = i * len, b = Math.min(size, a + len) - 1;
             if (new File(dir, String.valueOf(i)).length() != b - a + 1) {
-                if (err[0] != null) throw err[0];
+                if (firstErr != null) throw firstErr;
                 throw new java.io.IOException("连接中断（" + (have(out) >> 20) + " / " + (size >> 20) + " MB）");
             }
         }

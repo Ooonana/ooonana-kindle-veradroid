@@ -75,11 +75,16 @@ final class Optimizer {
             // 2. 运行速度：请后台进程释放缓存，再请宿主整理内存
             r.trimmed = trimBackground(c, front);
             File res = new File(HostLink.CTL + "optimize.result");
-            res.delete();
+            long prevMod = res.exists() ? res.lastModified() : -1L;
+            boolean deletedOld = !res.exists() || res.delete();
             HostLink.cmd("optimize");
-            for (int i = 0; i < 40 && !res.exists(); i++) { try { Thread.sleep(150); } catch (InterruptedException ignored) { } }
-            Map<String, String> hr = HostLink.kv(HostLink.CTL + "optimize.result");
-            r.hostOk = res.exists();
+            boolean updated = false;
+            for (int i = 0; i < 40; i++) {
+                if (res.exists() && (deletedOld || res.lastModified() != prevMod)) { updated = true; break; }
+                try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+            }
+            Map<String, String> hr = updated ? HostLink.kv(HostLink.CTL + "optimize.result") : new java.util.HashMap<String, String>();
+            r.hostOk = updated;
             r.compilePending = HostLink.num(hr, "compile_pending", 0);
             r.compileKicked = "1".equals(hr.get("compile_kicked"));
             r.wifiPs = hr.get("wifips") == null ? "" : hr.get("wifips");

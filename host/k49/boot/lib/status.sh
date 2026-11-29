@@ -1,6 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 状态：桌面和面板要显示的东西（电量、前光、色温、Wi-Fi、反色），写进 $X/ctl/status。只在被问时写，不定时轮询（省电）。
+# 电量：桌面 / 面板显示的是 Android 的电量（HostLink.status 用 ACTION_BATTERY_CHANGED，盖掉这里的 battery=），而 Android 的电量
+# 只在电池 uevent 时更新，平时靠看门狗每 3 分钟写一次 change（bat_poke_tick）。看门狗不在时（Scribe 诊断 2026-11-25：SAVER_EXIT_H
+# 的自杀 bug 把看门狗杀了，Android 留着，电量停在 83 %，Kindle 已经 62 %）就一直不动。桌面 / 面板每次要状态时这里也写一次
+# change：healthd 马上重读，面板 700 ms / 2.5 s 的复查就拿到新值。冻结时不写；uevent 属性太多的驱动（max77796，见 watchdog.sh）不写。
+status_bat_poke() {
+    { [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ]; } && return 0
+    for sbp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
+        [ "$(cat $sbp_d/type 2>/dev/null)" = Battery ] && [ -w $sbp_d/uevent ] || continue
+        [ "$(wc -l < $sbp_d/uevent 2>/dev/null | tr -d " ")" -ge 28 ] 2>/dev/null && continue
+        echo change > $sbp_d/uevent 2>/dev/null
+    done
+    return 0
+}
 status_write() {
+    status_bat_poke
     p=com.lab126.powerd
     bat=$(lipc-get-prop $p battLevel 2>/dev/null)
     chg=$(lipc-get-prop $p isCharging 2>/dev/null)

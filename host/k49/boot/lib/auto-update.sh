@@ -4,7 +4,30 @@
 # Set /mnt/base-us/veradroid/autoupdate to 0 to disable, to notify to only write $VD/update.available (no install).
 VD=/mnt/base-us/veradroid
 BASE=https://veradroid.wenjin.jp
-[ -f "$VD/network.conf" ] && . "$VD/network.conf"
+load_network_conf() {
+    [ -f "$1" ] || return 0
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line=$(printf '%s' "$_line" | tr -d '\r')
+        case "$_line" in ''|'#'*) continue ;; *=*) ;; *) continue ;; esac
+        _k=${_line%%=*}; _v=${_line#*=}
+        _k=${_k#export }
+        while :; do case "$_k" in ' '*|'	'*) _k=${_k#?} ;; *) break ;; esac; done
+        while :; do case "$_k" in *' '|*'	') _k=${_k%?} ;; *) break ;; esac; done
+        case "$_k" in VD_PROXY|VD_IP|VD_DNS|VD_DIRECT|BASE) ;; *) continue ;; esac
+        while :; do case "$_v" in ' '*|'	'*) _v=${_v#?} ;; *) break ;; esac; done
+        while :; do case "$_v" in *' '|*'	') _v=${_v%?} ;; *) break ;; esac; done
+        case "$_v" in \"*\") _v=${_v#\"}; _v=${_v%\"} ;; \'*\') _v=${_v#\'}; _v=${_v%\'} ;; esac
+        case "$_v" in *[\;\|\&\$\`\(\)\<\>\\\"\'\ \	]*) continue ;; esac
+        case "$_k" in
+            VD_PROXY)  VD_PROXY=$_v ;;
+            VD_IP)     VD_IP=$_v ;;
+            VD_DNS)    VD_DNS=$_v ;;
+            VD_DIRECT) VD_DIRECT=$_v ;;
+            BASE)      case "$_v" in http://*|https://*) BASE=$_v ;; esac ;;
+        esac
+    done < "$1"
+}
+load_network_conf "$VD/network.conf"
 CURL_OPTS=
 [ -n "${VD_PROXY:-}" ] && CURL_OPTS="$CURL_OPTS -x $VD_PROXY"
 [ -n "${VD_IP:-}" ] && CURL_OPTS="$CURL_OPTS --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"
@@ -72,6 +95,13 @@ ver_gt() {
 cur_version() {
     cat "$VD/version" 2>/dev/null || cat /mnt/base-us/system/veradroid/version 2>/dev/null || cat /mnt/base-us/veradroid-version 2>/dev/null || echo 0   # root-legacy
 }
+au_channel() {
+    _ac=$(cat "$VD/channel" 2>/dev/null | tr -d '\r\n')
+    if [ -z "$_ac" ] && [ -f /mnt/base-us/system/veradroid/settings.conf ]; then
+        _ac=$(sed -n 's/^UPDATE_CHANNEL=//p' /mnt/base-us/system/veradroid/settings.conf 2>/dev/null | tail -1 | tr -d '\r\n')
+    fi
+    case "$_ac" in beta) echo beta ;; *) echo stable ;; esac
+}
 sleep 120
 while :; do
     au_mine
@@ -80,16 +110,30 @@ while :; do
     # Old installs may not have a version file at all. Treat them as 0 so
     # auto-update can still bring them forward instead of silently skipping.
     [ -n "$cur" ] || cur=0
-    # 与 bootstrap.sh 一致：4.9 内核机型（PW5/KT5/KT6）跟随 k49 包的版本，3.x / 4.1 跟随 legacy，其余跟 PW6 的 /api/bootstrap
-    case "$(uname -r)" in
-        3.*|4.1.*) meta="$BASE/static/bootstrap-legacy.json?t=$(date +%s)" ;;
-        4.9.*) meta="$BASE/static/bootstrap-k49.json?t=$(date +%s)" ;;
-        *) meta="$BASE/api/bootstrap" ;;
-    esac
+    ch=$(au_channel)
+    # 与 bootstrap.sh 一致：4.9 内核机型（PW5/KT5/KT6）跟随 k49 包的版本，3.x / 4.1 跟随 legacy，其余跟 PW6 的 /api/bootstrap（beta 通道请求 -beta.json）
+    if [ "$ch" = beta ]; then
+        export VD_CHANNEL=beta
+        case "$(uname -r)" in
+            3.*|4.1.*) meta="$BASE/static/bootstrap-legacy-beta.json?t=$(date +%s)" ;;
+            4.9.*) meta="$BASE/static/bootstrap-k49-beta.json?t=$(date +%s)" ;;
+            *) meta="$BASE/static/bootstrap-pw6-beta.json?t=$(date +%s)" ;;
+        esac
+    else
+        unset VD_CHANNEL 2>/dev/null || VD_CHANNEL=
+        case "$(uname -r)" in
+            3.*|4.1.*) meta="$BASE/static/bootstrap-legacy.json?t=$(date +%s)" ;;
+            4.9.*) meta="$BASE/static/bootstrap-k49.json?t=$(date +%s)" ;;
+            *) meta="$BASE/api/bootstrap" ;;
+        esac
+    fi
     # 装的是按类别编的系统（bootstrap 记在 $VD/image-class）：同时看类别清单和通用清单，哪个版本更新就按哪个，避免类别清单滞后卡住更新
     ic=$(cat "$VD/image-class" 2>/dev/null)
     json=; fam_json=
-    [ -n "$ic" ] && json=$(au_meta "$BASE/static/bootstrap-$ic.json?t=$(date +%s)" 2>/dev/null)
+    if [ -n "$ic" ]; then
+        if [ "$ch" = beta ]; then json=$(au_meta "$BASE/static/bootstrap-$ic-beta.json?t=$(date +%s)" 2>/dev/null)
+        else json=$(au_meta "$BASE/static/bootstrap-$ic.json?t=$(date +%s)" 2>/dev/null); fi
+    fi
     fam_json=$(au_meta "$meta" 2>/dev/null) || fam_json=
     if [ -n "$json" ] && [ -n "$fam_json" ]; then
         ic_v=$(printf '%s' "$json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')

@@ -10,7 +10,7 @@ done
 for h in pw6 k49 legacy; do
     c=host/$h/boot/lib/cmd.sh
     grep -q '\. "\$VD/boot/lib/appprof.sh"' $c || fail "$c does not source appprof.sh"
-    grep -q 'fg)  *type appprof_fg' $c || fail "$c has no fg command"
+    grep -q '^ *fg) ' $c && grep -q 'type appprof_fg >/dev/null 2>&1 && appprof_fg "\$a"' $c || fail "$c has no fg command"
     grep -q 'appset)  *type appprof_set' $c || fail "$c has no appset command"
     grep -q 'appprof_publish' host/$h/boot/veradroid.sh || fail "host/$h/boot/veradroid.sh does not publish the table"
     sh -n host/$h/boot/lib/appprof.sh || fail "syntax host/$h/boot/lib/appprof.sh"
@@ -57,14 +57,14 @@ expect "D global"
 expect "E com.duokan.reader KFB_MODE=2;KFB_FLASH=3"
 expect "F global"
 expect "G org.mozilla.firefox u -"
-expect "H KFB_MODE=1;KFB_FLASH=6;"
+expect "H KFB_SMOOTH=3;KFB_FLASH=6;"   # duokan profile since 1.7x: high-definition reading (KFB_SMOOTH=3), no KFB_MODE
 expect "I 0"
 expect "J 0"
 expect "K global"
 # e-ink reader apps that run on the 32-bit container
-expect "L com.douban.book.reader KFB_MODE=1;KFB_FLASH=6;"
-expect "L com.jjwxc.reader KFB_SMOOTH=2;KFB_FLASH=6;KFB_SCROLLDU=300;"
-expect "L cn.duku KFB_MODE=1;KFB_FLASH=6;"
+expect "L com.douban.book.reader KFB_SMOOTH=3;KFB_FLASH=6;"   # profiles retuned in fa5c7385 (high-definition reading): the table below follows appprofiles.conf
+expect "L com.jjwxc.reader KFB_SMOOTH=2;KFB_FLASH=6;"
+expect "L cn.duku KFB_SMOOTH=3;KFB_FLASH=6;"
 expect "L com.eusoft.eudic KFB_SCROLLDU=300;"
 expect "L com.pldx.engang KFB_SCROLLDU=300;"
 # display density (DENSITY=auto1080): IWindowManager mocked; one call per real change, reset on home, settings file scrubbed
@@ -118,5 +118,40 @@ for lv in 1 2; do
         1) [ "$oout" = "O376|com.duokan.reader com.duokan.einkreader |com.duokan.einkreader OEC_TOAST=1" ] || fail "ro.vd.oec=1: $oout" ;;
         2) [ "$oout" = "Odefault||com.duokan.einkreader DENSITY=auto1080;OEC_TOAST=1" ] || fail "ro.vd.oec=2: $oout" ;;
     esac
+done
+# settings_load + settings.app: explicit per-app keys must not be clobbered by smooth_apply
+for h in pw6 k49 legacy; do
+    sh -n host/$h/boot/lib/settings.sh || fail "syntax host/$h/boot/lib/settings.sh"
+    S=$T/sl-$h; mkdir -p $S/sys $S/w $S/x
+    echo pw6 > $S/sys/model
+    echo "KFB_SMOOTH=2" > $S/sys/settings.conf
+    printf 'KFB_SCROLLDELAY=0\nKFB_GCN=0\n' > $S/sys/settings.app
+    r1=$(SYS=$S/sys W=$S/w X=$S/x VD=$S sh -c '
+        t() { :; }; lowmem_ram() { return 1; }; lowmem() { return 1; }; kindle_ui_mode() { echo keep; }; rot_deg() { echo 0; }; model_sub() { echo ""; }
+        . host/'$h'/boot/lib/settings.sh 2>/dev/null; settings_load 2>/dev/null
+        echo "SD=$KFB_SCROLLDELAY GCN=$KFB_GCN SDU=$KFB_SCROLLDU MODE=$KFB_MODE HOLD=$KFB_HOLD"')
+    case "$r1" in *"SD=0 GCN=0"*) ;; *) fail "$h: settings.app overrides clobbered by global smooth_apply ($r1)" ;; esac
+    printf 'KFB_SMOOTH=1\nKFB_GCN=0\n' > $S/sys/settings.app
+    r2=$(SYS=$S/sys W=$S/w X=$S/x VD=$S sh -c '
+        t() { :; }; lowmem_ram() { return 1; }; lowmem() { return 1; }; kindle_ui_mode() { echo keep; }; rot_deg() { echo 0; }; model_sub() { echo ""; }
+        . host/'$h'/boot/lib/settings.sh 2>/dev/null; settings_load 2>/dev/null
+        echo "MODE=$KFB_MODE HOLD=$KFB_HOLD GCN=$KFB_GCN SD=$KFB_SCROLLDELAY REAGL=$KFB_REAGL_MIN"')
+    case "$r2" in *"MODE=2 HOLD=0 GCN=0"*) ;; *) fail "$h: settings.app KFB_SMOOTH=1 + KFB_GCN=0 failed ($r2)" ;; esac
+    if [ "$h" != legacy ]; then
+        case "$r2" in *"SD=400 REAGL=85"*) ;; *) fail "$h: settings.app KFB_SMOOTH=1 tier values wrong ($r2)" ;; esac
+        printf 'KFB_SMOOTH=2\nKFB_SCROLLDELAY=0\nKFB_GCN=0\n' > $S/sys/settings.app
+        r3=$(SYS=$S/sys W=$S/w X=$S/x VD=$S sh -c '
+            t() { :; }; lowmem_ram() { return 1; }; lowmem() { return 1; }; kindle_ui_mode() { echo keep; }; rot_deg() { echo 0; }
+            . host/'$h'/boot/lib/settings.sh 2>/dev/null; settings_load 2>/dev/null
+            echo "SD=$KFB_SCROLLDELAY GCN=$KFB_GCN SDU=$KFB_SCROLLDU CLEAN=$KFB_CLEAN"')
+        [ "$r3" = "SD=0 GCN=0 SDU=300 CLEAN=350" ] || fail "$h: settings.app KFB_SMOOTH=2 + explicit keys failed ($r3)"
+        echo "KFB_SMOOTH=3" > $S/sys/settings.conf
+        printf 'KFB_SCROLLDU=300\n' > $S/sys/settings.app
+        r4=$(SYS=$S/sys W=$S/w X=$S/x VD=$S sh -c '
+            t() { :; }; lowmem_ram() { return 1; }; lowmem() { return 1; }; kindle_ui_mode() { echo keep; }; rot_deg() { echo 0; }
+            . host/'$h'/boot/lib/settings.sh 2>/dev/null; settings_load 2>/dev/null
+            echo "SDU=$KFB_SCROLLDU MODE=$KFB_MODE SETTLE=$KFB_SETTLE"')
+        [ "$r4" = "SDU=300 MODE=1 SETTLE=100" ] || fail "$h: global KFB_SMOOTH=3 clobbered app KFB_SCROLLDU=300 ($r4)"
+    fi
 done
 echo "appprof: ok"

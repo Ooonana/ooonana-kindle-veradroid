@@ -54,7 +54,7 @@ RC
 
 slim_prop_block() {
     echo "ro.zygote.disable_gl_preload=true"
-    for k in rtt mediaproj serial samplingprof networktime otadexopt; do echo "config.disable_$k=true"; done
+    for k in rtt mediaproj serial samplingprof networktime otadexopt atlas; do echo "config.disable_$k=true"; done
     # 有蓝牙应用的镜像（PW6 蓝牙版）不能关
     [ -d "$R/system/app/Bluetooth" ] || [ -d "$R/system/priv-app/Bluetooth" ] || echo "config.disable_bluetooth=true"
 }

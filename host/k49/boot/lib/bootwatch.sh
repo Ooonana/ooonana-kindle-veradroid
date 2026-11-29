@@ -57,30 +57,61 @@ bw_release() {
 # 开机失败的记录（社区报告：第二次卡住时静默回到书库，屏幕上、USB 能看到的地方都没有原因）。
 # veradroid/state/boot-fail.log 每次失败一行（电脑上 USB 打开就能看），boot-fail.count 是连续失败次数（开机成功清零，
 # 以后做安全模式可以用）。bw_fail 最后进度% 轮数 最后的开机事件
+# 检查容器内 dex2oat 是否仍在运行，或 /data/dalvik-cache 体积仍在增长（首启优化阶段，老机型耗时可达数分钟）
+bw_dex2oat_busy() {
+    $(vd_in) /system/bin/sh -c 'export PATH=/system/bin; ps 2>/dev/null | grep -q "[d]ex2oat"' 2>/dev/null && return 0
+    dc_sz=$($(vd_in) /system/bin/sh -c 'export PATH=/system/bin; set -- $(du -sk /data/dalvik-cache 2>/dev/null); echo "${1:-0}"' 2>/dev/null)
+    case "$dc_sz" in ''|*[!0-9]*) dc_sz=0 ;; esac
+    case "${bw_dc_sz:-}" in
+        ''|*[!0-9]*) bw_dc_sz=$dc_sz ;;
+        *) [ "$dc_sz" -gt "$bw_dc_sz" ] && { bw_dc_sz=$dc_sz; return 0; } ;;
+    esac
+    return 1
+}
+# 容器内关键进程存活摘要（写入 boot-fail.log 便于排查）
+bw_proc_summary() {
+    $(vd_in) /system/bin/sh -c '
+        export PATH=/system/bin
+        p=$(ps 2>/dev/null)
+        s=0; d=0; z=0
+        printf "%s\n" "$p" | grep -q "[s]ystem_server" && s=1
+        printf "%s\n" "$p" | grep -q "[d]ex2oat" && d=1
+        printf "%s\n" "$p" | grep -q "[z]ygote" && z=1
+        echo "system_server=$s dex2oat=$d zygote=$z"
+    ' 2>/dev/null || echo "system_server=? dex2oat=? zygote=?"
+}
 BW_STATE=/mnt/base-us/veradroid/state
 bw_fail() {
     mkdir -p $BW_STATE 2>/dev/null
     bf_n=$(cat $BW_STATE/boot-fail.count 2>/dev/null); case "$bf_n" in ''|*[!0-9]*) bf_n=0 ;; esac
     bf_n=$((bf_n + 1)); echo $bf_n > $BW_STATE/boot-fail.count 2>/dev/null
     [ "$(wc -l 2>/dev/null < $BW_STATE/boot-fail.log || echo 0)" -gt 200 ] && { tail -n 100 $BW_STATE/boot-fail.log > $BW_STATE/boot-fail.log.tmp 2>/dev/null && mv -f $BW_STATE/boot-fail.log.tmp $BW_STATE/boot-fail.log; }
-    echo "$(date '+%Y-%m-%d %H:%M:%S') boot stalled at $1% after $2 checks (about 2.5 s each), last event ${3:-none}, failures in a row $bf_n; version $(cat $VD/version 2>/dev/null) model $(cat $VD/model 2>/dev/null) kernel $(uname -r)" >> $BW_STATE/boot-fail.log 2>/dev/null
+    bf_ts=$(date '+%Y-%m-%d %H:%M:%S')
+    echo "$bf_ts boot stalled at $1% after $2 checks (about 2.5 s each), last event ${3:-none}, failures in a row $bf_n; version $(cat $VD/version 2>/dev/null) model $(cat $VD/model 2>/dev/null) kernel $(uname -r)" >> $BW_STATE/boot-fail.log 2>/dev/null
+    echo "$bf_ts boot-fail procs: $(bw_proc_summary)" >> $BW_STATE/boot-fail.log 2>/dev/null
     return 0
 }
 bw_ok() { rm -f $BW_STATE/boot-fail.count 2>/dev/null; return 0; }
 boot_watch() {
     rm -f $W/splash.dexopt
-    last=0; n=0; lastev=; forced=
+    last=0; n=0; lastev=; forced=; dex_grace=0; dex_grace_max=150; dex_shown=; dex_chk_at=60; bw_dc_sz=
     # TCG/older-PW5 boots are much slower than PW6 hardware; do not abort at 45 s.
     stall=${KFB_BOOT_TIMEOUT:-150}
+    max_n=$((stall + 30))
     rm -f $W/bw.released; rmdir $W/splash.lock 2>/dev/null
     # 开机完成标记一出现就放开显示桥，不等下面这一轮（读 logcat、画进度、看 dexopt）做完：模拟器上一轮要好几秒，
     # 开机完成后桌面还要再等 5–11 秒（PW6 / PW5 模拟器）
     ( while [ ! -f $X/ctl/booted ]; do [ -n "$P" ] && kill -0 "$P" 2>/dev/null || exit 0; [ -f $W/bw.released ] && exit 0; usleep 250000; done
       bw_release ) </dev/null &
     bw_w=$!
-    while [ $n -lt 180 ]; do
+    while [ $n -lt $max_n ]; do
         n=$((n + 1))
         [ -n "$P" ] && kill -0 "$P" 2>/dev/null || break
+        # 首启 dalvik-cache 基线采样：便于后续检测持续写入增长
+        if [ $n -eq 30 ]; then
+            bw_dc_sz=$($(vd_in) /system/bin/sh -c 'export PATH=/system/bin; set -- $(du -sk /data/dalvik-cache 2>/dev/null); echo "${1:-0}"' 2>/dev/null)
+            case "$bw_dc_sz" in ''|*[!0-9]*) bw_dc_sz=0 ;; esac
+        fi
         # tail / sed 在宿主这边做（和 legacy 一样）：系统镜像里的 toybox tail 不认 `tail -1`，原样输出全部行，
         # 以前 ev 永远是第一条事件（boot_progress_start）：进度条一直停在 28%（PW6 / PW5 模拟器日志 "boot watch: done ... last=28%"）
         # 进容器读开机进度（logcat）放到后台：模拟器 / 内存紧时它要好几秒，这期间也每 0.25 秒看一眼开机完成标记
@@ -115,27 +146,42 @@ boot_watch() {
         # the display bridge so the user can see Android or the error screen.
         # 放开画面后继续盯着：以前这里直接 break，下面“卡住就重试 / 回 Kindle”的分支永远走不到，
         # 开机失败的设备会停在暂停了 Kindle 界面的空白画面上，只能强制重启。
-        if [ -z "$forced" ] && [ $n -ge 60 ] && [ $last -lt 60 ]; then
-            bw_draw splash_update 90 "正在显示桌面"
-            bw_release
-            forced=1
-            t "boot watch: forced splash end after ${n}s (last=$last%)"
-        fi
-        # 卡在 early boot（27% 左右）时自动回 Kindle 并重试一次；第二次仍失败就停在 Kindle，不再循环
-        if [ $n -ge "$stall" ] && [ $last -lt 60 ]; then
-            bw_fail "$last" "$n" "$ev"
-            if [ -f $W/boot.retry ]; then
-                t "boot stalled again at ${last}%: return to kindle"
-                exec >>/tmp/veradroid-stop.log 2>&1; sh $VD/boot/stop.sh >/dev/null 2>&1
-                # 两次都没起来、已经回到 Kindle：在书库上写清楚发生了什么、记录在哪（vd_notice 在后台补画约 15 秒）
-                ( sleep 3; vd_notice "VeraDroid 没能启动：Android 开机两次都停在 ${last}% 左右，已回到 Kindle。再点一次可以重试；一直这样的话，请把 veradroid/state/boot-fail.log 发给我们" "VeraDroid did not start (boot stalled at ${last}% twice). Details: veradroid/state/boot-fail.log" ) </dev/null >>/tmp/veradroid-stop.log 2>&1 &
+        if [ -z "$forced" ] && [ $n -ge "$dex_chk_at" ] && [ $last -lt 60 ]; then
+            if [ $dex_grace -lt $dex_grace_max ] && bw_dex2oat_busy; then
+                dex_chk_at=$((n + 10))
+                [ -n "$dex_shown" ] || { bw_draw splash_update "$last" "首次开机优化应用中…"; dex_shown=1; }
             else
-                touch $W/boot.retry
-                t "boot stalled at ${last}% after ${n}s: retry"
-                ( exec >>/tmp/veradroid-stop.log 2>&1; VD_KEEP_RETRY=1 sh $VD/boot/stop.sh >/dev/null 2>&1; setsid sh $VD/boot/veradroid.sh home </dev/null >/tmp/vdretry.out 2>&1 & ) &
+                bw_draw splash_update 90 "正在显示桌面"
+                bw_release
+                forced=1
+                t "boot watch: forced splash end after ${n}s (last=$last%)"
             fi
-            kill $bw_w 2>/dev/null
-            return
+        fi
+        # 卡在 early boot（27%/48% 左右）时：若 dex2oat 仍在活跃优化则自动宽限，否则回 Kindle 并重试一次；第二次仍失败就停在 Kindle
+        if [ $n -ge "$stall" ] && [ $last -lt 60 ]; then
+            if [ $dex_grace -lt $dex_grace_max ] && bw_dex2oat_busy; then
+                dex_grace=$((dex_grace + 15))
+                [ $dex_grace -gt $dex_grace_max ] && dex_grace=$dex_grace_max
+                stall=$((n + 15))
+                [ $((stall + 30)) -gt $max_n ] && max_n=$((stall + 30))
+                [ -n "$forced" ] || bw_draw splash_update "$last" "首次开机优化应用中…"
+                dex_shown=1
+                t "boot watch: dex2oat active at ${last}%, extending stall to $stall (grace $dex_grace/$dex_grace_max)"
+            else
+                bw_fail "$last" "$n" "$ev"
+                if [ -f $W/boot.retry ]; then
+                    t "boot stalled again at ${last}%: return to kindle"
+                    exec >>/tmp/veradroid-stop.log 2>&1; sh $VD/boot/stop.sh >/dev/null 2>&1
+                    # 两次都没起来、已经回到 Kindle：在书库上写清楚发生了什么、记录在哪（vd_notice 在后台补画约 15 秒）
+                    ( sleep 3; vd_notice "VeraDroid 没能启动：Android 开机两次都停在 ${last}% 左右，已回到 Kindle。再点一次可以重试；一直这样的话，请把 veradroid/state/boot-fail.log 发给我们" "VeraDroid did not start (boot stalled at ${last}% twice). Details: veradroid/state/boot-fail.log" ) </dev/null >>/tmp/veradroid-stop.log 2>&1 &
+                else
+                    touch $W/boot.retry
+                    t "boot stalled at ${last}% after ${n}s: retry"
+                    ( exec >>/tmp/veradroid-stop.log 2>&1; VD_KEEP_RETRY=1 sh $VD/boot/stop.sh >/dev/null 2>&1; setsid sh $VD/boot/veradroid.sh home </dev/null >/tmp/vdretry.out 2>&1 & ) &
+                fi
+                kill $bw_w 2>/dev/null
+                return
+            fi
         fi
         [ -n "$forced" ] || [ -f $X/ctl/booted ] || boot_tick
     done

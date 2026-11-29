@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 空闲冻结（IDLE_FREEZE，秒；0 = 关，默认关）：Android 在前台、没人碰屏幕、画面也不变超过这么多秒时，
 # 用 freezer 把容器冻住（和返回 Kindle / 屏保同一个 cgroup），slirp4netns 也停下。下一次按下屏幕（或机身双击），veradroid-input
 # 在把这一下交给 Android 之前就写 THAWED 解冻（--idle-mark / --idle-freezer，几百微秒），所以点击照常生效。

@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -23,6 +24,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 商店下载「账号绑定」拦截与手机扫码快捷绑定引导（墨水屏友好）：
@@ -111,7 +113,8 @@ final class BindGate {
     static void showBindDialog(final Activity a, final String itemName, final String customReason, final Runnable onBound) {
         if (gone(a)) return;
         final Handler ui = new Handler(Looper.getMainLooper());
-        final boolean[] alive = { true };
+        final AtomicBoolean alive = new AtomicBoolean(true);
+        final AtomicBoolean boundGate = new AtomicBoolean(true);
         final String[] activeSid = { null };
         final String rText = (customReason != null && customReason.length() > 0) ? customReason : REASON_TEXT;
 
@@ -173,7 +176,7 @@ final class BindGate {
             .title("绑定账号后下载")
             .view(box)
             .negative("暂不绑定", new Runnable() {
-                @Override public void run() { alive[0] = false; }
+                @Override public void run() { alive.set(false); }
             })
             .positive("使用绑定码绑定", true, new Runnable() {
                 @Override public void run() {
@@ -183,7 +186,7 @@ final class BindGate {
                         VeraToast.show(a, "请输入 6 位数字绑定码，或直接手机扫码绑定");
                         return;
                     }
-                    alive[0] = false;
+                    alive.set(false);
                     if (dlgRef[0] != null) try { dlgRef[0].dismiss(); } catch (Throwable ignored) { }
                     VeraToast.show(a, "正在验证绑定码…");
                     Update.bind(a, code, new Update.BindResult() {
@@ -191,6 +194,7 @@ final class BindGate {
                             ui.post(new Runnable() { @Override public void run() {
                                 if (gone(a)) return;
                                 if (ok) {
+                                    if (!boundGate.compareAndSet(true, false)) return;
                                     VeraToast.show(a, "绑定成功，正在继续下载…");
                                     if (onBound != null) onBound.run();
                                 } else {
@@ -205,7 +209,7 @@ final class BindGate {
 
         if (dlgRef[0] != null) {
             dlgRef[0].setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-                @Override public void onDismiss(android.content.DialogInterface d) { alive[0] = false; }
+                @Override public void onDismiss(android.content.DialogInterface d) { alive.set(false); }
             });
         }
 
@@ -230,7 +234,7 @@ final class BindGate {
                     if (!init.optBoolean("ok", false)) {
                         final String em = init.optString("error", "无法生成二维码");
                         ui.post(new Runnable() { @Override public void run() {
-                            if (!alive[0] || gone(a)) return;
+                            if (!alive.get() || gone(a)) return;
                             qrStatus.setText(em + "（可使用下方 6 位绑定码）");
                         } });
                         return;
@@ -238,11 +242,12 @@ final class BindGate {
                     final String sid = init.optString("sid", "");
                     final String qrUrl = init.optString("url", "");
                     final String imgUrl = init.optString("qr_image", "");
+                    final long deadline = SystemClock.elapsedRealtime() + 300_000L;
                     activeSid[0] = sid;
                     StoreNet.evictPrefix("qr-");
                     final Bitmap bm = imgUrl.length() > 0 ? StoreNet.image(imgUrl, "qr-" + sid, 512) : null;
                     ui.post(new Runnable() { @Override public void run() {
-                        if (!alive[0] || gone(a)) return;
+                        if (!alive.get() || gone(a)) return;
                         if (bm != null) {
                             qrImg.setImageBitmap(bm);
                             qrImg.setVisibility(View.VISIBLE);
@@ -252,10 +257,10 @@ final class BindGate {
                         }
                     } });
 
-                    // 每 2 秒轮询一次，最长 5 分钟
-                    for (int i = 0; i < 150 && alive[0] && !gone(a); i++) {
+                    // 每 2 秒轮询一次，按单调时钟（含休眠）最长 5 分钟
+                    while (alive.get() && !gone(a) && SystemClock.elapsedRealtime() < deadline) {
                         Thread.sleep(2000);
-                        if (!alive[0] || gone(a)) break;
+                        if (!alive.get() || gone(a) || SystemClock.elapsedRealtime() >= deadline) break;
                         try {
                             JSONObject pr = StoreNet.json(StoreNet.base() + "/api/device/qr-poll?sid=" + StoreNet.enc(sid) + "&device_id=" + StoreNet.enc(did));
                             String st = pr.optString("status", "");
@@ -263,8 +268,9 @@ final class BindGate {
                                 final String tok = pr.optString("token", "");
                                 final String uname = pr.optString("username", "");
                                 if (tok.length() > 0) {
+                                    alive.set(false);
+                                    if (!boundGate.compareAndSet(true, false)) return;
                                     Token.put(a, tok);
-                                    alive[0] = false;
                                     ui.post(new Runnable() { @Override public void run() {
                                         if (gone(a)) return;
                                         if (dlgRef[0] != null) try { dlgRef[0].dismiss(); } catch (Throwable ignored) { }
@@ -275,16 +281,22 @@ final class BindGate {
                                 }
                             } else if ("expired".equals(st)) {
                                 ui.post(new Runnable() { @Override public void run() {
-                                    if (!alive[0] || gone(a)) return;
+                                    if (!alive.get() || gone(a)) return;
                                     qrStatus.setText("二维码已过期，请关闭后重新点下载刷新");
                                 } });
                                 return;
                             }
                         } catch (Throwable ignored) { }
                     }
+                    if (alive.get() && boundGate.get() && !gone(a)) {
+                        ui.post(new Runnable() { @Override public void run() {
+                            if (!alive.get() || !boundGate.get() || gone(a)) return;
+                            qrStatus.setText("二维码已过期，请关闭后重新点下载刷新");
+                        } });
+                    }
                 } catch (final Throwable e) {
                     ui.post(new Runnable() { @Override public void run() {
-                        if (!alive[0] || gone(a)) return;
+                        if (!alive.get() || gone(a)) return;
                         qrStatus.setText("二维码获取失败，请直接用下方 6 位绑定码");
                     } });
                 }

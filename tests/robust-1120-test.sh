@@ -59,7 +59,7 @@ unset -f pgrep chroot_pids hostns
 # 3 watchdog guard
 grep -q 'wd_guard &' $B/veradroid.sh && grep -q 'guard.pid' $B/veradroid.sh || fail "$m: start_helpers does not start wd_guard"
 [ "$(grep -c 'for f in guard watchdog sleep' $B/stop.sh)" = 2 ] && grep -q 'case "$f" in guard|watchdog' $B/stop.sh || fail "$m: stop.sh does not stop the guard"
-grep -q 'for f in sleep lipc guard watchdog; do kill' $B/lib/watchdog.sh || fail "$m: do_exit (freeze) does not stop the guard"
+awk '/^do_exit\(\)/,/^}/' $B/lib/watchdog.sh | awk '/for f in sleep lipc guard watchdog; do/ { p = 1 } p && /kill "\$de_k"/ { ok = 1 } END { exit !ok }' || fail "$m: do_exit (freeze) does not stop the guard"
 W=$T/g; rm -rf $W; mkdir -p $W
 cat > $T/guard.sh <<E
 W=$W; P=\$1; WD_GUARD_S=1

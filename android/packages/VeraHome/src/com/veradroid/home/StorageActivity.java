@@ -113,7 +113,7 @@ public class StorageActivity extends Activity {
         target = Math.max(min, Math.min(max, target));
         list.addView(Blocks.sectionTitle(this, "调整大小", 20));
         String range = "可调范围 " + size(min) + " – " + size(max) + "。";
-        if ("fat".equals(st.get("st.cap"))) range += "Kindle 存储是 FAT 格式，单个文件最大 4 GB。";
+        if ("fat".equals(st.get("st.cap"))) range += "FAT32 盘单文件上限 4 GB，大书库建议放 Kindle 书库目录。";
         else range += "始终给 Kindle 留至少 " + n("keep") + " MB。";
         line(range, 15, false);
 
@@ -134,7 +134,7 @@ public class StorageActivity extends Activity {
         // 几个常用的大小：只列范围内的，再加上“最小”“最大”
         ArrayList<Integer> c = new ArrayList<Integer>();
         if (min < image) c.add(min);
-        for (int v : new int[] { 1536, 2048, 3072, 4096, 6144, 8192 }) if (v > min && v < max && Math.abs(v - image) >= 16 && !c.contains(v)) c.add(v);
+        for (int v : new int[] { 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 32768 }) if (v > min && v < max && Math.abs(v - image) >= 16 && !c.contains(v)) c.add(v);
         if (max > image && !c.contains(max)) c.add(max);
         LinearLayout presets = new LinearLayout(this);
         presets.setPadding(0, dp(4), 0, dp(4));
@@ -244,7 +244,7 @@ public class StorageActivity extends Activity {
         if (e == null) return "宿主没有答复";
         if (e.equals("small")) return "比已经用掉的空间加安全余量还小";
         if (e.equals("nospace")) return "Kindle 剩余空间不够（要给 Kindle 留 256 MB）";
-        if (e.equals("fatlimit")) return "Kindle 存储是 FAT 格式，单个文件最大 4 GB";
+        if (e.equals("fatlimit")) return "FAT32 盘单文件上限 4 GB，大书库建议放 Kindle 书库目录";
         if (e.equals("toobig")) return "超过上限";
         if (e.equals("same")) return "和现在一样大";
         if (e.equals("busy")) return "上一次调整还没结束";
@@ -298,14 +298,18 @@ public class StorageActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
         ask();
     }
     @Override protected void onPause() {
         handler.removeCallbacksAndMessages(null);
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
+    }
+    @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
+        super.onDestroy();
     }
 }

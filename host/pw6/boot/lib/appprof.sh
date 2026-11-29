@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 每个应用的显示设置（per-app display profiles）。host/pw6、host/k49、host/legacy 三份完全相同（tests/run-static.sh 核对），
 # 机型差别只在各自 settings.sh 里有没有那些键 / 显示桥认不认那些命令：认不了的键写进去也只是没人用。
 #
@@ -104,6 +105,9 @@ appprof_fg() {
         if grep -qx 'KFB_NEWWIN=1' $SYS/settings.app 2>/dev/null || { ! grep -q '^KFB_NEWWIN=' $SYS/settings.app 2>/dev/null && grep -qx 'KFB_NEWWIN=1' $SYS/settings.conf 2>/dev/null; }; then
             ap_msg="$ap_msg
 NEWWIN"
+        else
+            ap_msg="$ap_msg
+NEWWIN 0"
         fi
         if [ -p $X/epd.fifo ] && alive $W/epd.pid; then
             if type vd_timeout >/dev/null 2>&1; then vd_timeout 3 sh -c 'printf "%s\n" "$1" > "$2"' sh "$ap_msg" $X/epd.fifo
@@ -127,8 +131,8 @@ appprof_send() {
       echo "HOLD ${KFB_HOLD:-70}"
       # 桌面在前台时不数页（桌面换页、切标签不是读书翻页，用不着按页数全刷）
       [ -n "$ap_pkg" ] && { [ "$ap_pkg" = home ] && echo "FLIPCOUNT 0" || echo "FLIPCOUNT 1"; }
-      # 换了前台应用（KFB_NEWWIN=1，按新应用的设置）：新应用的第一屏整屏闪刷一次
-      [ "${KFB_NEWWIN:-0}" = 1 ] && [ "$ap_newpkg" = 1 ] && echo NEWWIN
+      # 换了前台应用（KFB_NEWWIN=1，按新应用的设置）：新应用的第一屏整屏闪刷一次；关着就清掉上次残留
+      if [ "$ap_newpkg" = 1 ]; then [ "${KFB_NEWWIN:-0}" = 1 ] && echo NEWWIN || echo "NEWWIN 0"; fi
       # legacy 的显示桥没有 PACE/CLEAN/REAGL/SETTLE2/SCROLLDU/IMG：那里的 settings.sh 不定义 epd_send_smooth，这几条就不发
       if type epd_send_smooth >/dev/null 2>&1; then
           echo "PACE ${KFB_PACE:-0}"; echo "CLEAN ${KFB_CLEAN:-0}"; echo "REAGL ${KFB_REAGL_MIN:-35}"

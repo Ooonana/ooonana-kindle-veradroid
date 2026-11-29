@@ -60,7 +60,9 @@ public class VeraImeService extends InputMethodService {
     private int rowH = 140;
     private int lastScreenW, lastScreenH;
 
-    private boolean chinese = true, shift = false, numeric = false, symbols = false, passwordField = false;
+    private boolean chinese = true, shift = false, caps = false, numeric = false, symbols = false, passwordField = false;
+    private long lastShiftTap = 0;
+    private boolean uriField = false, emailField = false;
     private boolean userChinese = true;   // 用户自己按“中/英”选的模式；密码 / 网址框临时切英文后要回到它
     /** Edit panel (copy / paste / cursor) shown instead of the letter keys; selecting = arrows extend the selection. */
     private boolean editMode = false, selecting = false;
@@ -268,10 +270,17 @@ public class VeraImeService extends InputMethodService {
         predictions = null;
         clearContext();
         selecting = false; selAnchor = -1;
+        if (!restarting) {
+            shift = false; caps = false; lastShiftTap = 0;
+        }
         // 变体是枚举值，不是位：以前按位与 PASSWORD(0x80)，网页输入框(0xa0)、搜索过滤框(0xb0)也被当成密码框切成英文，
         // 而且之后所有普通输入框都一直是英文。现在密码 / 网址 / 邮箱框临时用英文，别的框回到用户自己选的模式。
         chinese = userChinese;
         passwordField = false;
+        uriField = false;
+        emailField = false;
+        numeric = false;
+        symbols = false;
         noLearn = isNoLearnEditor(info);
         if (info != null) {
             int cls = info.inputType & InputType.TYPE_MASK_CLASS;
@@ -286,10 +295,14 @@ public class VeraImeService extends InputMethodService {
             numeric = cls == InputType.TYPE_CLASS_NUMBER
                 || cls == InputType.TYPE_CLASS_PHONE
                 || cls == InputType.TYPE_CLASS_DATETIME;
-            symbols = text && (var == InputType.TYPE_TEXT_VARIATION_URI
-                || var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            uriField = text && var == InputType.TYPE_TEXT_VARIATION_URI;
+            emailField = text && (var == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
                 || var == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS);
-            if (symbols) { chinese = false; numeric = false; }
+            if (uriField || emailField) {
+                chinese = false;
+                numeric = false;
+                symbols = false;
+            }
         }
         if (root != null) {
             if (!page().equals(builtPage) || keyboard.getChildCount() == 0) buildKeyboard();
@@ -796,7 +809,7 @@ public class VeraImeService extends InputMethodService {
 
         LinearLayout row3 = row();
         shiftKey = key("Shift", 1.5f, new View.OnClickListener() {
-            @Override public void onClick(View v) { shift = !shift; updateKeyLabels(); }
+            @Override public void onClick(View v) { onShiftClick(); }
         });
         shiftKey.setTextSize(smallKeySp);
         row3.addView(shiftKey);
@@ -809,22 +822,22 @@ public class VeraImeService extends InputMethodService {
         keyboard.addView(row3, rowParams());
 
         LinearLayout row4 = row();
-        modeKey = key("中", 1.4f, new View.OnClickListener() {
+        modeKey = key("中", 1.2f, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (chinese && composingNow()) finishAll();
-                chinese = !chinese; userChinese = chinese; pinyin.setLength(0); predictions = null; clearContext();
+                chinese = !chinese; userChinese = chinese; shift = false; caps = false; lastShiftTap = 0; pinyin.setLength(0); predictions = null; clearContext();
                 updateKeyLabels(); updateCandidates();
             }
         });
         row4.addView(modeKey);
-        commaKey = key("，", 1f, new View.OnClickListener() {
-            @Override public void onClick(View v) { punct(useFullWidthPunct() ? "，" : ","); }
+        commaKey = key("，", 0.9f, new View.OnClickListener() {
+            @Override public void onClick(View v) { punct(leftPunct()); }
         });
         row4.addView(commaKey);
-        spaceKey = key("空格", 2.6f, new View.OnClickListener() { @Override public void onClick(View v) { space(); } });
+        spaceKey = key("空格", 2.0f, new View.OnClickListener() { @Override public void onClick(View v) { space(); } });
         row4.addView(spaceKey);
-        periodKey = key("。", 1f, new View.OnClickListener() {
-            @Override public void onClick(View v) { punct(useFullWidthPunct() ? "。" : "."); }
+        periodKey = key("。", 0.9f, new View.OnClickListener() {
+            @Override public void onClick(View v) { punct(rightPunct()); }
         });
         row4.addView(periodKey);
         TextView num = key("123", 1.2f, new View.OnClickListener() {
@@ -840,6 +853,12 @@ public class VeraImeService extends InputMethodService {
             }
         });
         row4.addView(num);
+        row4.addView(key("符", 1.0f, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                settleComposing();
+                symbols = true; numeric = false; buildKeyboard(); updateCandidates();
+            }
+        }));
         row4.addView(editKey());
         row4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
         keyboard.addView(row4, rowParams());
@@ -1215,19 +1234,53 @@ public class VeraImeService extends InputMethodService {
         return chinese && !passwordField;
     }
 
+    private String leftPunct() {
+        if (useFullWidthPunct()) return "，";
+        if (uriField) return "/";
+        if (emailField) return "@";
+        return ",";
+    }
+
+    private String rightPunct() {
+        return useFullWidthPunct() ? "。" : ".";
+    }
+
+    private void onShiftClick() {
+        long now = SystemClock.uptimeMillis();
+        if (caps) {
+            caps = false;
+            shift = false;
+            lastShiftTap = 0;
+        } else if (shift && now - lastShiftTap <= 400) {
+            caps = true;
+            shift = false;
+            lastShiftTap = 0;
+        } else if (shift) {
+            shift = false;
+            lastShiftTap = 0;
+        } else {
+            shift = true;
+            lastShiftTap = now;
+        }
+        updateKeyLabels();
+    }
+
     private void updateKeyLabels() {
-        if (numeric) return;
-        boolean fw = useFullWidthPunct();
+        if (numeric || symbols || editMode || optionsMode) return;
+        boolean upper = shift || caps;
         if (modeKey != null) modeKey.setText(chinese ? "中" : "EN");
-        if (commaKey != null) commaKey.setText(fw ? "，" : ",");
+        if (commaKey != null) commaKey.setText(leftPunct());
         if (spaceKey != null) spaceKey.setText(chinese ? "空格" : "space");
-        if (periodKey != null) periodKey.setText(fw ? "。" : ".");
-        if (shiftKey != null) shiftKey.setText(shift ? "shift" : "Shift");
+        if (periodKey != null) periodKey.setText(rightPunct());
+        if (shiftKey != null) {
+            shiftKey.setText(caps ? "CAPS" : (shift ? "SHIFT" : "Shift"));
+            shiftKey.setSelected(upper);
+        }
         for (TextView b : letterKeys) {
             String s = String.valueOf(b.getText());
             if (s.length() == 1) {
                 char c = s.charAt(0);
-                b.setText(String.valueOf(shift ? Character.toUpperCase(c) : Character.toLowerCase(c)));
+                b.setText(String.valueOf(upper ? Character.toUpperCase(c) : Character.toLowerCase(c)));
             }
         }
     }
@@ -1251,10 +1304,14 @@ public class VeraImeService extends InputMethodService {
     }
 
     private void letter(char c) {
-        if (!chinese) {
-            String s = String.valueOf(shift ? Character.toUpperCase(c) : Character.toLowerCase(c));
+        if (!chinese || shift || caps) {
+            String s = String.valueOf((shift || caps) ? Character.toUpperCase(c) : Character.toLowerCase(c));
             commit(s);
-            if (shift) { shift = false; updateKeyLabels(); }
+            if (shift && !caps) {
+                shift = false;
+                lastShiftTap = 0;
+                updateKeyLabels();
+            }
         } else if (pinyin.length() < PinyinDecoder.MAX_LETTERS) {
             predictions = null;             // the context stays: what was committed last helps decoding
             justPicked = false;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # 后台应用 / 内存管理。host/pw6、host/k49、host/legacy 三份完全相同（tests/memkeep-test.sh 核对）。
 #
 # 1. lmkd 杀进程的门槛（LMK_MINFREE）
@@ -52,7 +53,13 @@ lmk_send() {
     lt_s=/proc/$P/root/dev/socket/lmkd
     lt_i=0; while [ ! -S "$lt_s" ] && [ $lt_i -lt 30 ]; do sleep 1; lt_i=$((lt_i + 1)); done
     if [ -S "$lt_s" ]; then
-        "$VD/bin/vdlmk" "$lt_s" $lt_t >>$LOG 2>&1 && t "lmk: lmkd thresholds set ($lt_t)" || t "lmk: vdlmk failed"
+        # lmkd 正在重启 / 刚换连接时偶尔连不上：隔 2 / 4 秒再试（GitHub #28）。LMK_QUIET=1（看门狗的定时补发）只在失败时记日志
+        lt_ok=
+        for lt_w in 2 4 0; do
+            if [ -n "${LMK_QUIET:-}" ]; then "$VD/bin/vdlmk" "$lt_s" $lt_t >/dev/null 2>&1; else "$VD/bin/vdlmk" "$lt_s" $lt_t >>$LOG 2>&1; fi && { lt_ok=1; break; }
+            [ $lt_w = 0 ] || sleep $lt_w
+        done
+        if [ -n "$lt_ok" ]; then [ -n "${LMK_QUIET:-}" ] || t "lmk: lmkd thresholds set ($lt_t)"; else t "lmk: vdlmk failed (3 tries)"; fi
     else
         t "lmk: lmkd socket missing, kernel minfree only"
     fi
@@ -74,6 +81,7 @@ zram_extra() {
     ze_b=/sys/block/zram$ze_n
     ze_d=$(cat $ze_b/dev 2>/dev/null)
     [ -e /dev/zram$ze_n ] || { [ -n "$ze_d" ] && mknod /dev/zram$ze_n b ${ze_d%%:*} ${ze_d##*:} 2>/dev/null; }
+    type zram_algo_lz4 >/dev/null 2>&1 && zram_algo_lz4 "$ze_b"
     if echo ${ze_need}M > $ze_b/disksize && mkswap /dev/zram$ze_n >/dev/null 2>&1 && swapon -p 100 /dev/zram$ze_n 2>/dev/null; then
         t "zram: zram0 busy at ${ze_have}MB, added zram$ze_n ${ze_need}MB (total ${ZRAM_MB}MB)"
     else
@@ -317,7 +325,10 @@ bg_stop_tick() {
     done < $W/memfg.bg
     if [ -s $W/memfg.stopped ]; then
         _bp=$$; [ -r /proc/self/stat ] && read -r _bp _ < /proc/self/stat 2>/dev/null || true
-        awk 'NR == FNR { s[$1] = 1; next } !($1 in s)' $W/memfg.stopped $W/memfg.bg > "$W/memfg.bg.tmp.$_bp" 2>/dev/null && mv -f "$W/memfg.bg.tmp.$_bp" $W/memfg.bg
+        if memfg_lock; then
+            awk 'NR == FNR { s[$1] = 1; next } !($1 in s)' $W/memfg.stopped $W/memfg.bg > "$W/memfg.bg.tmp.$_bp" 2>/dev/null && mv -f "$W/memfg.bg.tmp.$_bp" $W/memfg.bg
+            memfg_unlock
+        fi
         rm -f $W/memfg.stopped
     fi
     return 0

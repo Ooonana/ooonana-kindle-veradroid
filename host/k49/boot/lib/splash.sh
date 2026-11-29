@@ -17,7 +17,7 @@ splash_begin() {
     # the early common.sh probe can fail while awesome is still holding fb0.
     fbink_probe || return 0
     splash_pick
-    touch $X/ctl/sleep 2>/dev/null     # 显示桥：开机期间不要画 Android 的帧
+    touch $X/ctl/sleep $W/splash.on 2>/dev/null     # 显示桥：开机期间不要画 Android 的帧（$W/splash.on 防止 sleep_reconcile 误撤 ctl/sleep）
     T="regular=$KFONT"
     # 位置和字号是按 PW6（1696 高）定的：KT5 / KT6（1448 高）上 top + bottom 超过屏高，FBInk 拒绝画字
     # （"Opposing margins sum to greater than the viewport"，用户诊断），开机画面只剩进度条。按屏高等比缩。

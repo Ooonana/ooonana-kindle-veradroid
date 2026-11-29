@@ -124,6 +124,7 @@ final class Fonts {
         android.content.SharedPreferences prefs = Store.prefs(a, "home");
         prefs.edit().putString("system_font_path", path).putString("system_font_name", name)
             .putString("reader_font_path", path).putString("reader_font_name", name).commit();
+        Store.prefs(a, "reader").edit().putString("font", path).putString("fontName", name).commit();
         if (!prefs.getBoolean("system_font_all", true)) return;
         HostLink.settings("SYSTEM_FONT=" + (path == null ? "default" : path) + "\n");
         String live = HostLink.kv(HostLink.KFB + "settings").get("SYSTEM_FONT_LIVE");

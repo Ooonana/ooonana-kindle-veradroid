@@ -34,21 +34,6 @@ ns_pids() {
 # slirp4netns（namespace 模式才有；chroot 模式走宿主网络）在 Android 冻结期间也停下：容器里开着的 TCP 连接让它每 0.5 秒醒一次。
 net_pause()  { sp=$(cat $W/slirp.pid 2>/dev/null); [ -n "$sp" ] && kill -STOP "$sp" 2>/dev/null; return 0; }
 net_resume() { sp=$(cat $W/slirp.pid 2>/dev/null); [ -n "$sp" ] && kill -CONT "$sp" 2>/dev/null; return 0; }
-# 锁屏超过 SAVER_EXIT_H 小时（默认 0 = 不退出）：醒来时不解冻，直接停掉 Android 回到 Kindle。只在醒来那一刻看（sleep.sh 记的墙上时间），不为此定时唤醒。
-saver_exit_check() {
-    settings_load 2>/dev/null
-    h=${SAVER_EXIT_H:-0}
-    case "$h" in ''|*[!0-9]*) return 0 ;; esac
-    [ "$h" -gt 0 ] && [ -f $W/saver_frozen ] || return 0
-    s0=$(cat $W/saver.t0 2>/dev/null); now=$(date +%s)
-    case "$s0" in ''|*[!0-9]*) return 0 ;; esac
-    [ $((now - s0)) -ge $((h * 3600)) ] || return 0
-    t "screensaver: android was frozen for $(((now - s0) / 60)) min (SAVER_EXIT_H=$h): exiting android instead of thawing"
-    rm -f $W/saver.t0
-    type log_release >/dev/null 2>&1 && log_release
-    VD_STOP_REASON=saver-exit sh $VD/boot/stop.sh >/dev/null 2>&1
-    exit 0
-}
 # 触摸前端（veradroid-input）：Android 里所有按下的触点都抬起。冻结前 / 解冻前各发一次：冻结期间或之前
 # 被手势吞掉的触摸不会在解冻后变成永远按着的触点。写 inject FIFO 用 1<>：没人读也不会阻塞；veradroid-input 没在跑就不写。
 vinput_reset() {
@@ -61,11 +46,17 @@ android_freeze() {
     freezer_setup || return 1
     _nhp=$(cat $W/netheal.pid 2>/dev/null); [ -n "$_nhp" ] && { kill "$_nhp" 2>/dev/null; rm -f $W/netheal.pid; }
     vinput_reset freeze
+    rm -f $W/idlefz
     # sync 不再挡在冻结前面：真机上它要等镜像文件的脏页全部写完（几十秒），屏保 / 返回 Kindle 都被它拖住。
     # 进程停住以后不会再有新的脏页，放到后台写，结果一样。
     ( sync ) </dev/null >/dev/null 2>&1 &
     if fz_signal; then
-        kill -STOP $(ns_pids) 2>/dev/null
+        _sp=$(ns_pids)
+        [ -n "$_sp" ] || { t "freeze: signal mode found no container pids"; return 1; }
+        kill -STOP $_sp 2>/dev/null
+        usleep 100000
+        _sp2=$(ns_pids)
+        [ -n "$_sp2" ] && kill -STOP $_sp2 2>/dev/null
         echo FROZEN > $FZ/state
         net_pause
         cpu_gov_set powersave 2>/dev/null || true
@@ -90,6 +81,7 @@ android_freeze() {
     return 0
 }
 android_thaw() {
+    rm -f $W/idlefz
     vinput_reset thaw
     cpu_gov_restore 2>/dev/null || true
     net_resume
@@ -188,11 +180,13 @@ freezer_cleanup() {
     rm -f $W/fzmode
 }
 # 安装 APK / dex2oat / patchoat / 后台预编译期间禁止空闲冻结与屏保冻结，避免 540s 预编译超时强杀或 Watchdog 杀 system_server
+# 只认“真的在装 / 在编”：预编译工作进程（compile.pid）大部分时间在等（前台应用、内存、电量低于 20%、等解冻……），
+# 一等就是几小时。以前（1.54 起）只要它活着就算忙：屏保不冻结 Android、空闲冻结也不做，整夜跑着（PW5 / KT6“更新后掉电快”）。
+# 它真在编时 compile.status 是 running（并且进程还在），dex2oat / patchoat 也在跑，下面两条已经认得出来。
 pkg_busy() {
     alive $W/installing && return 0
-    alive $W/compile.pid && return 0
     alive $W/aot.pid && return 0
-    [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] && return 0
+    [ "$(sed -n 's/^state=//p' $X/ctl/compile.status 2>/dev/null)" = running ] && alive $W/compile.pid && return 0
     type compile_held >/dev/null 2>&1 && compile_held && return 0
     if type compile_session_pending >/dev/null 2>&1; then
         compile_session_pending && return 0

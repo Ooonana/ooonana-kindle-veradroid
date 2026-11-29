@@ -7,7 +7,7 @@
 - 作者：ajie
 - 许可：GPL-3.0-or-later（见 [`LICENSE`](LICENSE)、[`THIRD_PARTY.md`](THIRD_PARTY.md)）
 
-> 本项目为独立开源项目，与 Amazon 没有任何关联，也未获得其认可或赞助；与 Véra 越狱项目及其作者亦无关联。“Kindle”是 Amazon.com, Inc. 或其关联公司的商标。
+> 本项目与 Amazon 没有任何关联，也未获得其认可或赞助。“Kindle”是 Amazon.com, Inc. 或其关联公司的商标。
 > 仓库里没有 Amazon 的固件、内核镜像、内核模块或从 Amazon 软件中提取的任何文件。越狱、安装第三方软件有风险，请自行判断。
 
 ## 支持的机型
@@ -125,12 +125,10 @@ arm-linux-gnueabihf-gcc -O2 -static input/vinput.c -o veradroid-input
 
 见 [`CONTRIBUTING.md`](CONTRIBUTING.md)；安全问题见 [`SECURITY.md`](SECURITY.md)。
 
-## 许可与开源来源
+## 许可
 
 VeraDroid 自己的代码按 GNU General Public License 第 3 版或（由你选择）任何更新版本授权（GPL-3.0-or-later），
-文件头有 `SPDX-License-Identifier`。AOSP 覆盖文件沿用原文件的许可。
-
-本项目 **100% 基于自由与开源生态构建**，不包含、不链接任何闭源商业软件的代码或二进制文件。全部第三方开源组件、数据、上游地址、版本号、SHA-256 及技术/交互参考来源均完整列在 [`THIRD_PARTY.md`](THIRD_PARTY.md) 和 [`NOTICE`](NOTICE)。
+文件头有 `SPDX-License-Identifier`。AOSP 覆盖文件沿用原文件的许可；第三方组件见 [`THIRD_PARTY.md`](THIRD_PARTY.md)。
 
 ---
 
@@ -147,5 +145,5 @@ not modified, so you can always return to the stock Kindle UI.
   AOSP device config and patches (`android/`), the VeraHome launcher and VeraIME input method, installer scripts (`cloud/static/`).
 - Build: see "构建" above (Docker image `tools/build/Dockerfile.aosp`, `tools/build/build_rootfs.sh`, ARM cross-compilation of
   the host programs). Install instructions: <https://veradroid.wenjin.jp>.
-- License: GPL-3.0-or-later. Every dependency, toolchain and technical reference comes from open-source projects; full list with upstream links, hashes and licences in `THIRD_PARTY.md` and `NOTICE`. Author: ajie.
-- Not affiliated with, endorsed or sponsored by Amazon, nor by the Véra jailbreak project or its authors. "Kindle" is a trademark of Amazon.com, Inc. or its affiliates.
+- License: GPL-3.0-or-later. Third-party components: `THIRD_PARTY.md`. Author: ajie.
+- Not affiliated with, endorsed or sponsored by Amazon. "Kindle" is a trademark of Amazon.com, Inc. or its affiliates.

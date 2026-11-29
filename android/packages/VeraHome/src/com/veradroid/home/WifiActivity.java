@@ -319,7 +319,9 @@ public class WifiActivity extends Activity {
             .view(in).negative("取消", null).positive("连接", new Runnable() { @Override public void run() {
                 if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
                 final String pw = in.getText().toString();
-                if (pw.length() < 8 || pw.length() > 63) { status.setText("密码要 8–63 个字符"); return; }
+                int pwBytes = 0;
+                try { pwBytes = pw.getBytes("UTF-8").length; } catch (Exception ignored) { pwBytes = pw.length(); }
+                if (pwBytes < 8 || pwBytes > 63) { status.setText("密码要 8–63 个字节"); return; }
                 if (pw.indexOf('"') >= 0 || pw.indexOf('\\') >= 0) { status.setText("密码里有英文引号 \" 或反斜杠 \\：这种密码请在 Kindle 设置里连接"); return; }
                 final String hn = hex(name);
                 if (hn == null) { status.setText("这个网络名太长或含有特殊字符，无法连接"); return; }
@@ -327,13 +329,19 @@ public class WifiActivity extends Activity {
                 status.setText("正在连接 " + name + "…（最多 40 秒）");
                 new Thread(new Runnable() { @Override public void run() {
                     String hp = hexAny(pw);
-                    byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 8000);
-                    boolean resOk = false;
-                    try { resOk = r != null && new String(r, "UTF-8").contains("ok=1"); } catch (Exception ignored) { }
-                    final boolean ok = resOk;
+                    byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 15000);
+                    String resp = null;
+                    if (r != null) try { resp = new String(r, "UTF-8"); } catch (Exception ignored) { }
+                    final boolean ok = resp != null && resp.contains("ok=1");
+                    final String err = resp == null ? null : HostReq.kv(r).get("error");
                     handler.post(new Runnable() { @Override public void run() {
                         if (isFinishing()) return;
-                        if (!ok) { pending = null; newNet = null; status.setText("没能把密码交给系统（宿主没有回应），请再试一次"); return; }
+                        if (!ok) {
+                            pending = null; newNet = null;
+                            if (err != null && err.length() > 0) status.setText("密码未能保存（" + err + "），请检查后重试");
+                            else status.setText("没能把密码交给系统（宿主没有回应），请再试一次");
+                            return;
+                        }
                         sendConnect(name, hn);
                     } });
                 } }, "wifi-psk").start();

@@ -75,7 +75,7 @@ public class BackupActivity extends Activity {
             final Map<String, String> m = HostReq.kv(r);
             final boolean ok = "1".equals(m.get("ok")) && MODE_V[idx].equals(m.get("mode"));
             new Handler(Looper.getMainLooper()).post(new Runnable() { @Override public void run() {
-                VeraToast.show(a, ok ? "更新前备份：" + MODE_L[idx] : "没能改（宿主没有回应，可能要先更新 VeraDroid）");
+                VeraToast.show(a, ok ? "更新前备份：" + MODE_L[idx] : HostReq.dirBroken ? HostReq.BROKEN_MSG : "没能改（宿主没有回应，可能要先更新 VeraDroid）");
                 if (done != null) new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override public void run() { if (!a.isFinishing()) done.run(); }
                 }, 300);
@@ -152,6 +152,7 @@ public class BackupActivity extends Activity {
                     else if ("inuse".equals(m.get("error"))) VeraToast.show(BackupActivity.this, "正在使用，暂不能删");
                     else VeraToast.show(BackupActivity.this, "没有删除（" + (m.isEmpty() ? "宿主没有回应" : "宿主拒绝了") + "）");
                 }
+                if (m.isEmpty() && HostReq.dirBroken) VeraToast.show(BackupActivity.this, HostReq.BROKEN_MSG);
                 st = m;
                 render();
             } });
@@ -310,17 +311,18 @@ public class BackupActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
         ask(null, null);
     }
     @Override protected void onPause() {
         handler.removeCallbacksAndMessages(null);
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
     }
     @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

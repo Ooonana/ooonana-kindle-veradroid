@@ -4,7 +4,7 @@
   bootstrap.sh
   veradroid-pw6-版本号.tar.gz   （不用解压）
 
-1. USB 连电脑，把上面 3 个文件拷进 Kindle 盘的 documents 文件夹（这份说明拷不拷都行）。
+1. USB 连电脑，把上面 3 个文件拷进 Kindle 盘的 documents 文件夹（这份说明拷不拷都行；同名的 .sha256 是校验文件，一起拷进去安装器会先核对整包有没有拷坏）。
 2. 拔掉 USB，在书库里点“VeraDroid 安装（离线）”。屏幕上会显示进度。
 3. 装好后安装文件会自动删掉，书库里只留下“VeraDroid 启动”，以后点它进 Android。
 

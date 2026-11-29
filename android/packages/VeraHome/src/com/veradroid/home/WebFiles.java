@@ -81,9 +81,10 @@ final class WebFiles {
     /** POST bodies are read here (the editor needs more than WebAdmin's 16 KB). */
     boolean handlePost(Transfer.Req r, java.io.InputStream in, OutputStream out) throws Exception {
         String p = r.path;
-        if (!(p.equals("/api/fs/move") || p.equals("/api/fs/mkdirp") || p.equals("/api/fs/text") || p.startsWith("/api/theme/")
+        if (!(p.equals("/api/fs/move") || p.equals("/api/fs/mkdirp") || p.equals("/api/fs/text")
+            || p.equals("/api/theme/wallpaper/set") || p.equals("/api/theme/wallpaper/clear")
+            || p.equals("/api/theme/gallery/delete") || p.equals("/api/theme/icon/set")
             || p.equals("/api/app/compile"))) return false;
-        if (p.equals("/api/theme/icon/clear")) return false;   // WebAdmin
         JSONObject b;
         try { b = new JSONObject(new String(t.body(r, in, p.equals("/api/fs/text") ? TEXT_MAX * 6 + 4096 : 16384), "UTF-8")); }
         catch (Exception e) { Transfer.json(out, 200, Transfer.obj("ok", false, "msg", "请求太大或格式不对")); return true; }
@@ -154,7 +155,10 @@ final class WebFiles {
                 else if (!copy) ok = deleteTree(f, 0);
             }
             if (ok) {
-                if (!copy && !target.isDirectory() && Lib.isBook(f.getName())) BlocksFiles.migrateReaderPrefs(ctx, f.getAbsolutePath(), target.getAbsolutePath());
+                if (!copy) {
+                    if (target.isDirectory()) BlocksFiles.migrateReaderPrefsDir(ctx, f, target);
+                    else if (Lib.isBook(f.getName())) BlocksFiles.migrateReaderPrefs(ctx, f.getAbsolutePath(), target.getAbsolutePath());
+                }
                 done++;
             } else failed.put(n);
         }

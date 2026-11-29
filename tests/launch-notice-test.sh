@@ -44,7 +44,7 @@ grep -q 'English reason | 中文原因' "$T/logs/start.log" || fail "start.log h
 grep -q 'eips 1 3 VeraDroid: English reason' "$T/eips.out" || fail "no eips fallback"
 [ "$(grep -c 'eips 1 3' "$T/eips.out")" = 3 ] || fail "notice not redrawn every 5 s for 10 s ($(grep -c 'eips 1 3' "$T/eips.out"))"
 # 2b：日志写不进去 / 没有 setsid 时不能让 exec 把脚本悄悄弄死；书库入口每点一次记一行，屏幕上的话是 ASCII
-grep -q 'if : >>"\$LOG" 2>/dev/null; then exec >>\$LOG 2>&1' $V || fail "exec >>\$LOG not guarded"
+grep -q 'if ( : >>"\$LOG" ) 2>/dev/null; then exec >>\$LOG 2>&1' $V || fail "exec >>\$LOG not guarded"
 grep -q 'command -v setsid >/dev/null 2>&1 && command -v env' $V || fail "setsid detach not guarded"
 grep -q 'library entry tapped' $L || fail "launcher does not log the tap"
 grep '^ *eips ' $L | LC_ALL=C grep -q '[^ -~]' && fail "launcher eips text is not ASCII (eips cannot draw it)"

@@ -10,7 +10,7 @@ grep -q 'new File(Transfer.KINDLE),' "$B" || { echo 'FAIL native KindleLibrary r
 grep -q 'Transfer.KINDLE + "/Downloads"' "$B" || { echo 'FAIL KindleLibrary/Downloads not scanned'; fail=1; }
 grep -q 'endsWith(".kfx")' "$B" || { echo 'FAIL kfx not recognized'; fail=1; }
 grep -qE 'newSingleThreadExecutor|Ui\.lowExecutor\(' "$B" || { echo 'FAIL scans are not serialized on one worker'; fail=1; }
-grep -q 'if (scanning) { scanAgain' "$B" || { echo 'FAIL duplicate scan guard missing'; fail=1; }
+grep -q 'if (scanning) {' "$B" && grep -q 'rescanPending = true' "$B" && grep -q 'scanning = true' "$B" || { echo 'FAIL duplicate scan guard missing'; fail=1; }
 grep -q 'if (differs\[0\])' "$B" || { echo 'FAIL unchanged-library render guard missing'; fail=1; }
 grep -q 'seen.add(key)' "$B" || { echo 'FAIL the same file can be listed twice'; fail=1; }
 [ "$fail" = 0 ] && echo 'LIBRARY SCAN OK' || echo 'LIBRARY SCAN FAILURES'

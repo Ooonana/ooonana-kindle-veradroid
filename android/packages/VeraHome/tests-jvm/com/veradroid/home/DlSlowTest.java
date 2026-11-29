@@ -136,6 +136,14 @@ public class DlSlowTest {
         }
         if (!gotHttpErr) check(false, "segmented 403 did not throw expected HttpError");
         expSrv.stop(0);
+        // A network blip (no probe answers) must not wipe the pieces of a half-done segmented download (hunt 11-26).
+        File bo = new File(dir, "blip.apk"); Dl.clear(bo);
+        File bs = new File(bo.getPath() + ".seg"); bs.mkdirs();
+        Files.write(new File(bs, "plan").toPath(), "3000000 3".getBytes("UTF-8"));
+        Files.write(new File(bs, "0").toPath(), new byte[500000]);
+        java.net.ServerSocket dead = new java.net.ServerSocket(0); int deadPort = dead.getLocalPort(); dead.close();
+        try { Dl.fetchOnce(Arrays.asList("http://127.0.0.1:" + deadPort + "/x"), bo, 3000000, null, null); } catch (Throwable ignored) { }
+        check(new File(bs, "0").length() == 500000 && new File(bs, "plan").isFile(), "pieces survive a probe blip");
         System.out.println(fails == 0 ? "DlSlowTest: ok" : "DlSlowTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

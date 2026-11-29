@@ -49,7 +49,8 @@ if [ "$(id -u 2>/dev/null)" != 0 ] && [ -z "${VD_SU_TRIED:-}" ]; then
     for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
         [ -x "$su" ] || continue
         echo "KUAL install.sh: not root (uid=$(id -u 2>/dev/null)), retrying through $su"
-        exec "$su" -c "VD_SU_TRIED=1 VD_INSTALL_BG=${VD_INSTALL_BG:-} sh '$SELF' '$mode'" </dev/null
+        "$su" -c "VD_SU_TRIED=1 VD_INSTALL_BG=${VD_INSTALL_BG:-} sh '$SELF' '$mode'" </dev/null && exit 0
+        echo "KUAL install.sh: $su failed (rc $?)"
     done
 fi
 [ "$(id -u 2>/dev/null)" = 0 ] || fail "VeraDroid：需要越狱后的 root 权限" "VeraDroid: needs root (is the jailbreak active?)"
@@ -112,11 +113,15 @@ if [ -n "$EMU" ]; then
 fi
 echo "installer: $BS_URL (VD_EXPERIMENTAL=1${VD_EMUONLY_OK:+ VD_EMUONLY_OK=1})"
 say "VeraDroid：正在下载安装器…" "VeraDroid: downloading the installer..."
-curl -fsSL --retry 3 --connect-timeout 20 -o /tmp/vd-bootstrap.sh "$BS_URL?t=$(date +%s)" \
-    || fail "VeraDroid：连不上服务器，请检查 Wi-Fi；国内网络可改用离线整包" "VeraDroid: cannot reach the server (Wi-Fi?)"
-sh /tmp/vd-bootstrap.sh
+# A private file per run: a second tap (or a library installer) used to truncate the very file the first run was still reading;
+# a stalled connection hung forever, and a captive-portal page was executed as shell.
+BSF=/tmp/vd-bootstrap.$$.sh; rm -f "$BSF"
+curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 -o "$BSF" "$BS_URL?t=$(date +%s)" \
+    && [ -s "$BSF" ] && sh -n "$BSF" 2>/dev/null \
+    || { rm -f "$BSF"; fail "VeraDroid：连不上服务器，请检查 Wi-Fi；国内网络可改用离线整包" "VeraDroid: cannot reach the server (Wi-Fi?)"; }
+sh "$BSF"
 rc=$?
-rm -f /tmp/vd-bootstrap.sh
+rm -f "$BSF"
 echo "bootstrap rc=$rc"
 # 安装器在进度画面出现之前就停下（机型 / 分辨率 / 固件检查）时，原因只在日志里：把它的最后一句话也写到屏幕上
 why=; whyen=; [ -f "$LOG" ] && why=$(tail -n 20 "$LOG" 2>/dev/null | grep -v -e '^bootstrap rc=' -e '^EN: ' -e '^[[:space:]]*$' | tail -1 | cut -c1-120)

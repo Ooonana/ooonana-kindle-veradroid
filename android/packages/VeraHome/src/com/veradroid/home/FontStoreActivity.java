@@ -223,7 +223,7 @@ public class FontStoreActivity extends Activity {
     private void load() {
         if (tab == 1) { loadLocal(); return; }
         final int myBatch = batch; final String q = query;
-        status.setText("正在同步…");
+        status.setText(jobMsg != null ? jobMsg : "正在同步…");
         list.removeAllViews();
         new Thread(new Runnable() { @Override public void run() {
             String err = null;
@@ -361,7 +361,7 @@ public class FontStoreActivity extends Activity {
         t.setPadding(0, dp(12), 0, dp(12));
         list.addView(t);
         list.addView(Ui.button(this, "重新同步", 16, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { load(); }
+            @Override public void onClick(View v) { if (JOB_ID.get() < 0) jobMsg = null; load(); }
         }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
@@ -453,13 +453,16 @@ public class FontStoreActivity extends Activity {
 
     private void delete(Item it) {
         String p = it.local.getAbsolutePath();
+        if (!it.local.delete()) {
+            VeraToast.show(this, "删除失败");
+            return;
+        }
         SharedPreferences home = Store.prefs(this, "home");
         boolean wasSystem = p.equals(home.getString("system_font_path", null));
         if (p.equals(Store.prefs(this, "reader").getString("font", home.getString("reader_font_path", null)))) Fonts.setReader(this, null, "系统默认");
         if (wasSystem) Fonts.setSystem(this, null, "系统默认");
-        boolean ok = it.local.delete();
         forget(it.file);
-        VeraToast.show(this, ok ? "已删除 " + it.name : "删除失败");
+        VeraToast.show(this, "已删除 " + it.name);
         if (JOB_ID.get() < 0) jobMsg = null;      // 状态行不再写“已下载 …”
         it.local = null;
         tabsRender();
@@ -481,6 +484,7 @@ public class FontStoreActivity extends Activity {
             String err = null;
             boolean needRebind = false;
             File part = new File(DIR, "." + it.file + ".part");     // 点开头：字体列表不认，下了一半的不会被当成字体
+            String doneMsg;
             try {
                 File dir = new File(DIR);
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("无法创建字体目录");
@@ -577,21 +581,30 @@ public class FontStoreActivity extends Activity {
             } catch (Throwable e) {
                 err = e instanceof Exception && e.getMessage() != null && (e.getMessage().startsWith("下载失败") || e.getMessage().contains("存储空间") || e.getMessage().contains("下架") || e.getMessage().contains("校验") || e.getMessage().contains("打不开") || e.getMessage().contains("无法"))
                     ? e.getMessage() : "下载失败：" + StoreActivity.reason(e);
-            } finally { awake.interrupt(); JOB_ID.set(-1); }
+            } finally {
+                awake.interrupt();
+                doneMsg = err != null ? err : "已下载 " + it.name + "，点“使用”可以设为系统字体或阅读字体";
+                jobMsg = doneMsg;
+                JOB_ID.set(-1);
+            }
             if (needRebind) {
                 ui.post(new Runnable() { @Override public void run() {
                     if (!isFinishing()) BindGate.showBindDialog(FontStoreActivity.this, it.name, new Runnable() { @Override public void run() { download(it); } });
                 } });
             }
-            final String msg = err != null ? err : "已下载 " + it.name + "，点“使用”可以设为系统字体或阅读字体";
+            final String msg = doneMsg;
             final boolean ok = err == null;
-            jobMsg = msg;
             new Handler(Looper.getMainLooper()).post(new Runnable() { @Override public void run() {
                 FontStoreActivity a = live;
                 if (a == null || a.isFinishing()) return;
-                if (ok) for (Item x : a.items) if (x.file.equals(it.file)) x.local = localOf(x);
-                a.tabsRender();
-                a.render();
+                if (ok && a.tab == 1) {
+                    a.tabsRender();
+                    a.loadLocal();
+                } else {
+                    if (ok) for (Item x : a.items) if (x.file.equals(it.file)) x.local = localOf(x);
+                    a.tabsRender();
+                    a.render();
+                }
                 VeraToast.show(a, msg.length() > 60 ? msg.substring(0, 60) + "…" : msg);
             } });
         } }, "FontDownload").start();
@@ -611,19 +624,20 @@ public class FontStoreActivity extends Activity {
         super.onResume();
         live = this;
         if (jobMsg != null && status != null) status.setText(jobMsg);
-        StatusBarService.setSuppressed(true);
+        StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
     }
 
     @Override protected void onPause() {
-        StatusBarService.setSuppressed(false);
+        StatusBarService.suppress(this, false);
         StatusBarService.refresh(this);
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        StatusBarService.suppress(this, false);
         if (live == this) live = null;
-        if (JOB_ID.get() < 0) jobMsg = null;      // 下次打开不再显示上一次的结果
+        if (isFinishing() && JOB_ID.get() < 0) jobMsg = null;      // 主动离开后，下次打开不再显示上一次的结果
         items.clear();
         if (list != null) list.removeAllViews();
         super.onDestroy();

@@ -482,10 +482,8 @@ framework_start() {
         perf_mark "fw: library app answers, home requested"
     else
         # 框架没停过（freeze / keep）：书库程序刚被解冻，存下的画面已经写回屏幕，用户这时已经能点书库了。等它回答 lipc 再请
-        # appmgrd 回主页这一步放到后台：真机上要 9–21 秒（PW6 模拟器上等满 60 秒），以前整段返回流程（冻结标记之后的收尾、
-        # 下一次“启动”要等的这个 shell）都卡在这里（perf/ret，tools/bench 的宿主日志时间线）。用户看到的不变。
-        # 后台这一段不能开着系统盘上的东西（stop.sh 也调 framework_start，随后要卸载系统盘）：cwd 是 /、输出写 tmpfs
-        ( cd /; sleep 1; kindle_home; t "fw: library app answers, home requested (background)" ) </dev/null >>$W/fwhome.log 2>&1 &
+        # appmgrd 回主页这一步放到后台：用 setsid sh -c 彻底脱离 stop.sh 的脚本 fd 与 $LOG，绝不持有 /mnt/base-us 句柄
+        ( cd / && setsid sh -c 'sleep 1; i=0; until lipc-probe com.lab126.KPPMainApp 2>/dev/null | grep -qw go || [ $i -ge 240 ]; do usleep 250000; i=$((i + 1)); done; if [ -f /etc/upstart/kppmainapp.conf ]; then lipc-set-prop com.lab126.appmgrd start "app://com.lab126.KPPMainApp?view=KPP_HOME"; else lipc-set-prop com.lab126.appmgrd start "app://com.lab126.booklet.home"; fi' </dev/null >/dev/null 2>&1 & )
     fi
     type vp_ticker_stop >/dev/null 2>&1 && vp_ticker_stop
     # 书库程序是我们停的（低内存模式 / KINDLE_UI=stop）：停它的那一刻它是 appmgrd 的前台应用，appmgrd 当它崩了，弹出
@@ -496,17 +494,17 @@ framework_start() {
     if [ -n "$KH_DISMISS" ] || [ -n "$NOFW" ]; then
         # pillow 的 simple_alert.js 只认 "hide":true（或 clearAll）；"show":false 什么都不做（kt6-517104 5.17.1 实测：框一直在）。
         # 框可能在书库主页起来以后才（再）弹出来（appmgrd 切到 KPP_HOME 时），所以隔一段再关几次；没有这个框时 hide 什么都不做。
-        ( for d in 4 8 20; do
-              sleep $d
-              [ -n "$KH_DISMISS" ] && lipc-set-prop com.lab126.pillow pillowAlert '{"clientParams":{"alertId":"appmgrAppFailedFatal","hide":true}}' 2>/dev/null
-              [ $d = 4 ] && [ -n "$NOFW" ] && command -v xrefresh >/dev/null 2>&1 && DISPLAY=:0 xrefresh 2>/dev/null
-          done ) </dev/null >/dev/null 2>&1 &
+        ( cd / && setsid sh -c 'for d in 4 8 20; do sleep $d; [ -n "$1" ] && lipc-set-prop com.lab126.pillow pillowAlert "{\"clientParams\":{\"alertId\":\"appmgrAppFailedFatal\",\"hide\":true}}" 2>/dev/null; [ "$d" = 4 ] && [ -n "$2" ] && command -v xrefresh >/dev/null 2>&1 && DISPLAY=:0 xrefresh 2>/dev/null; done' _ "$KH_DISMISS" "$NOFW" </dev/null >/dev/null 2>&1 & )
     fi
     [ -f $FWD/core_pattern ] && cat $FWD/core_pattern > /proc/sys/kernel/core_pattern
     rm -rf $FWD
     # Android 运行期间 Kindle 的索引服务是停的：这期间传进 documents 的书，回来以后要让它整库重扫一次才会出现在书库里
     dm0=$(cat $W/docs.mtime 2>/dev/null); dm1=$(stat -c %Y /mnt/base-us/documents 2>/dev/null); rm -f $W/docs.mtime
-    ( sleep 10; launcher_ensure; fw_tidy_crash
-      if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi ) >/dev/null 2>&1 &
+    if [ -f $W/usb.switched ]; then
+        rm -f $W/usb.switched
+        t "fw: usb switch active, skipping delayed post-resume tasks"
+    else
+        ( cd / && setsid sh -c 'sleep 10; [ -f "$1/usb.switched" ] && exit 0; [ -d /mnt/base-us/documents ] || exit 0; W=$1; VD=$2; SYS=$3; dm0=$4; dm1=$5; t() { :; }; [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && { launcher_ensure; fw_tidy_crash; }; if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi' _ "$W" "$VD" "$SYS" "$dm0" "$dm1" </dev/null >/dev/null 2>&1 & )
+    fi
     t "kindle ui resumed"
 }

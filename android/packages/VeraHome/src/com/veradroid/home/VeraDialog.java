@@ -3,6 +3,7 @@ package com.veradroid.home;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -41,13 +43,30 @@ final class VeraDialog {
         Builder positive(String label, boolean keepOpen, Runnable action) { positive = label; positiveKeepOpen = keepOpen; positiveAction = action; return this; }
 
         Dialog show() {
+            if (a == null || a.isFinishing() || a.isDestroyed()) return null;
+            final EditText inputField = findEditText(extra);
             final Dialog d = new Dialog(a);
             d.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            d.setCanceledOnTouchOutside(true);
+            d.setCanceledOnTouchOutside(inputField == null);
+
+            final Runnable hideIme = inputField == null ? null : new Runnable() {
+                @Override public void run() {
+                    InputMethodManager imm = (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null && inputField.getWindowToken() != null) {
+                        imm.hideSoftInputFromWindow(inputField.getWindowToken(), 0);
+                    }
+                    inputField.clearFocus();
+                }
+            };
 
             LinearLayout box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(dp(22), dp(18), dp(22), dp(16));
+            if (hideIme != null) {
+                box.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { hideIme.run(); }
+                });
+            }
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.WHITE);
             bg.setStroke(2, Color.BLACK);
@@ -162,18 +181,27 @@ final class VeraDialog {
 
             if (negative != null || positive != null) {
                 LinearLayout row = new LinearLayout(a);
-                row.setGravity(Gravity.END);
+                row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
                 row.setPadding(0, dp(14), 0, 0);
+                if (hideIme != null) {
+                    View kb = Ui.button(a, "收起键盘", 15, false, new View.OnClickListener() {
+                        @Override public void onClick(View v) { hideIme.run(); }
+                    });
+                    if (blk) kb.setBackground(Blocks.plain(a));
+                    ((LinearLayout.LayoutParams) kb.getLayoutParams()).leftMargin = 0;
+                    row.addView(kb);
+                    row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
+                }
                 if (negative != null) {
                     View b = Ui.button(a, negative, 16, false, new View.OnClickListener() {
-                        @Override public void onClick(View v) { d.dismiss(); if (negativeAction != null) negativeAction.run(); }
+                        @Override public void onClick(View v) { if (hideIme != null) hideIme.run(); d.dismiss(); if (negativeAction != null) negativeAction.run(); }
                     });
                     if (blk) b.setBackground(Blocks.plain(a));
                     row.addView(b);
                 }
                 if (positive != null) {
                     View b = Ui.button(a, positive, 16, true, new View.OnClickListener() {
-                        @Override public void onClick(View v) { if (!positiveKeepOpen) d.dismiss(); if (positiveAction != null) positiveAction.run(); }
+                        @Override public void onClick(View v) { if (hideIme != null) hideIme.run(); if (!positiveKeepOpen) d.dismiss(); if (positiveAction != null) positiveAction.run(); }
                     });
                     if (blk) b.setBackground(Blocks.plainFilled(a));
                     row.addView(b);
@@ -192,9 +220,29 @@ final class VeraDialog {
                 w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏不压暗背景，黑框已经够清楚
                 int width = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.86);
                 w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
-                w.setGravity(Gravity.CENTER);
+                if (inputField != null) {
+                    w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+                    w.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    lp.y = dp(24);
+                    w.setAttributes(lp);
+                } else {
+                    w.setGravity(Gravity.CENTER);
+                }
             }
             return d;
+        }
+
+        private static EditText findEditText(View v) {
+            if (v instanceof EditText) return (EditText) v;
+            if (v instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) v;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    EditText found = findEditText(vg.getChildAt(i));
+                    if (found != null) return found;
+                }
+            }
+            return null;
         }
 
         private int dp(int v) { return Ui.dp(a, v); }

@@ -95,23 +95,32 @@ net_why() { # 第一次下载时 curl 的退出码
 command -v curl >/dev/null 2>&1 || fail "VeraDroid：找不到 curl，无法联网安装；请改用离线整包 $OZ" "No curl on this Kindle. Use $OZ (offline)."
 say "VeraDroid：正在下载安装器…" "VeraDroid: downloading the installer..."
 # 下载后先用 sh -n 校验完整性（弱网截断时不执行半截脚本；失败则自动切直链/重试一次）
+BSF="/tmp/vd-bootstrap.$$.sh"
+trap 'rm -f "$BSF"' EXIT
 dl_bs() {
-    rm -f /tmp/vd-bootstrap.sh
+    rm -f "$BSF"
     for u in "$BASE/bootstrap.sh?t=$(date +%s)" "https://dl.wenjin.jp/bootstrap.sh?t=$(date +%s)"; do
-        curl -fsSL --retry 2 --connect-timeout 20 --max-time 120 "$u" -o /tmp/vd-bootstrap.sh && [ -s /tmp/vd-bootstrap.sh ] && sh -n /tmp/vd-bootstrap.sh 2>/dev/null && return 0
+        curl -fsSL --retry 2 --connect-timeout 20 --max-time 120 "$u" -o "$BSF" && [ -s "$BSF" ] && sh -n "$BSF" 2>/dev/null && return 0
         rc=$?
         echo "dl_bs: failed or truncated from $u (rc=$rc)"
-        rm -f /tmp/vd-bootstrap.sh
+        rm -f "$BSF"
     done
     return "${rc:-1}"
 }
 dl_bs || { rc=$?; say "VeraDroid：下载安装器失败（curl $rc），正在检查网络…" "Download failed (curl $rc), checking network..."; net_why $rc; fail "VeraDroid：$NZ" "$NE"; }
-VD_INSTALLER="$0" sh /tmp/vd-bootstrap.sh
+VD_INSTALLER="$0" sh "$BSF"
 rc=$?
-rm -f /tmp/vd-bootstrap.sh
+rm -f "$BSF"
 echo "bootstrap rc=$rc"
 # 安装器在进度画面出现之前就停下（机型 / 分辨率 / 固件检查）时，原因只在日志里：把它的最后一句话也写到屏幕上
-why=; whyen=; [ -f "$LOG" ] && why=$(tail -n 20 "$LOG" 2>/dev/null | grep -v -e '^bootstrap rc=' -e '^EN: ' -e '^[[:space:]]*$' | tail -1 | cut -c1-120)
+# 屏幕上写“为什么没装上”：优先取安装器 die() 写进日志的原因行（“安装失败（代码 N）：原因”）。以前只取日志最后一行有内容的话，
+# 而 die() 的最后一行是给人看的提示（老机型离线包装不上时一律是“请检查 Wi-Fi / 空间”，真正的原因——内核没有对应的 binder 模块——
+# 被它盖住，用户以为是网络或空间的问题，PW4 5.18.1 反馈）。找不到原因行才退回最后一行。
+why=; whyen=
+if [ -f "$LOG" ]; then
+    why=$(tail -n 60 "$LOG" 2>/dev/null | sed -n -e 's/^.*安装失败（代码 [0-9]*）：//p' -e 's/^.*安装失败：//p' | tail -1 | cut -c1-300)
+    [ -n "$why" ] || why=$(tail -n 20 "$LOG" 2>/dev/null | grep -v -e '^bootstrap rc=' -e '^EN: ' -e '^[[:space:]]*$' | tail -1 | cut -c1-120)
+fi
 [ -f "$LOG" ] && whyen=$(tail -n 20 "$LOG" 2>/dev/null | sed -n 's/^EN: //p' | tail -1 | cut -c1-120)   # 安装器给 eips 留的英文原因
 [ "$rc" = 0 ] || fail "VeraDroid：安装失败（代码 $rc）${why:+：$why}" "${whyen:-Install failed (code $rc). See veradroid/logs/install.log}"
 say "VeraDroid：完成，正在启动" "VeraDroid: done, starting"

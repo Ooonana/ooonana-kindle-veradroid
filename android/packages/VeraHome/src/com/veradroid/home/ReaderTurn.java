@@ -36,6 +36,45 @@ final class ReaderTurn {
         return last;
     }
 
+    /** Longest text a single page can span (ReaderActivity.pageEnd never takes a window above this). */
+    static final int MAX_PAGE_SPAN = 41000;
+
+    /**
+     * Where the next picture marker is, looking at most {@code span} chars ahead (s.length() or i + span when there is none).
+     * pageEnd used s.indexOf(marker, i) = a scan to the end of the chapter on EVERY page: O(n^2) over a long picture-less chapter
+     * (an 8 MB TXT is one chapter: minutes of pagination, and 'previous page' before pagination finished froze the UI thread).
+     */
+    static int markerLimit(String s, char marker, int i, int span) {
+        int to = (int) Math.min((long) s.length(), (long) i + span);
+        for (int k = i; k < to; k++) if (s.charAt(k) == marker) return k;
+        return to;
+    }
+
+    /** How far back from the current page prevStartNear starts laying pages out. */
+    static final int NEAR_SPAN = 30000;
+
+    /**
+     * prevStart for long chapters: only lays out the last NEAR_SPAN chars before {@code before} (from a paragraph start) instead of the
+     * whole chapter from char 0 (4000+ pageEnd calls on the UI thread for a 3M-char TXT read to 90%: ANR). Short chapters
+     * behave exactly like prevStart. The page grid can be shifted against the full pagination; it is only used until that is done.
+     */
+    static int prevStartNear(String s, int before, Cut cut) {
+        int b = Math.min(before, s.length());
+        if (b <= 2 * NEAR_SPAN) return prevStart(s, before, cut);
+        int from = b - NEAR_SPAN;
+        int nl = s.indexOf('\n', from);
+        if (nl >= 0 && nl < b - 1000) from = nl + 1;
+        int i = from, last = -1;
+        while (i < s.length()) {
+            i = skipBreaks(s, i);
+            if (i >= s.length() || i >= before) break;
+            last = i;
+            int e = cut.end(s, i);
+            i = e > i ? e : i + 1;
+        }
+        return last;
+    }
+
     /** 这一页 [start, end) 之后本章还有字吗（没有 = 本章最后一页，下一页要进下一章）。 */
     static boolean chapterHasMore(String s, int end) {
         return skipBreaks(s, Math.max(0, end)) < s.length();

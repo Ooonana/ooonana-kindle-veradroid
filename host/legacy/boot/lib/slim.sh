@@ -54,7 +54,7 @@ RC
 
 slim_prop_block() {
     echo "ro.zygote.disable_gl_preload=true"
-    for k in rtt mediaproj serial samplingprof networktime otadexopt; do echo "config.disable_$k=true"; done
+    for k in rtt mediaproj serial samplingprof networktime otadexopt atlas; do echo "config.disable_$k=true"; done
     # 有蓝牙应用的镜像（PW6 蓝牙版）不能关
     [ -d "$R/system/app/Bluetooth" ] || [ -d "$R/system/priv-app/Bluetooth" ] || echo "config.disable_bluetooth=true"
 }
@@ -143,6 +143,7 @@ slim_after_boot() {
     fi
     echo "$_sl" > "$_sm" 2>/dev/null || true
 }
+
 
 # su 对应用藏起来（HIDE_SU=1，默认）。userdebug 镜像带 /system/xbin/su（AOSP 的 su 只认 root / shell，应用本来就用不了它），
 # 但加固应用（爱加密 ijiami 的 libijm_linker：which su、/system/xbin/ /system/bin/ /sbin/ ... 下找 su）看见它就当成 root 设备，

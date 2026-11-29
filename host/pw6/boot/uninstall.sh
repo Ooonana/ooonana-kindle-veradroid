@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# 卸载 VeraDroid（cmd.sh 的 uninstall 先把本脚本拷到 /dev/shm 再运行，因为它会删掉 $VD）。
+# 卸载 VeraDroid（cmd.sh 的 uninstall 先把本脚本拷到 /tmp 再运行，因为它会删掉 $VD）。
 # 保留：Android 里的书 / 微信读书下载 / 账号 token（data/media）、Kindle 自己的一切。
 # 2026-11-10 修正（eink-emulator 复现）：旧版先跑 stop.sh（会卸载 loop 系统盘），再去 mv data/media，
 # 这时已经找不到了，接着删掉 veradroid-sys.img —— PW5 / KT5 / KT6 上 Android 里的书全没了。
@@ -15,6 +15,9 @@ PURGE=${VD_PURGE:-0}
 [ "$PURGE" = 1 ] && ULOG=/tmp/veradroid-uninstall.log
 exec >>$ULOG 2>&1
 echo "== $(date) uninstall"
+# 残留空间回收（boot/lib/reclaim.sh）：先读进内存，下面会删掉 $VD
+[ -f "$VD/boot/lib/reclaim.sh" ] && . "$VD/boot/lib/reclaim.sh"
+UN_F0=; type vdr_free_kb >/dev/null 2>&1 && UN_F0=$(vdr_free_kb)
 UN_FB=; UN_FB_TMP=
 for _c in "$FBINK" "$(command -v fbink 2>/dev/null)" /var/local/kmc/bin/fbink /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink /mnt/base-us/veradroid/bin/fbink; do
     [ -n "$_c" ] && [ -x "$_c" ] && "$_c" -e >/dev/null 2>&1 && { UN_FB=$_c; break; }
@@ -49,21 +52,70 @@ say() {
         eips 1 "$_row" "$_en" >/dev/null 2>&1 || true
     fi
 }
+# 2026-11-29（用户报告：卸载后分区空间没放出来，重装又占 2 GB）：
+#  - 系统盘镜像还挂在 loop 设备上时 rm 只是让文件“看不见”，空间要等 loop 放手才还给分区，而且重装时 img_loops 看不到它。
+#    所以删镜像之前一定要确认没有 loop 抓着（摘 → 结束占着的进程 → 再摘）；摘不掉就不删：镜像留着（书已经拷出来了），说清楚原因，重启后再清。
+#  - 结束时把 Kindle 可用空间的前后变化写进日志和屏幕。
+un_attached() { type img_loops >/dev/null 2>&1 && img_loops; return 0; }
+un_img_detach() {
+    type img_loops >/dev/null 2>&1 || return 0
+    un_i=0
+    while [ -n "$(img_loops)" ] && [ $un_i -lt 6 ]; do
+        for un_l in $(img_loops); do losetup -d "$(loop_dev $un_l)" 2>/dev/null || true; done
+        [ -z "$(img_loops)" ] && break
+        [ $un_i = 1 ] && type img_release >/dev/null 2>&1 && img_release $(img_loops)
+        un_i=$((un_i + 1)); sleep 1
+    done
+    return 0
+}
+UN_PIN=0; UN_SP=; UN_SPEN=
+un_space() {
+    type vdr_free_kb >/dev/null 2>&1 && [ -n "$UN_F0" ] || return 0
+    sync 2>/dev/null || true
+    un_f1=$(vdr_free_kb)
+    UN_SP="（Kindle 可用空间 $((UN_F0 / 1024)) → $((un_f1 / 1024)) MB）"
+    UN_SPEN=" Free: $((UN_F0 / 1024)) -> $((un_f1 / 1024)) MB."
+    t "uninstall: free space on the Kindle partition $((UN_F0 / 1024)) MB -> $((un_f1 / 1024)) MB"
+}
 # 卸载停止时：本次从 loop 系统盘拷出来的书（KEEP）只是副本，原件还在镜像里 → 删掉副本，否则下次重试会因为 KEEP 已存在而永远停住
 MADEKEEP=0
-fail() { if [ "$MADEKEEP" = 1 ] && [ -d "$SYS/data/media" ] && [ -d "$KEEP" ]; then rm -rf /mnt/base-us/veradroid/backup/media-keep; t "uninstall: 已删掉本次的书副本 $KEEP（原件仍在系统盘里）"; fi; say "卸载停止：$1（什么都没删）" "Uninstall stopped: ${2:-see uninstall.log} (nothing deleted)" 5; exit 1; }
+fail() { if [ "$MADEKEEP" = 1 ] && [ -d "$SYS/data/media" ] && [ -d "$KEEP" ]; then rm -rf /mnt/base-us/veradroid/backup/media-keep; t "uninstall: 已删掉本次的书副本 $KEEP（原件仍在系统盘里）"; fi; if [ -n "$KEEPPREV" ] && [ -d "$KEEPPREV" ] && [ ! -e "$KEEP" ]; then mv "$KEEPPREV" "$KEEP" 2>/dev/null && t "uninstall: 已把 $KEEPPREV 放回 $KEEP"; fi; say "卸载停止：$1（什么都没删）" "Uninstall stopped: ${2:-see uninstall.log} (nothing deleted)" 5; exit 1; }
 KEEP=/mnt/base-us/veradroid/backup/media-keep
+# 上一次卸载留下的书（backup/media-keep，或老版本放在根目录的 veradroid-media-keep）还在：以前这里直接“卸载停止”，
+# 用户就再也卸不掉了（重新安装后系统盘里已经有 data/media，安装器不会再去动 media-keep）。现在改名留着（绝不删），本次照常卸载；
+# 改名后的 media-keep.prev-<时间> 只有用户自己会删。本次停下来时 fail() 把改名的那份放回原位。
+# BEGIN vd_keep_aside
+KEEPPREV=; ROOTKEEP=/mnt/base-us/veradroid-media-keep   # root-legacy
+vd_keep_aside() {
+    ka_ts=$(date +%Y%m%d-%H%M%S 2>/dev/null || echo $$)
+    if [ -e "$KEEP" ]; then
+        ka_d="$KEEP.prev-$ka_ts"; [ -e "$ka_d" ] && ka_d="$ka_d.$$"
+        if mv "$KEEP" "$ka_d" 2>/dev/null; then KEEPPREV=$ka_d; t "uninstall: 上一次卸载留下的书 $KEEP 改名为 $ka_d（保留，不删）"
+        else fail "$KEEP 已存在而且改不了名" "media-keep exists and cannot be set aside"; fi
+    fi
+    if [ -e "$ROOTKEEP" ]; then   # root-legacy
+        mkdir -p "${KEEP%/*}" 2>/dev/null
+        ka_d="$KEEP.prev-$ka_ts-root"; [ -e "$ka_d" ] && ka_d="$ka_d.$$"
+        if mv "$ROOTKEEP" "$ka_d" 2>/dev/null; then t "uninstall: 根目录里的 $ROOTKEEP 改名为 $ka_d（保留，不删）"
+        else fail "$ROOTKEEP 已存在而且改不了名" "veradroid-media-keep exists and cannot be set aside"; fi   # root-legacy
+    fi
+    return 0
+}
+# END vd_keep_aside
 sleep 1
 cd /                                   # 自己的工作目录也不能在 $SYS 里
 # 2026-11-12（kt6-517104 模拟器复现）：卸载以前不管自动更新。auto-update.sh 跑的是 /dev/shm 里的副本，卸载后还活着；
 # 它看到“Android 没在运行 + 服务器有新版”就下载整包重装——卸载进行到一半时它已经在往同一个系统盘里装（结果是一套开不了机的系统，
 # 之后点安装只得到“另一个安装/更新正在进行”），卸载完成以后它也会在下一次检查时把刚卸掉的 VeraDroid 又装回来。
 # 所以：先停自动更新，再停正在跑的安装器（连同它的 curl / tar），清掉它们的锁和临时目录，然后才开始卸载。
+# The pid files live on the user partition and survive a reboot: the pid may now belong to any process (a Kindle daemon),
+# so only kill what is still an installer / auto-updater.
+vd_pid() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && tr '\0' ' ' < /proc/$1/cmdline 2>/dev/null | grep -q -e bootstrap -e auto-update -e VeraDroid -e veradroid; }
 kill_tree() { for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill "$1" 2>/dev/null; }
 ap=$(cat $W/autoupdate.pid 2>/dev/null); [ -n "$ap" ] || ap=$(cat /mnt/base-us/veradroid/state/autoupdate.lock/pid 2>/dev/null); [ -n "$ap" ] || ap=$(cat /mnt/base-us/veradroid-autoupdate.lock/pid 2>/dev/null)   # root-legacy: 更新前起的老自动更新
-if [ -n "$ap" ] && [ "$ap" != "$$" ] && kill -0 "$ap" 2>/dev/null; then kill_tree "$ap"; t "uninstall: 已停止自动更新（pid $ap）"; fi
-ip=$(cat /mnt/base-us/veradroid/state/install.lock/pid 2>/dev/null); [ -n "$ip" ] && kill -0 "$ip" 2>/dev/null || ip=$(cat /mnt/base-us/veradroid-install.lock/pid 2>/dev/null)   # root-legacy: 老版本的安装器
-if [ -n "$ip" ] && [ "$ip" != "$$" ] && kill -0 "$ip" 2>/dev/null; then
+if [ "$ap" != "$$" ] && vd_pid "$ap"; then kill_tree "$ap"; t "uninstall: 已停止自动更新（pid $ap）"; fi
+ip=$(cat /mnt/base-us/veradroid/state/install.lock/pid 2>/dev/null); vd_pid "$ip" || ip=$(cat /mnt/base-us/veradroid-install.lock/pid 2>/dev/null)   # root-legacy: 老版本的安装器
+if [ "$ip" != "$$" ] && vd_pid "$ip"; then
     kill_tree "$ip"; t "uninstall: 已停止正在运行的安装器（pid $ip）"
     i=0; while [ $i -lt 10 ] && kill -0 "$ip" 2>/dev/null; do sleep 1; i=$((i + 1)); done
     kill -9 "$ip" 2>/dev/null
@@ -89,6 +141,12 @@ for sp in $(ps 2>/dev/null | grep -E '[b]oot/veradroid\.sh|[V]eraDroid-Launch\.s
     [ "$sp" != "$$" ] && kill -0 "$sp" 2>/dev/null && { kill_tree "$sp"; t "uninstall: 已停止正在进行的启动（pid $sp）"; }
 done
 sh $VD/boot/stop.sh >/dev/null 2>&1
+for _sw in "$SYS/vdswap.img" /mnt/base-us/veradroid-swap /mnt/base-us/veradroid-swap.img /mnt/base-us/vdswap.img; do
+    swapoff "$_sw" 2>/dev/null || true
+done
+for _sw in /mnt/base-us/veradroid-swap /mnt/base-us/veradroid-swap.img /mnt/base-us/vdswap.img; do
+    grep -qF "$_sw" /proc/swaps 2>/dev/null || rm -f "$_sw" 2>/dev/null
+done
 # 2026-11-10（pw5-5182 模拟器复现）：开机途中的 veradroid.sh 还开着 $SYS/veradroid.log（exec >>$LOG），
 # stop.sh 不杀它 → 系统盘卸不掉 → “卸载停止：还挂着”。卸载前先关掉所有还打开 $SYS 的进程（不含自己）。
 sys_holders() {
@@ -105,8 +163,7 @@ while [ $i -lt 6 ]; do
     sleep 1; i=$((i + 1))
 done
 say '正在卸载 VeraDroid，保留书和账号…' 'Uninstalling VeraDroid (keeping books and data)...' 4
-[ -e "$KEEP" ] && fail "$KEEP 已存在（上一次卸载留下的书还在那里）" "media-keep already exists"
-[ -e /mnt/base-us/veradroid-media-keep ] && fail "/mnt/base-us/veradroid-media-keep 已存在（上一次卸载留下的书还在那里）" "veradroid-media-keep already exists"   # root-legacy
+vd_keep_aside
 LOOPIMG=0
 if [ -f "$SYSTEM_IMG" ]; then
     LOOPIMG=1
@@ -114,42 +171,89 @@ if [ -f "$SYSTEM_IMG" ]; then
     grep -q " $SYS " /proc/mounts || fail "系统盘没有挂上" "system image not mounted"
 fi
 mounts_under "$SYS/rootfs" 1 && fail "$SYS/rootfs 下面还有挂载" "rootfs still has mounts"
+LOWSPACE_KEEP_IMG=0
 if [ "$PURGE" != 1 ] && [ -d "$SYS/data/media" ]; then
+    mkdir -p "${KEEP%/*}" 2>/dev/null
     if [ "$LOOPIMG" = 1 ]; then
+        # 清掉无用户数据的临时文件与指向容器根的符号链接（vfat 不支持符号链接，cp -a 会失败导致卸载中止）
+        rm -rf "$SYS/data/media/0/.upload" 2>/dev/null
+        for _kl in "$SYS/data/media/0/KindleLibrary" "$SYS/data/media/0/KindleFonts" "$SYS/data/media/0/Fonts"; do
+            [ -L "$_kl" ] && rm -f "$_kl" 2>/dev/null
+        done
         # 系统盘里的 data/media 和 /mnt/base-us 不是同一个文件系统：先完整拷出来，核对，再删镜像
-        need=$(du -sk "$SYS/data/media" 2>/dev/null | awk '{print $1}')
-        free=$(df -k /mnt/base-us | awk 'NR==2{print $4}')
-        if [ $(( ${need:-0} + 51200 )) -gt "${free:-0}" ]; then
-            # 空间不够拷：只删系统部分，镜像（里面有书）留下
-            rm -rf "$SYS/rootfs" "$SYS/data/dalvik-cache" 2>/dev/null
-            storage_umount
-            mounts_under "$VD" 1 && fail "$VD 下面有挂载" "veradroid still has mounts"
-            un_clean
-            say "空间不够把书拷出来：系统已删除，书和账号还在 veradroid-sys.img 里（重新安装会接着用）" "Uninstalled (low space: books kept in veradroid-sys.img)" 5
-            exit 0
+        n1=$(find "$SYS/data/media" -type f 2>/dev/null | wc -l | tr -d ' ')
+        if [ "${n1:-0}" -gt 0 ]; then
+            need=$(du -sk "$SYS/data/media" 2>/dev/null | awk '{print $1}')
+            free=$(df -k /mnt/base-us | awk 'NR==2{print $4}')
+            if [ $(( ${need:-0} + 16384 )) -gt "${free:-0}" ] && ! mounts_under "$VD" 1; then
+                # 先清掉 $VD 里的程序/缓存文件腾出 /mnt/base-us 空间，避免低剩余空间误触发保留系统镜像
+                rm -rf "$VD/bin" "$VD/apps" "$VD/webview-alt" "$VD/update" 2>/dev/null
+                sync 2>/dev/null || true
+                free=$(df -k /mnt/base-us | awk 'NR==2{print $4}')
+            fi
+            if [ $(( ${need:-0} + 16384 )) -gt "${free:-0}" ]; then
+                # 空间不够拷：只删系统部分，镜像（里面有书）留下；继续走完后续清理（恢复 KEEPPREV、删书库入口与 KUAL 菜单）
+                rm -rf "$SYS/rootfs" "$SYS/data/dalvik-cache" "$SYS/vdswap.img" 2>/dev/null
+                LOWSPACE_KEEP_IMG=1
+            else
+                rm -rf "$KEEP.partial" 2>/dev/null
+                # vfat 用户存储（KT5、PW5 等）不能 chown 也不支持 symlink：忽略这两类告警，按普通文件数量核对
+                if ! cp -a "$SYS/data/media" "$KEEP.partial" 2>/tmp/vd-uninstall-cp.err; then
+                    if grep -v -E 'preserve ownership|can'\''t create symlink|symbolic link|Operation not permitted' /tmp/vd-uninstall-cp.err | grep -q .; then rm -rf "$KEEP.partial"; fail "拷贝书失败" "failed to copy books"; fi
+                    t "uninstall: 用户存储不支持属主/符号链接（vfat），普通文件已拷完"
+                fi
+                rm -f /tmp/vd-uninstall-cp.err
+                n2=$(find "$KEEP.partial" -type f 2>/dev/null | wc -l | tr -d ' ')
+                [ "$n1" = "$n2" ] || { rm -rf "$KEEP.partial"; fail "拷贝核对失败 ($n1/$n2)" "copy verify mismatch ($n1/$n2)"; }
+                mv "$KEEP.partial" "$KEEP" || fail "无法保存书" "failed to move books"
+                MADEKEEP=1
+            fi
         fi
-        rm -rf "$KEEP.partial" 2>/dev/null
-        # vfat 用户存储（KT5、PW5 等，pw5b-5192 模拟器实测）不能 chown：busybox cp -a 照样把文件全拷过去，只是报
-        # "can't preserve ownership" 并返回 1，以前卸载因此总是停在“拷贝书失败”。只有这一种报错时不算失败（下面还要核对数量）。
-        if ! cp -a "$SYS/data/media" "$KEEP.partial" 2>/tmp/vd-uninstall-cp.err; then
-            if grep -v "preserve ownership" /tmp/vd-uninstall-cp.err | grep -q .; then rm -rf "$KEEP.partial"; fail "拷贝书失败" "failed to copy books"; fi
-            t "uninstall: 用户存储不能保留文件属主（vfat），书照样拷完了"
-        fi
-        rm -f /tmp/vd-uninstall-cp.err
-        n1=$(find "$SYS/data/media" | wc -l); n2=$(find "$KEEP.partial" | wc -l)
-        [ "$n1" = "$n2" ] || { rm -rf "$KEEP.partial"; fail "拷贝核对失败 ($n1/$n2)" "copy verify mismatch ($n1/$n2)"; }
-        mv "$KEEP.partial" "$KEEP" || fail "无法保存书" "failed to move books"
-        MADEKEEP=1
     else
         mv "$SYS/data/media" "$KEEP" || fail "无法保存书" "failed to move books"
     fi
 fi
+# 这次没有新的书要留（系统盘里没有 data/media，或低空间留在镜像里）：把改名留下的那份放回 media-keep，重新安装时照旧由安装器搬回系统盘
+[ -n "$KEEPPREV" ] && [ -d "$KEEPPREV" ] && [ ! -e "$KEEP" ] && mv "$KEEPPREV" "$KEEP" 2>/dev/null && KEEPPREV=
+swapoff "$SYS/vdswap.img" 2>/dev/null || true
 storage_umount
-mounts_under "$SYS" 1 && fail "$SYS 还挂着（或下面有挂载）" "system still mounted"
+if mounts_under "$SYS" 1; then
+    h=$(sys_holders)
+    [ -n "$h" ] && { kill -9 $h 2>/dev/null; sleep 1; }
+    storage_umount
+    mounts_under "$SYS" 1 && { umount -l "$SYS" 2>/dev/null || true; usleep 200000 2>/dev/null || sleep 1; }
+fi
+for _ul in $(img_loops 2>/dev/null); do
+    losetup -d "$(loop_dev "$_ul")" 2>/dev/null || true
+done
+mounts_under "$SYS/rootfs" 1 && fail "$SYS/rootfs 下面还有挂载" "rootfs still has mounts"
 mounts_under "$VD" 1 && fail "$VD 下面有挂载" "veradroid still has mounts"
+# 空间不够拷书、镜像连书一起留下：趁 $VD/bin 里的 e2fsck / resize2fs 还在，把镜像缩到刚好放得下里面的东西（不是 2 GB 一直占着）
+if [ "$LOWSPACE_KEEP_IMG" = 1 ] && type vdr_shrink_img >/dev/null 2>&1; then
+    un_img_detach
+    if [ -z "$(un_attached)" ]; then vdr_shrink_img || t "uninstall: 系统盘镜像没能缩小，原样留着"; else t "uninstall: 系统盘镜像还被 loop 抓着，不缩小"; fi
+fi
 un_clean
-[ "$LOOPIMG" = 1 ] && rm -f "$SYSTEM_IMG"
-rm -rf "$SYS" 2>/dev/null
+if [ "$LOOPIMG" = 1 ] && [ "$LOWSPACE_KEEP_IMG" != 1 ]; then
+    un_img_detach
+    if [ -n "$(un_attached)" ]; then
+        UN_PIN=1
+        t "uninstall: 系统盘镜像 $SYSTEM_IMG 还被 loop 抓着（$(un_attached | tr '\n' ' ')），没有删它：现在删只会让空间留在内存里放不出来；重启 Kindle 后再清理残留空间"
+    else
+        rm -f "$SYSTEM_IMG" /mnt/base-us/veradroid-sys.img.* 2>/dev/null
+        sync 2>/dev/null || true
+    fi
+fi
+if mounts_under "$SYS" 1; then
+    UN_PIN=1
+    t "uninstall: $SYS 下面还有挂载，没有删（不能穿过挂载删）；重启 Kindle 后再清理残留空间"
+else
+    rm -rf "$SYS" 2>/dev/null
+fi
+for _sw in /mnt/base-us/veradroid-swap /mnt/base-us/veradroid-swap.img /mnt/base-us/vdswap.img; do
+    swapoff "$_sw" 2>/dev/null || true
+    grep -qF "$_sw" /proc/swaps 2>/dev/null || rm -f "$_sw" 2>/dev/null
+done
 rm -rf /mnt/base-us/veradroid.bak.* 2>/dev/null       # 很早的版本留下的程序目录备份（没有用户数据）  root-legacy
 # $SYS.pre-ext4.* 可能是 loop 系统盘之前的书，不删（重新安装时会搬回去）
 if [ "$LOOPIMG" = 1 ]; then
@@ -188,13 +292,22 @@ vd_retire_uninstall_entry() {
 # END vd_retire_uninstall_entry
 vd_retire_uninstall_entry
 uK=/mnt/us/extensions/VeraDroid
-if [ -d "$uK" ] && [ ! -L "$uK" ] && grep -q 'veradroid' "$uK/start.sh" 2>/dev/null; then
-    rm -f "$uK/start.sh" "$uK/install.sh" "$uK/restore-entry.sh" "$uK/config.xml" "$uK/menu.json"; rmdir "$uK" 2>/dev/null && t "uninstall: 已删除 KUAL 菜单 $uK"
+# 没放干净（镜像 / 挂载还被占着）或镜像连书留着：KUAL 菜单马上要删了，留一份能单独跑的清理脚本在 veradroid/ 里（USB 能看到）；
+# 重启 Kindle 后把它拷进 documents 点一下，或者直接重新安装（安装器开头会自己清理）
+if [ "$PURGE" != 1 ] && { [ "$UN_PIN" = 1 ] || [ "$LOWSPACE_KEEP_IMG" = 1 ]; } && [ -f "$uK/reclaim.sh" ]; then
+    mkdir -p /mnt/base-us/veradroid 2>/dev/null
+    cp "$uK/reclaim.sh" /mnt/base-us/veradroid/VeraDroid-Reclaim.sh 2>/dev/null && t "uninstall: 清理脚本留在 veradroid/VeraDroid-Reclaim.sh"
 fi
+if [ -d "$uK" ] && [ ! -L "$uK" ] && grep -q 'veradroid' "$uK/start.sh" 2>/dev/null; then
+    rm -f "$uK/start.sh" "$uK/install.sh" "$uK/restore-entry.sh" "$uK/reclaim.sh" "$uK/config.xml" "$uK/menu.json"; rmdir "$uK" 2>/dev/null && t "uninstall: 已删除 KUAL 菜单 $uK"
+fi
+# 换成 loop 系统盘之前的旧目录（$SYS.pre-ext4.*，里面的 rootfs 以前永远不删）、半截安装的残留、删了但还被 loop 抓着的镜像：一起清掉；书不动
+type vd_reclaim >/dev/null 2>&1 && vd_reclaim auto
+un_space
 if [ "$PURGE" = 1 ]; then
     # 内核模块（只是内存里的，重启也会消失）：能卸就卸
     swapoff /dev/zram0 2>/dev/null; for m in binder uinput zram; do grep -q "^$m " /proc/modules && rmmod $m 2>/dev/null; done
-    # 安装前的书库清单：每个文件都还在才删备份；少了就留着备份并在屏幕上说
+    # 安装前的书库清单：有清单、而且清单里每个文件都还在才删备份；少了、或者根本没有清单（无从核对）就留着备份并在屏幕上说
     man=/mnt/base-us/veradroid/state/docs-manifest; [ -f $man ] || man=$man.checked
     [ -f $man ] || man=/mnt/base-us/veradroid-docs-manifest; [ -f $man ] || man=$man.checked   # root-legacy: 老版本安装器写的
     # 我们自己的书库入口（启动入口和它的 .sdr，上面刚删掉）不算少了的书：升级装的清单里有它们，以前因此总说“少了 2 个文件”、留着备份
@@ -209,19 +322,29 @@ if [ "$PURGE" = 1 ]; then
     for d in "/mnt/us/documents/VeraDroid 启动.sdr" "/mnt/us/documents/VeraDroid 启动.sh.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done
     rm -f /mnt/base-us/veradroid/logs/install-detail.log /mnt/us/veradroid/logs/install.log /mnt/base-us/veradroid/logs/install.log /mnt/base-us/veradroid/logs/autoupdate.log \
           /mnt/base-us/veradroid/logs/*.log /mnt/base-us/veradroid/logs/*.log.old /mnt/base-us/veradroid/state/autoupdate-bootstrap.sh \
-          /mnt/base-us/veradroid/backup/cc.db.* /mnt/base-us/veradroid/state/confirm /mnt/base-us/veradroid/state/launchers-restored 2>/dev/null
-    rm -f /mnt/base-us/veradroid-install-detail.log /mnt/us/veradroid-install.log /mnt/base-us/veradroid-install.log /mnt/base-us/veradroid-autoupdate.log /mnt/base-us/veradroid-autoupdate-bootstrap.sh /mnt/base-us/veradroid-cc.db.* /mnt/base-us/veradroid-confirm /mnt/base-us/veradroid-uninstall.log /mnt/base-us/veradroid-fsck.log 2>/dev/null   # root-legacy
-    if [ "$miss" = 0 ]; then
+          /mnt/base-us/veradroid/state/confirm /mnt/base-us/veradroid/state/launchers-restored 2>/dev/null
+    rm -f /mnt/base-us/veradroid-install-detail.log /mnt/us/veradroid-install.log /mnt/base-us/veradroid-install.log /mnt/base-us/veradroid-autoupdate.log /mnt/base-us/veradroid-autoupdate-bootstrap.sh /mnt/base-us/veradroid-confirm /mnt/base-us/veradroid-uninstall.log /mnt/base-us/veradroid-fsck.log 2>/dev/null   # root-legacy
+    if [ -f $man ] && [ "$miss" = 0 ]; then
+        # 只删安装器按时间起名的那几种（用户改过名的、KEEP 之类一律不动）；Kindle 书库数据库的备份 cc.db.<时间> 也在这里才删
+        rm -f /mnt/base-us/veradroid/backup/cc.db.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9] /mnt/base-us/veradroid-cc.db.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9] 2>/dev/null   # 后一个 root-legacy
         rm -f /mnt/base-us/veradroid/backup/user-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tgz /mnt/base-us/veradroid/backup/user-backup.partial /mnt/base-us/veradroid/state/docs-manifest /mnt/base-us/veradroid/state/docs-manifest.checked 2>/dev/null
         # 根目录里老版本的：只删安装器按时间起名的那些，用户改过名的（KEEP 等）不动   root-legacy
         rm -f /mnt/base-us/veradroid-user-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tgz /mnt/base-us/veradroid-user-backup.partial /mnt/base-us/veradroid-docs-manifest /mnt/base-us/veradroid-docs-manifest.checked 2>/dev/null   # root-legacy
         rmdir /mnt/base-us/veradroid/logs /mnt/base-us/veradroid/state /mnt/base-us/veradroid/backup /mnt/base-us/veradroid 2>/dev/null   # 空了就连文件夹一起拿掉
-        sync; say 'VeraDroid 已完全卸载（书库一个文件都没少，备份已删除）。' 'VeraDroid completely uninstalled (all books intact).' 5
+        sync; say "VeraDroid 已完全卸载（书库一个文件都没少，备份已删除）。$UN_SP" "VeraDroid completely uninstalled (all books intact).$UN_SPEN" 5
+    elif [ ! -f $man ]; then
+        sync; say "VeraDroid 已卸载。没有找到安装前的书库清单、无法核对书是否齐全：备份全部留在 veradroid/backup/ 里，确认没问题后可以自己删$UN_SP" "VeraDroid uninstalled (no library manifest to check against, backups kept).$UN_SPEN" 5
     else
-        sync; say "VeraDroid 已卸载。书库比安装前少了 $miss 个文件：安装前的备份留在 veradroid/backup/ 里" "VeraDroid uninstalled ($miss files missing, backup kept)." 5
+        sync; say "VeraDroid 已卸载。书库比安装前少了 $miss 个文件：安装前的备份留在 veradroid/backup/ 里$UN_SP" "VeraDroid uninstalled ($miss files missing, backup kept).$UN_SPEN" 5
     fi
     exit 0
 fi
-say 'VeraDroid 已卸载，书和账号保留。可随时重新安装。' 'VeraDroid uninstalled (books and data kept).' 5
+if [ "$LOWSPACE_KEEP_IMG" = 1 ]; then
+    say "空间不够把书拷出来：系统已删除，书和账号还在 veradroid-sys.img 里（已缩到刚好放得下；重新安装会接着用）$UN_SP" "Uninstalled (low space: books kept in veradroid-sys.img)$UN_SPEN" 5
+elif [ "$UN_PIN" = 1 ]; then
+    say "VeraDroid 已卸载，但还有东西被占用着没能删掉（空间没放出来）：请重启 Kindle，再把 veradroid 文件夹里的 VeraDroid-Reclaim.sh 拷进 documents 点一下（或直接重新安装，安装器会先清理）。书和账号都在。$UN_SP" "Uninstalled, but something is still in use: restart the Kindle, then run veradroid/VeraDroid-Reclaim.sh (or just reinstall).$UN_SPEN" 5
+else
+    say "VeraDroid 已卸载，书和账号保留。可随时重新安装。$UN_SP" "VeraDroid uninstalled (books and data kept).$UN_SPEN" 5
+fi
 exit 0
 }

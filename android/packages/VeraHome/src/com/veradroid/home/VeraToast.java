@@ -107,6 +107,7 @@ final class VeraToast {
      */
     private static void overlay(Context c, String msg) {
         try {
+            if (activeCleanup != null) activeCleanup.run();
             final Context ctx = c.getApplicationContext();
             final WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
             TextView t = Ui.text(ctx, msg, 16, Blocks.on(ctx));
@@ -128,9 +129,19 @@ final class VeraToast {
             lp.setTitle("VeraToast");
             final android.view.View v = t;
             wm.addView(v, lp);
-            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
-                @Override public void run() { try { wm.removeViewImmediate(v); } catch (Throwable ignored) { } }
-            }, 2200);
+            final boolean[] done = new boolean[1];
+            final Runnable[] cleanup = new Runnable[1];
+            cleanup[0] = new Runnable() {
+                @Override public void run() {
+                    if (done[0]) return;
+                    done[0] = true;
+                    H.removeCallbacks(cleanup[0]);
+                    if (activeCleanup == cleanup[0]) activeCleanup = null;
+                    try { wm.removeViewImmediate(v); } catch (Throwable ignored) { }
+                }
+            };
+            activeCleanup = cleanup[0];
+            H.postDelayed(cleanup[0], 2200);
         } catch (Throwable e) { android.util.Log.w("VeraHome", "toast: " + e); }
     }
 }
