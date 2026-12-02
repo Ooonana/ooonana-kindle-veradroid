@@ -87,11 +87,11 @@ while [ $_ai -lt 16 ]; do
 done
 in_anc() { case "$anc" in *" $1 "*) return 0 ;; esac; return 1; }
 ps=
-for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile; do
+for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile aot; do
     p=$(cat $W/$f.pid 2>/dev/null)
     [ -n "$p" ] || continue
     # 先杀非祖先子进程（watchdog 的 sleep 20 / sleep_watch 的 lipc-wait-event / after_boot 等）
-    case "$f" in guard|watchdog|sleep|lipc|usb|boot|afterboot|compile) for c in $(pgrep -P "$p" 2>/dev/null); do for cc in $(pgrep -P "$c" 2>/dev/null); do in_anc "$cc" && continue; kill $cc 2>/dev/null && ps="$ps $cc"; done; in_anc "$c" && continue; kill $c 2>/dev/null && ps="$ps $c"; done ;; esac
+    case "$f" in guard|watchdog|sleep|lipc|usb|boot|afterboot|compile|aot) for c in $(pgrep -P "$p" 2>/dev/null); do for cc in $(pgrep -P "$c" 2>/dev/null); do in_anc "$cc" && continue; kill $cc 2>/dev/null && ps="$ps $cc"; done; in_anc "$c" && continue; kill $c 2>/dev/null && ps="$ps $c"; done ;; esac
     in_anc "$p" && continue
     kill $p 2>/dev/null && ps="$ps $p"
 done
@@ -125,8 +125,8 @@ fi
 for p in $ps; do kill -9 $p 2>/dev/null; done
 kmsg "helpers and container killed"
 for p in $(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null); do kill $p 2>/dev/null; done
-for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile; do rm -f $W/$f.pid; done
-rm -rf $W/appslim.lock $W/compile.quit $W/compile.guard $W/compile.stale $W/compile.lock $W/compile.queue $W/compile.total $W/compile.index $W/booted $W/pkglist.stamp $W/wifi.rx $W/wifi.busy
+for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile aot; do rm -f $W/$f.pid; done
+rm -rf $W/appslim.lock $W/aot.out $W/compile.quit $W/compile.guard $W/compile.stale $W/compile.lock $W/compile.queue $W/compile.total $W/compile.index $W/booted $W/pkglist.stamp $W/wifi.rx $W/wifi.busy $W/wifi.dl
 [ -n "$STALE" ] || [ "${VD_KEEP_RETRY:-0}" = 1 ] || rm -f $W/boot.retry
 croot=$(chroot_root)        # legacy：容器根的 设备号:inode，要在删 $W/pid、杀 init 之前记下来（之后就读不到了）
 input_stop
@@ -140,7 +140,7 @@ rm -rf $W/wa.lock.* 2>/dev/null
 [ -f $W/fwd.ipt ] && iptables -D INPUT -i "$(cut -d: -f2 $W/fwd.ipt)" -p tcp --dport "$(cut -d: -f1 $W/fwd.ipt)" -j ACCEPT 2>/dev/null
 rm -f $W/netheal.pid $W/net.sig $W/net.last $W/net.fail $W/netheal.sig $W/netheal.again $W/resolv.new
 rm -rf $W/netheal.lock $W/unusable.since
-rm -f $W/fwd.id $W/fwd.ipt $W/epd.log $W/pid $W/unshare.pid $W/frozen $W/saver_frozen $W/saver_nofreeze $W/slirp.sock $W/slirp.log $W/resolv.conf $W/input.log $W/input.err
+rm -f $W/fwd.id $W/fwd.ipt $W/fwd.port $W/epd.log $W/pid $W/unshare.pid $W/frozen $W/saver_frozen $W/saver_nofreeze $W/slirp.sock $W/slirp.log $W/resolv.conf $W/input.log $W/input.err
 rm -rf $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/wifi.idleoff $W/exiting $W/exit.ack $W/sleep.cur $W/sleep.ev.* $W/lastinput $W/lasttouch $W/memfg.cur
 
 # legacy（3.0 内核，只有挂载命名空间）：容器进程不会随 init 一起消失，按“根目录和容器 init 相同”逐个杀；

@@ -20,6 +20,7 @@
 VB_TOP=${VD_TOP:-/mnt/base-us}
 VB_DIR=$VB_TOP/veradroid/backup
 VB_ST=$VB_TOP/veradroid/state
+VB_PROC=${VD_PROC:-/proc}
 VB_D8='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
 # BEGIN vd_backup_mode
 # 更新前备份的方式：环境变量 VD_UPDATE_BACKUP（离线更新 / 自动更新传进来）> settings.conf 的 UPDATE_BACKUP >
@@ -102,11 +103,25 @@ vb_items() {
     return 0
 }
 
+vb_lock_live() {
+    vbl_d=$1
+    vbl_p=$(cat "$vbl_d/pid" 2>/dev/null)
+    vb_live "$vbl_p" || return 1
+    if [ -f "$vbl_d/boot" ] && [ -r "$VB_PROC/sys/kernel/random/boot_id" ]; then
+        vbl_b=$(cat "$vbl_d/boot" 2>/dev/null)
+        vbl_cb=$(cat "$VB_PROC/sys/kernel/random/boot_id" 2>/dev/null)
+        [ -n "$vbl_b" ] && [ -n "$vbl_cb" ] && [ "$vbl_b" != "$vbl_cb" ] && return 1
+    fi
+    if [ -r "$VB_PROC/$vbl_p/cmdline" ]; then
+        tr '\000' ' ' < "$VB_PROC/$vbl_p/cmdline" 2>/dev/null | grep -qE 'bootstrap|VeraDroid|install|localupdate' || return 1
+    fi
+    return 0
+}
 # 有安装 / 离线更新正在进行（安装器拿着锁；老版本的安装器拿着根目录的锁；正在写 .partial）
 vb_busy() {
-    vb_live "$(cat "$VB_ST/install.lock/pid" 2>/dev/null)" && return 0
-    vb_live "$(cat "$VB_TOP/veradroid-install.lock/pid" 2>/dev/null)" && return 0   # root-legacy: 老版本安装器的锁
-    vb_live "$(cat /dev/shm/veradroid/localupdate.lock/pid 2>/dev/null)" && return 0
+    vb_lock_live "$VB_ST/install.lock" && return 0
+    vb_lock_live "$VB_TOP/veradroid-install.lock" && return 0   # root-legacy: 老版本安装器的锁
+    vb_lock_live /dev/shm/veradroid/localupdate.lock && return 0
     [ -f "$VB_DIR/user-backup.partial" ] && [ -n "$(find "$VB_DIR/user-backup.partial" -mmin -30 2>/dev/null)" ] && return 0
     return 1
 }

@@ -140,6 +140,10 @@ final class SysUpdate {
         return false;
     }
 
+    private static final class ServerErrorException extends Exception {
+        ServerErrorException(String msg) { super(msg); }
+    }
+
     private static String get(Context ctx, String url) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(15000); h.setReadTimeout(20000);
@@ -156,13 +160,15 @@ final class SysUpdate {
                 JSONObject j = null;
                 try { j = new JSONObject(raw); } catch (Throwable ignored) { }
                 String ec = j != null ? j.optString("code", "") : "";
-                String em = j != null ? j.optString("error", BindGate.OTA_REASON_TEXT) : BindGate.OTA_REASON_TEXT;
-                if ("ip_blocked".equals(ec)) throw new Exception(em);
-                if ("bind_required".equals(ec) || "token_invalid".equals(ec) || code == 401) {
+                String em = j != null ? j.optString("error", "") : "";
+                if (j != null && ("bind_required".equals(ec) || "token_invalid".equals(ec))) {
                     if (ctx != null) Token.clear(ctx);
-                    throw new BindGate.BindRequiredException(em);
+                    throw new BindGate.BindRequiredException(em.length() > 0 ? em : BindGate.OTA_REASON_TEXT);
                 }
-                throw new Exception(em);
+                if (j != null && ("ip_blocked".equals(ec) || em.length() > 0)) {
+                    throw new ServerErrorException(em.length() > 0 ? em : "当前网络访问受限，请稍后再试");
+                }
+                throw new Exception("HTTP " + code);
             }
             if (code >= 400) return null;
             return raw;
@@ -206,21 +212,25 @@ final class SysUpdate {
         try {
             String icJson = null, famJson = null;
             BindGate.BindRequiredException bindReq = null;
+            String serverErr = null;
             String ic = st("imageclass");
             if (ic.matches("[A-Za-z0-9_-]{1,32}")) {
                 String suffix = i.beta ? "-beta.json?t=" : ".json?t=";
                 try { icJson = get(ctx, appendAuth(base() + "/static/bootstrap-" + ic + suffix + System.currentTimeMillis() / 1000, ctx)); }
                 catch (BindGate.BindRequiredException be) { bindReq = be; }
+                catch (ServerErrorException se) { serverErr = se.getMessage(); }
                 catch (Throwable ignored) { }
             }
             try { famJson = get(ctx, metaUrl(ctx, i.line, i.beta)); }
             catch (BindGate.BindRequiredException be) { bindReq = be; }
+            catch (ServerErrorException se) { serverErr = se.getMessage(); }
             catch (Throwable ignored) { }
             String icVer = "", famVer = "";
             if (icJson != null) try { icVer = new JSONObject(icJson).optString("version", ""); } catch (Throwable ignored) { }
             if (famJson != null) try { famVer = new JSONObject(famJson).optString("version", ""); } catch (Throwable ignored) { }
             if (icJson == null && famJson == null) {
                 if (bindReq != null) { i.bindError = bindReq.getMessage(); return i; }
+                if (serverErr != null && serverErr.length() > 0) { i.error = serverErr; return i; }
                 i.error = "连不上更新服务器";
                 return i;
             }

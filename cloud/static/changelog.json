@@ -1,6 +1,19 @@
 [
   {
     "date": "2026-12-03",
+    "version": "1.96",
+    "k49_version": "2.04",
+    "legacy_version": "0.8.105",
+    "title": "PW6 1.96 / 其他机型 2.04 / 老机型 0.8.105：修复低空间卸载无法缩容、停机遗留文件影响快速启动、SysUpdate 401/403 处理及跨重启备份锁阻塞（VeraHome 1.93 / 182）",
+    "items": [
+      "修复低空间卸载先删 $VD/bin 导致 vdr_shrink_img 缺少 e2fsck/resize2fs 无法缩容的问题（提前暂存至 /tmp/vd-uninstall-tools 并按实际结果提示）。",
+      "修复 stop.sh 遗留 aot.pid/aot.out/fwd.port/wifi.dl 导致后续冷启动 --stale 快速路径失效的问题。",
+      "修复 SysUpdate 遇到非 JSON 401（如认证页 Wi-Fi）误清有效设备令牌且吞掉 403 明确报错的问题（VeraHome 1.93）。",
+      "修复 backup.sh 盲信跨重启残留 install.lock/pid 导致永久阻塞删除备份的问题（增加 boot_id 与进程名核验）。"
+    ]
+  },
+  {
+    "date": "2026-12-03",
     "version": "1.95",
     "k49_version": "2.03",
     "legacy_version": "0.8.104",

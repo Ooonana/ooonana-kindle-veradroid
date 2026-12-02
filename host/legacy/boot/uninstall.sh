@@ -18,16 +18,16 @@ echo "== $(date) uninstall"
 # 残留空间回收（boot/lib/reclaim.sh）：先读进内存，下面会删掉 $VD
 [ -f "$VD/boot/lib/reclaim.sh" ] && . "$VD/boot/lib/reclaim.sh"
 UN_F0=; type vdr_free_kb >/dev/null 2>&1 && UN_F0=$(vdr_free_kb)
-UN_FB=; UN_FB_TMP=
+UN_FB=; UN_FB_TMP=; UN_TOOLS_TMP=
 for _c in "$FBINK" "$(command -v fbink 2>/dev/null)" /var/local/kmc/bin/fbink /mnt/us/libkh/bin/fbink /mnt/us/koreader/fbink /mnt/base-us/veradroid/bin/fbink; do
     [ -n "$_c" ] && [ -x "$_c" ] && "$_c" -e >/dev/null 2>&1 && { UN_FB=$_c; break; }
 done
 case "$UN_FB" in "$VD"/*|/mnt/base-us/veradroid/*)
     if cp "$UN_FB" /tmp/vd-uninstall-fbink 2>/dev/null && chmod +x /tmp/vd-uninstall-fbink 2>/dev/null; then
         UN_FB=/tmp/vd-uninstall-fbink; UN_FB_TMP=$UN_FB
-        trap 'rm -f "$UN_FB_TMP"' EXIT
     fi ;;
 esac
+trap '[ -n "$UN_FB_TMP" ] && rm -f "$UN_FB_TMP"; [ -n "$UN_TOOLS_TMP" ] && rm -rf "$UN_TOOLS_TMP"' EXIT
 UN_FONT=
 for _f in /usr/java/lib/fonts/STHeitiMedium.ttf /usr/java/lib/fonts/STSongMedium.ttf /usr/java/lib/fonts/MYingHeiSMedium.ttf; do
     [ -f "$_f" ] && { UN_FONT=$_f; break; }
@@ -188,6 +188,16 @@ if [ "$PURGE" != 1 ] && [ -d "$SYS/data/media" ]; then
             need=$(du -sk "$SYS/data/media" 2>/dev/null | awk '{print $1}')
             free=$(df -k /mnt/base-us | awk 'NR==2{print $4}')
             if [ $(( ${need:-0} + 16384 )) -gt "${free:-0}" ] && ! mounts_under "$VD" 1; then
+                # 先把 e2fsck / resize2fs 拷到 /tmp，避免删掉 $VD/bin 后低空间保镜像时 vdr_shrink_img 找不到工具
+                if mkdir -p /tmp/vd-uninstall-tools 2>/dev/null; then
+                    UN_TOOLS_TMP=/tmp/vd-uninstall-tools
+                    for _ut in e2fsck resize2fs; do
+                        if [ -x "$VD/bin/$_ut" ]; then
+                            cp "$VD/bin/$_ut" "$UN_TOOLS_TMP/$_ut" 2>/dev/null && chmod +x "$UN_TOOLS_TMP/$_ut" 2>/dev/null
+                        fi
+                    done
+                    PATH="$UN_TOOLS_TMP:$PATH"; export PATH
+                fi
                 # 先清掉 $VD 里的程序/缓存文件腾出 /mnt/base-us 空间，避免 4G 老机型误触发保留 1.7G 镜像
                 rm -rf "$VD/bin" "$VD/apps" "$VD/webview-alt" "$VD/update" 2>/dev/null
                 sync 2>/dev/null || true
@@ -230,11 +240,17 @@ for _ul in $(img_loops 2>/dev/null); do
 done
 mounts_under "$SYS/rootfs" 1 && fail "$SYS/rootfs 下面还有挂载" "rootfs still has mounts"
 mounts_under "$VD" 1 && fail "$VD 下面有挂载" "veradroid still has mounts"
-# 空间不够拷书、镜像连书一起留下：趁 $VD/bin 里的 e2fsck / resize2fs 还在，把镜像缩到刚好放得下里面的东西（不是 2 GB 一直占着）
+LOWSPACE_SHRUNK=0
+# 空间不够拷书、镜像连书一起留下：用前面拷到 /tmp 的（或系统自带的）e2fsck / resize2fs 把镜像缩到刚好放得下里面的东西（不是 2 GB 一直占着）
 if [ "$LOWSPACE_KEEP_IMG" = 1 ] && type vdr_shrink_img >/dev/null 2>&1; then
     un_img_detach
-    if [ -z "$(un_attached)" ]; then vdr_shrink_img || t "uninstall: 系统盘镜像没能缩小，原样留着"; else t "uninstall: 系统盘镜像还被 loop 抓着，不缩小"; fi
+    if [ -z "$(un_attached)" ]; then
+        if vdr_shrink_img; then LOWSPACE_SHRUNK=1; else t "uninstall: 系统盘镜像没能缩小，原样留着"; fi
+    else
+        t "uninstall: 系统盘镜像还被 loop 抓着，不缩小"
+    fi
 fi
+[ -n "$UN_TOOLS_TMP" ] && rm -rf "$UN_TOOLS_TMP"
 un_clean
 if [ "$LOOPIMG" = 1 ] && [ "$LOWSPACE_KEEP_IMG" != 1 ]; then
     un_img_detach
@@ -342,7 +358,11 @@ if [ "$PURGE" = 1 ]; then
     exit 0
 fi
 if [ "$LOWSPACE_KEEP_IMG" = 1 ]; then
-    say "空间不够把书拷出来：系统已删除，书和账号还在 veradroid-sys.img 里（已缩到刚好放得下；重新安装会接着用）$UN_SP" "Uninstalled (low space: books kept in veradroid-sys.img)$UN_SPEN" 5
+    if [ "$LOWSPACE_SHRUNK" = 1 ]; then
+        say "空间不够把书拷出来：系统已删除，书和账号还在 veradroid-sys.img 里（已缩到刚好放得下；重新安装会接着用）$UN_SP" "Uninstalled (low space: books kept in veradroid-sys.img)$UN_SPEN" 5
+    else
+        say "空间不够把书拷出来：系统已删除，书和账号还在 veradroid-sys.img 里（镜像未能缩小，原样保留；重新安装会接着用）$UN_SP" "Uninstalled (low space: books kept in veradroid-sys.img, image not shrunk)$UN_SPEN" 5
+    fi
 elif [ "$UN_PIN" = 1 ]; then
     say "VeraDroid 已卸载，但还有东西被占用着没能删掉（空间没放出来）：请重启 Kindle，再把 veradroid 文件夹里的 VeraDroid-Reclaim.sh 拷进 documents 点一下（或直接重新安装，安装器会先清理）。书和账号都在。$UN_SP" "Uninstalled, but something is still in use: restart the Kindle, then run veradroid/VeraDroid-Reclaim.sh (or just reinstall).$UN_SPEN" 5
 else
