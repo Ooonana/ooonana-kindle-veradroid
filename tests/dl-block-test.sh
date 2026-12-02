@@ -107,7 +107,7 @@ VD_DIRECT=$H/m-ok; j=$(vd_meta "$H/main/static/junk.json" --max-time 5 || true);
 VD_DIRECT=; : > "$W/requests.log"; vd_meta "$MU" --max-time 5 >/dev/null || fail "meta without direct"
 grep -q '^/m-' "$W/requests.log" && fail "direct link used although switched off"
 
-# ---- 7. auto-update ----
+# ---- 7. auto-update（有 au_meta 的各机型）：元数据和安装器都先走镜像（vdm_start / au_meta / au_script；完整的行为测试在 dl-resilience-test.sh）----
 n=0
 for A in host/*/boot/lib/auto-update.sh; do
     grep -q '^au_meta() {' $A || continue; n=$((n + 1))
@@ -116,14 +116,17 @@ for A in host/*/boot/lib/auto-update.sh; do
     grep -q 'curl_do -fsSL --max-time 120 -o "$BS.part"' $A && fail "$A: installer still fetched from the main site only"
     LOG=$W/au.log; BASE=https://veradroid.wenjin.jp; unset VD_DIRECT
     eval "$(sed -n '/^case "$BASE" in https/p' $A)"; [ "$DIRECT" = https://dl.wenjin.jp ] || fail "$A: default direct link"
-    eval "$(awk '/^au_meta\(\)/,/^}/' $A)"; eval "$(awk '/^au_script\(\)/,/^}/' $A)"
-    DIRECT=$H/m-ok; j=$(au_meta "$MU") || fail "$A: au_meta"
-    case "$j" in *'"9.9"'*) ;; *) fail "$A: au_meta via direct: $j" ;; esac
+    BASE=$H/main; TMP=$W/tmp-au; VDM_WHAT=installer; VD_MIRROR=; VD_MIN_BPS=51200; VD_SEGS=1
+    eval "$(blk vd_mirrors $A)"; eval "$(awk '/^au_meta\(\)/,/^}/' $A)"; eval "$(awk '/^au_script\(\)/,/^}/' $A)"
+    rm -rf "$TMP"; mkdir -p "$TMP"; VD_MIRRORS="$H/m-ok "
+    j=$(au_meta "$MU") || fail "$A: au_meta"
+    case "$j" in *'"9.9"'*) ;; *) fail "$A: au_meta via the mirror: $j" ;; esac
     printf '#!/bin/sh\necho ok\n' > "$W/root/static/bs.sh"
     : > "$W/requests.log"; au_script "$H/main/static/bs.sh" "$W/bs" || fail "$A: au_script"
-    grep -q '^/main/' "$W/requests.log" && fail "$A: au_script used the main site although the direct link had it"
-    DIRECT=$H/m-404; au_script "$H/main/static/bs.sh" "$W/bs" || fail "$A: au_script fallback"
-    printf 'if then\n' > "$W/root/static/broken.sh"; DIRECT=$H/m-ok
+    grep -q '^/main/' "$W/requests.log" && fail "$A: au_script used the main site although the mirror had it"
+    VD_MIRRORS="$H/m-404 "; rm -rf "$TMP"; mkdir -p "$TMP"
+    au_script "$H/main/static/bs.sh" "$W/bs" || fail "$A: au_script fallback"
+    printf 'if then\n' > "$W/root/static/broken.sh"; VD_MIRRORS="$H/m-ok "
     ! au_script "$H/main/static/broken.sh" "$W/bs" 2>/dev/null || fail "$A: au_script accepted a broken script"
 done
 [ $n -gt 0 ] || fail "no auto-update.sh uses au_meta"

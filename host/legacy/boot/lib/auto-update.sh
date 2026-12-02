@@ -13,7 +13,7 @@ load_network_conf() {
         _k=${_k#export }
         while :; do case "$_k" in ' '*|'	'*) _k=${_k#?} ;; *) break ;; esac; done
         while :; do case "$_k" in *' '|*'	') _k=${_k%?} ;; *) break ;; esac; done
-        case "$_k" in VD_PROXY|VD_IP|VD_DNS|VD_DIRECT|BASE) ;; *) continue ;; esac
+        case "$_k" in VD_PROXY|VD_IP|VD_DNS|VD_DIRECT|VD_MIRROR|BASE) ;; *) continue ;; esac
         while :; do case "$_v" in ' '*|'	'*) _v=${_v#?} ;; *) break ;; esac; done
         while :; do case "$_v" in *' '|*'	') _v=${_v%?} ;; *) break ;; esac; done
         case "$_v" in \"*\") _v=${_v#\"}; _v=${_v%\"} ;; \'*\') _v=${_v#\'}; _v=${_v%\'} ;; esac
@@ -23,6 +23,7 @@ load_network_conf() {
             VD_IP)     VD_IP=$_v ;;
             VD_DNS)    VD_DNS=$_v ;;
             VD_DIRECT) VD_DIRECT=$_v ;;
+            VD_MIRROR) VD_MIRROR=$_v ;;
             BASE)      case "$_v" in http://*|https://*) BASE=$_v ;; esac ;;
         esac
     done < "$1"
@@ -36,23 +37,104 @@ curl_do() { curl $CURL_OPTS "$@"; }
 # 直链优先（站长 2026-11-19）：元数据和安装器先从直链拿（dl.wenjin.jp：同一台服务器，不经过 Cloudflare），拿不到 / 不像样再走主站。
 # dl.wenjin.jp 现在只放行下载路径，这两样回 404，于是退回主站（多一次很快的请求）；放行以后自动走直链。network.conf 里 VD_DIRECT= 关掉
 case "$BASE" in https://veradroid.wenjin.jp) DIRECT=${VD_DIRECT-https://dl.wenjin.jp} ;; *) DIRECT=${VD_DIRECT-} ;; esac
-au_meta() { # 主站地址 -> 元数据（stdout）
-    if [ -n "$DIRECT" ]; then
-        k=${1#*://}; k=${k#*/}
-        j=$(curl_do -fsSL --connect-timeout 6 --max-time 20 "${DIRECT%/}/$k" 2>/dev/null) \
-            && printf '%s' "$j" | grep -q '"version"' && printf '%s' "$j" | grep -q '"url"' && { printf '%s' "$j"; return 0; }
-    fi
-    curl_do -fsSL --max-time 20 "$1"
+# 镜像列表（/api/mirrors）+ 选源 + 失败切换 + 续传：和 bootstrap.sh 同一份代码（下面这一块，tests/dl-resilience-test.sh 逐个比对）。
+# VD_DIRECT= 关掉 = 不用镜像、只走主站；VD_DIRECT 写别的地址 = 把它排在服务器给的镜像前面。
+TMP=/dev/shm/veradroid-au.$$
+vlog() { echo "$(date) auto update: $*" >> "$LOG" 2>/dev/null; }
+vp_now() { date +%s; }
+# BEGIN vd_mirrors
+# ---- 镜像列表 + 选源 + 失败切换 + 续传（入口脚本 / 自动更新用的精简版；docs/download-speed.md）----
+# 这一块在 VeraDroid-Update.sh 和各机型的 auto-update.sh 里一字不差，vd_host … vd_pick 这几个函数又和 bootstrap.sh / bootstrap-legacy.sh 里的一字不差
+# （tests/dl-resilience-test.sh 逐个比对）：向服务器要镜像列表（/api/mirrors，5 秒超时，要不到用内置默认）、直链优先选源、坏镜像本次不再选。
+# 要用到：curl_do、vlog（写日志）、vp_now、$TMP（临时目录，装 dl.bad / dl.pick）、$BASE、$VDM_WHAT（日志里写的文件名）。
+VD_SEGS=1; VD_MIN_BPS=${VD_MIN_BPS:-51200}; case "$VD_MIN_BPS" in ''|*[!0-9]*) VD_MIN_BPS=51200 ;; esac
+VD_DEF_MIRRORS='"https://dl.wenjin.jp"'; VD_MIRRORS=
+vd_host() { v_h=${1#*://}; v_h=${v_h%%/*}; v_h=${v_h##*@}; printf '%s' "${v_h%%:*}"; }
+vd_bad() { vd_isbad "$1" || echo "$1" >> "$TMP/dl.bad" 2>/dev/null; rm -f "$TMP/dl.pick"; return 0; }
+vd_isbad() { grep -Fxq "$1" "$TMP/dl.bad" 2>/dev/null; }
+vd_mirrors_load() { # 元数据 json
+    l_j=$(curl_do -fsSL --connect-timeout 3 --max-time 5 "${BASE%/}/api/mirrors?t=$(vp_now)" 2>/dev/null) || l_j=
+    if printf '%s' "$l_j" | grep -q '"mirrors"'; then vlog "mirrors: list from the server"; vd_mirrors_from "$l_j"
+    else vlog "mirrors: no list from the server, using the metadata / built-in default"; vd_mirrors_from "$1"; fi
 }
-au_script() { # 主站地址 输出文件：完整下载、非空、语法检查通过才算（直链先，主站后）；日志记下用了哪个
-    if [ -n "$DIRECT" ]; then
-        k=${1#*://}; k=${k#*/}; rm -f "$2"
-        if curl_do -fsSL --connect-timeout 6 --max-time 120 -o "$2" "${DIRECT%/}/$k" 2>/dev/null && [ -s "$2" ] && sh -n "$2" 2>/dev/null; then
-            echo "$(date) auto update: installer from the direct link ${DIRECT%/}/$k" >> "$LOG"; return 0
+vd_mirrors_from() { # 元数据 json → VD_MIRRORS（空格分开）
+    m_pat='https'; case "$BASE" in http://*) m_pat='https\{0,1\}' ;; esac
+    VD_MIRRORS=$( { [ -z "${VD_MIRROR:-}" ] || printf '"%s",' "$VD_MIRROR"
+        if printf '%s' "$1" | grep -q '"mirrors"'; then printf '%s' "$1" | tr -d '\n' | sed -n 's/.*"mirrors": *\[\([^]]*\)\].*/\1/p'
+        else printf '%s' "$VD_DEF_MIRRORS"; fi; } | tr ',' '\n' \
+        | sed -n "s/^[ ]*\"\\($m_pat:\\/\\/[^\" ]*\\)\"[ ]*\$/\\1/p" | head -n 6 | tr '\n' ' ')
+    [ -z "$VD_MIRRORS" ] || vlog "mirrors: $VD_MIRRORS"
+    return 0
+}
+vd_cands() { # 主站地址 → 候选地址（每行一个：镜像按顺序在前，主站最后）
+    c_k=${1#*://}; c_k=${c_k#*/}; c_k=${c_k%%\?*}; c_n=${c_k##*/}
+    for c_m in $VD_MIRRORS; do
+        case "$c_m" in *'{name}'*) printf '%s\n' "$c_m" | sed "s|{name}|$c_n|" ;; *) printf '%s\n' "${c_m%/}/$c_k" ;; esac
+    done
+    printf '%s\n' "$1"
+}
+vd_pick() {
+    p_o=$1; p_best=; p_bs=-1; p_seg=1; p_why=
+    for p_u in $(vd_cands "$p_o"); do
+        vd_isbad "$(vd_host "$p_u")" && { vlog "probe: $(vd_host "$p_u") skipped (failed earlier in this install)"; continue; }
+        p_rc=0; p_w=$(curl_do -sL -o /dev/null -r 0-262143 --connect-timeout 8 --max-time 12 -w '%{http_code} %{size_download} %{time_total}' "$p_u" 2>/dev/null) || { p_rc=$?; p_w="000 0 0"; }
+        set -- $p_w
+        # 206 = 支持 Range；镜像必须支持（不然多半是错误页 / 跳转页），主站 200 也行（不分段）
+        case "$1" in 206) ;; 200) [ "$p_u" = "$p_o" ] || { vlog "probe: $(vd_host "$p_u") -> HTTP 200 (no Range) curl=$p_rc"; continue; } ;; *) vlog "probe: $p_u -> HTTP $1 curl=$p_rc"; continue ;; esac
+        p_sp=$(awk -v b="$2" -v t="$3" 'BEGIN { if (t > 0) printf "%d", b / t; else print 0 }')
+        vlog "probe: $p_u -> HTTP $1, $2 bytes, $p_sp B/s"
+        # 直链优先：镜像够快（或整个小文件都拿到了）就用它，后面的（主站）不测
+        if [ "$p_u" != "$p_o" ] && [ "$1" = 206 ] && { [ "$p_sp" -ge "$VD_MIN_BPS" ] || [ "$2" -lt 262144 ]; } 2>/dev/null; then
+            p_best=$p_u; p_bs=$p_sp; p_seg=$VD_SEGS; p_why="mirror first"; break
         fi
-    fi
-    rm -f "$2"
-    curl_do -fsSL --max-time 120 -o "$2" "$1" && [ -s "$2" ] && sh -n "$2" 2>>"$LOG"
+        if [ "$p_sp" -gt "$p_bs" ] 2>/dev/null; then p_best=$p_u; p_bs=$p_sp; p_seg=1; [ "$1" = 206 ] && p_seg=$VD_SEGS; p_why=fastest; fi
+    done
+    [ -n "$p_best" ] || { p_best=$p_o; p_seg=0; p_why="nothing answered"; rm -f "$TMP/dl.bad"; }   # 候选都试过了：清掉失败记录，下一轮重新来过   # 都测不通：分段数未知（0），交给真正的下载去报错
+    vlog "source: $p_best ($p_why, $p_bs B/s, $p_seg segments)"
+    # 记下选了哪个源（第几个候选），小文件（增量更新的部件）在 10 分钟内直接用它，不再一个个测
+    p_i=0; for p_u in $(vd_cands "$p_o"); do p_i=$((p_i + 1)); [ "$p_u" = "$p_best" ] && break; done
+    echo "$(vp_now) $p_i" > "$TMP/dl.pick" 2>/dev/null || true
+    echo "$p_best $p_seg"
+}
+vdm_sh_ok() { sh -n "$1" 2>/dev/null; }
+# vdm_get 主站地址 输出文件 [检查函数]：选源（vd_pick）后按“选中的 → 其余镜像 → 主站”的顺序下，每个源最多 2 次、接着已下好的部分续传（-C -）；
+# 完整、非空、检查通过才算成功；某个源失败就记一行 dlfail（域名 / curl 退出码 / 用时，没有路径和用户信息）并换下一个。全部失败时不留半截文件。
+vdm_get() {
+    g_u=$1; g_o=$2; g_ck=${3:-}; g_first=$(vd_pick "$g_u" | cut -d' ' -f1)
+    for g_c in $( { echo "$g_first"; vd_cands "$g_u"; } | awk '!s[$0]++'); do
+        g_a=0
+        while [ $g_a -lt 2 ]; do
+            g_a=$((g_a + 1)); g_t0=$(date +%s); g_rc=0
+            curl_do -fsSL --connect-timeout 10 --max-time 120 --speed-limit 1024 --speed-time 30 -C - -o "$g_o" "$g_c" 2>/dev/null || g_rc=$?
+            if [ "$g_rc" = 0 ] && [ -s "$g_o" ] && { [ -z "$g_ck" ] || "$g_ck" "$g_o"; }; then
+                [ "$g_c" = "$g_u" ] || vlog "$VDM_WHAT from the mirror $(vd_host "$g_c")"; return 0
+            fi
+            [ "$g_rc" != 0 ] || g_rc=22   # curl 说成功了但内容不对（不完整 / 不是脚本）：算失败，丢掉重来
+            vlog "dlfail mirror=$(vd_host "$g_c") curl=$g_rc elapsed=$(( $(date +%s) - g_t0 ))s ($VDM_WHAT)"
+            case "$g_rc" in 18|28|100|102|56|7|35|52|55) ;; *) rm -f "$g_o"; break ;; esac   # 断线 / 超时 / 连不上：留着已下的部分接着下；其余的从头来
+            sleep 2
+        done
+        vd_bad "$(vd_host "$g_c")"
+    done
+    rm -f "$g_o"; return 1
+}
+# END vd_mirrors
+vdm_start() { # 每轮检查开头调一次：清掉上一轮的“坏镜像”记录，向服务器要最新的镜像列表（5 秒超时，失败用内置默认）
+    rm -rf "$TMP"; mkdir -p "$TMP" 2>/dev/null || { TMP=/tmp/veradroid-au.$$; mkdir -p "$TMP"; }
+    if [ -z "$DIRECT" ]; then VD_MIRRORS=; return 0; fi
+    vd_mirrors_load ""
+    case "$DIRECT" in https://dl.wenjin.jp|https://dl.wenjin.jp/) ;; *) VD_MIRRORS="${DIRECT%/} $VD_MIRRORS" ;; esac
+}
+au_meta() { # 主站地址 -> 元数据（stdout）：镜像按顺序先试（要像元数据：有 "version" 和 "url"；dl.wenjin.jp 现在只放行下载路径，回 404 就换下一个），主站最后、原样返回
+    for am_c in $(vd_cands "$1"); do
+        if [ "$am_c" = "$1" ]; then curl_do -fsSL --max-time 20 "$am_c"; return $?; fi
+        am_j=$(curl_do -fsSL --connect-timeout 6 --max-time 20 "$am_c" 2>/dev/null) \
+            && printf '%s' "$am_j" | grep -q '"version"' && printf '%s' "$am_j" | grep -q '"url"' && { printf '%s' "$am_j"; return 0; }
+    done
+    return 1
+}
+au_script() { # 主站地址 输出文件：完整下载、非空、语法检查通过才算（vdm_get：选源、换镜像、续传；日志记下失败的镜像）
+    VDM_WHAT=installer; rm -f "$2"; vdm_get "$1" "$2" vdm_sh_ok
 }
 LOG=/mnt/base-us/veradroid/logs/autoupdate.log
 PID=/dev/shm/veradroid/autoupdate.pid
@@ -75,7 +157,7 @@ fi
 au_others && exit 0
 mkdir "$LOCK" 2>/dev/null || exit 0
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK" 2>/dev/null' EXIT
+trap 'rm -rf "$LOCK" "$TMP" 2>/dev/null' EXIT
 au_mine() { [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] || { trap - EXIT; exit 0; }; }
 echo $$ > "$PID"
 # au_kmod_mine：这台机器现在加载的那一套模块，"<uname -r>/<套件>=<编号>"（和 pack-legacy.sh 写的 kmod.sets 同一格式、同一算法：
@@ -125,6 +207,7 @@ au_channel() {
 sleep 120
 while :; do
     au_mine
+    vdm_start
     [ -f "$VD/autoupdate" ] && [ "$(cat "$VD/autoupdate")" = "0" ] && exit 0
     cur=$(cur_version)
     # Old installs may not have a version file at all. Treat them as 0 so

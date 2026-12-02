@@ -285,7 +285,12 @@ after_boot() {
     rm -f $SYS/sysfont.try       # 带着系统字体开机完成了（container.sh 的 sysfont_prepare）
     type lock_reset_check >/dev/null 2>&1 && lock_reset_check   # USB 上的锁屏密码重置文件（lock.sh）
     boot_data_check
+    type media_rw >/dev/null 2>&1 && media_rw       # 书 / 媒体目录（VeraDroid-Media）的可写层（media.sh；bind 风格，和 pw6 / k49 一样）
+    type media_verify >/dev/null 2>&1 && media_verify   # VeraDroid-Media 各目录的文件个数没少（media.sh）
     cut -d. -f1 /proc/uptime > $W/booted     # compile.sh：开机完成一分钟后才开始后台预编译（看门狗）
+    # 审计 r108 #12：这个版本开过机了。reclaim.sh 只在这之后一天才清更新留下的回退副本（rootfs.bak / host.bak）；
+    # 只在 boot-ok 不比 version 新时重写，所以它的时间就是“更新以后第一次成功开机”
+    if [ ! -f $VD/state/boot-ok ] || [ ! $VD/state/boot-ok -nt $SYS/version ]; then mkdir -p $VD/state 2>/dev/null; : > $VD/state/boot-ok 2>/dev/null; fi
     # 有些机型/模拟器上 epd 收不到 Android 首帧，splash_end 的 FULL 也可能落在 e-ink 尚未就绪时；
     # 开机完成后再强制一次整页 GC16，避免停在原生 Kindle/黑屏。
     epd_send FULL

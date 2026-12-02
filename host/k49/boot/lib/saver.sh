@@ -140,6 +140,34 @@ saver_cmd() {
     esac
 }
 
+# 屏保页的“删除”（feat/saver-delete-1130）：删 veradroid/screensaver/ 里的一张图（Android 看不到那个文件夹，只能宿主删）+ 它的转换缓存
+# （.vd-cache/vd-<名字>.png 和 .src）+ 给桌面看的临时副本（$X/saver/）和 .cached / .skipped 里的那一行。只删这一个名字：同名的
+# Android 里的 Screensaver/<名字>（sd-）和它的缓存是另一份，不碰。名字必须是普通屏保图片文件名（不含 /、不以 . 开头、扩展名在
+# SAVER_EXTS 里、不是 default.png），软链不删；没有这个文件算已经删好。从桌面经 wa 请求 saverdel 来（webadmin.sh），输出写给桌面看：ok=1 / error=...
+saver_delete() {
+    sdn_=$1
+    case "$sdn_" in ''|*/*|.*) echo "error=name"; return 0 ;; esac
+    [ "$(printf '%s' "$sdn_" | tr -d '\000-\037\177')" = "$sdn_" ] || { echo "error=name"; return 0; }
+    saver_is_img "$sdn_" || { echo "error=name"; return 0; }
+    case "$sdn_" in default.png|default.PNG) echo "error=name"; return 0 ;; esac
+    sdf_=$VD/screensaver/$sdn_
+    if [ -L "$sdf_" ]; then echo "error=name"; return 0; fi
+    if [ -e "$sdf_" ]; then
+        [ -f "$sdf_" ] || { echo "error=name"; return 0; }
+        rm -f "$sdf_" 2>/dev/null
+        if [ -e "$sdf_" ]; then t "screensaver: could not delete $sdf_"; echo "error=rm"; return 0; fi
+    fi
+    rm -f "$SAVER_CACHE/vd-$sdn_.png" "$SAVER_CACHE/vd-$sdn_.png.src" "$X/saver/$sdn_" 2>/dev/null
+    for sdl_ in .skipped .cached; do
+        [ -f "$X/saver/$sdl_" ] || continue
+        SDN=$sdn_ awk -F'\t' 'BEGIN { n = ENVIRON["SDN"] } $1 != n' "$X/saver/$sdl_" > "$X/saver/$sdl_.new" 2>/dev/null && cat "$X/saver/$sdl_.new" > "$X/saver/$sdl_" 2>/dev/null
+        rm -f "$X/saver/$sdl_.new" 2>/dev/null
+    done
+    t "screensaver: deleted veradroid/screensaver/$sdn_ (and its converted copy)"
+    echo "ok=1"
+    return 0
+}
+
 # Android 的 内部存储/Screensaver（/sdcard/Screensaver）：用户放屏保图片的另一个地方。开机就建好，里面放一份说明
 # （和 veradroid/screensaver/ 的那份对应）。以前要等桌面第一次打开屏保页才由桌面自己建，是桌面 uid 的 0700
 # （测试机上：10012 drwx------），传书网页以外的应用、文件管理进不去。现在和 Books / Download 一样：属主 media_rw（1023，

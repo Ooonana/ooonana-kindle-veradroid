@@ -75,6 +75,7 @@ public class ReaderActivity extends Activity {
     /** 点按翻页：0 左边四分之一上一页（Kindle）、1 全屏下一页、2 三栏（左上一页 / 中间菜单 / 右下一页） */
     static final String[] TAP_L = { "左边上一页", "全屏下一页", "三栏" };
     private boolean minimal;
+    private int provSavedPage = -1, provSavedTotal = 0;
     /** 方块风格（主页设置里选的界面风格）：点屏幕中间出上下两条工具栏，下面六个按钮各开一张设置单。 */
     private boolean blk;
     private View blkTop, blkBottom, openCard, footView;
@@ -183,8 +184,11 @@ public class ReaderActivity extends Activity {
         foot.setPadding(dp(marginDp), 0, dp(marginDp), dp(6));
         footLeft = Ui.text(this, "", 12, false);
         footLeft.setSingleLine(true);
+        footLeft.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        footLeft.setPadding(0, 0, dp(8), 0);
         foot.addView(footLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         pageOverlay = Ui.text(this, "", 12, false);
+        pageOverlay.setSingleLine(true);
         foot.addView(pageOverlay);
         holder.addView(foot, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         footView = foot;
@@ -491,16 +495,73 @@ public class ReaderActivity extends Activity {
         pdfView.setVisibility(View.GONE);
         setPageText(styled(c.text, start, end), c.text, start, end);
         if (bookTitle.length() > 0) title.setText(bookTitle);
+        provSavedPage = savedPage;
+        provSavedTotal = savedTotal;
+        if (footView != null) footView.setVisibility(minimal ? View.INVISIBLE : View.VISIBLE);
         if (savedPage >= 0 && savedTotal > 0) {
             int pg = Math.min(savedPage, savedTotal - 1);
             String right = (pg + 1) + " / " + savedTotal + " · " + Math.min(100, (pg + 1) * 100 / savedTotal) + "%";
             footLeft.setText(left);
-            pageOverlay.setText(right);
+            pageOverlay.setText(footRightText(right));
             pageInfo.setText(right);
             firstShown = true;
         } else {
+            paintProvProgress(0);
             // 页码还不知道（第一次打开、或者改过字号）：分页多半很快就完，稍等一下让页码和字一起出来；等不到就先出字
             ui.postDelayed(new Runnable() { @Override public void run() { firstShown = true; content.invalidate(); } }, 300);
+        }
+    }
+
+    /** 页脚右侧附加当前时间与电量 %（只读粘性广播 / 宿主状态，零额外唤醒）。 */
+    private String footRightText(String progress) {
+        String st = footStatus();
+        if (st.length() == 0) return progress;
+        return progress.length() == 0 ? st : progress + "  ·  " + st;
+    }
+
+    private String footStatus() {
+        int pct = -1;
+        boolean charging = false;
+        try {
+            Intent bi = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bi != null) {
+                int lv = bi.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                int sc = bi.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                if (lv >= 0 && sc > 0) pct = Math.min(100, lv * 100 / sc);
+                int s = bi.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+                charging = (s == android.os.BatteryManager.BATTERY_STATUS_CHARGING || s == android.os.BatteryManager.BATTERY_STATUS_FULL);
+            }
+        } catch (Throwable ignored) { }
+        if (pct < 0) {
+            try {
+                java.util.Map<String, String> hst = HostLink.status(this);
+                int hp = HostLink.num(hst, "battery", -1);
+                if (hp >= 0 && hp <= 100) pct = hp;
+                if ("1".equals(hst.get("charging"))) charging = true;
+            } catch (Throwable ignored) { }
+        }
+        String clk = Ui.clock(this);
+        if (pct < 0) return clk;
+        String bat = pct + "%" + (charging ? "+" : "");
+        return clk.length() > 0 ? clk + " · " + bat : bat;
+    }
+
+    /** 整本尚未分完页时的页脚显示：保留估算页码或“分页中…”，不再在翻页后把底栏清空导致消失。 */
+    private void paintProvProgress(int delta) {
+        if (footView != null) footView.setVisibility(minimal ? View.INVISIBLE : View.VISIBLE);
+        String chTitle = (provChapter != null && provChapter.title != null) ? provChapter.title.trim() : "";
+        if (provSavedTotal > 0 && provSavedPage >= 0) {
+            if (delta != 0) provSavedPage = Math.max(0, Math.min(provSavedTotal - 1, provSavedPage + delta));
+            int pct = Math.min(100, (provSavedPage + 1) * 100 / provSavedTotal);
+            String right = (provSavedPage + 1) + " / " + provSavedTotal + " · " + pct + "%";
+            String left = chTitle.length() > 0 ? chTitle : "分页中…";
+            if (footLeft != null) footLeft.setText(left);
+            if (pageOverlay != null) pageOverlay.setText(footRightText(right));
+            if (pageInfo != null) pageInfo.setText(right);
+        } else {
+            if (footLeft != null) footLeft.setText(chTitle);
+            if (pageOverlay != null) pageOverlay.setText(footRightText("分页中…"));
+            if (pageInfo != null) pageInfo.setText("分页中…");
         }
     }
 
@@ -709,7 +770,7 @@ public class ReaderActivity extends Activity {
             provStart = start; provEnd = pageEnd(provChapter.text, start, g);
             noteReadTurn(1);
             setPageText(styled(provChapter.text, provStart, provEnd), provChapter.text, provStart, provEnd);
-            footLeft.setText(""); pageOverlay.setText(""); pageInfo.setText("");
+            paintProvProgress(1);
             savePage();
         } else if (page < pages.size() - 1) { page++; noteReadTurn(1); showText(); }
     }
@@ -809,8 +870,10 @@ public class ReaderActivity extends Activity {
                 if (mins >= 1 && mins < 600) left += "，约 " + mins + " 分钟";
             }
         }
+        if (footView != null) footView.setVisibility(minimal ? View.INVISIBLE : View.VISIBLE);
         if (!left.equals(String.valueOf(footLeft.getText()))) footLeft.setText(left);
-        if (!right.equals(String.valueOf(pageOverlay.getText()))) pageOverlay.setText(right);
+        String footRight = footRightText(right);
+        if (!footRight.equals(String.valueOf(pageOverlay.getText()))) pageOverlay.setText(footRight);
         if (!right.equals(String.valueOf(pageInfo.getText()))) pageInfo.setText(right);
         if (chromeVisible) paintBookmark();
     }
@@ -1592,7 +1655,7 @@ public class ReaderActivity extends Activity {
         applyStyle();
         content.setVisibility(View.VISIBLE);
         setPageText(styled(c.text, start, end), c.text, start, end);
-        footLeft.setText(""); pageOverlay.setText(""); pageInfo.setText("");
+        paintProvProgress(0);
         paintBookmark();
         savePage();
     }
@@ -1827,6 +1890,10 @@ public class ReaderActivity extends Activity {
         resumedNow = true;
         Stats.sampleBattery(this);
         if (framed) { StatusBarService.setSuppressed(false); StatusBarService.refresh(this); }
+        if (!minimal && footView != null) {
+            if ((isPdf ? pdfPages : pages.size()) > 0) paintProgress();
+            else if (provSavedTotal > 0 || provChapter != null) paintProvProgress(0);
+        }
     }
 
     @Override protected void onPause() {
@@ -2162,9 +2229,8 @@ public class ReaderActivity extends Activity {
                 provStart = start;
                 provEnd = start < provChapter.text.length() ? pageEnd(provChapter.text, start, g) : provChapter.text.length();
                 setPageText(styled(provChapter.text, provStart, provEnd), provChapter.text, provStart, provEnd);
-                if (footLeft != null) footLeft.setText("");
-                if (pageOverlay != null) pageOverlay.setText("");
-                if (pageInfo != null) pageInfo.setText("");
+                provSavedPage = -1; provSavedTotal = 0;
+                paintProvProgress(0);
             }
             List<Chapter> src = !chapters.isEmpty() ? chapters : preChapters;
             if (src != null && !src.isEmpty()) {
@@ -2184,7 +2250,6 @@ public class ReaderActivity extends Activity {
         pages.clear(); chapterStart.clear();
         applyStyle();
         showFirst(c, chapter, start, end, -1, 0, "");
-        footLeft.setText(""); pageOverlay.setText(""); pageInfo.setText("");
         startRepaginate(chs, g);
     }
 

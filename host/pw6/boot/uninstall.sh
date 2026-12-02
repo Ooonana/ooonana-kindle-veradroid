@@ -126,6 +126,8 @@ rm -rf /mnt/base-us/veradroid-autoupdate.lock /mnt/base-us/veradroid-install.loc
 # 删程序时 logs / backup 留着（卸载日志、安装前备份、卸载时拷出来的书），state 里只留书库清单这类以后还有用的记录：
 # 锁、半截安装标记、安装器临时目录、系统盘调整记录删掉。以前这些都在根目录，那边的老文件一起删。
 un_clean() {
+    # 放在 Kindle 空间里的书和媒体（VeraDroid-Media，用户自己开的）在程序目录之外，卸载一个字节都不动
+    [ -d /mnt/base-us/VeraDroid-Media ] && t "uninstall: /mnt/base-us/VeraDroid-Media 里的书和媒体文件原样保留（不删）"
     # 用户自己放的字体（veradroid/fonts = Android 的 内部存储/Fonts）和屏保图片不删：挪进 backup/user-files，重新安装时放回去
     if type vd_user_keep >/dev/null 2>&1; then t "uninstall: 用户的字体 / 屏保留在 veradroid/backup/user-files：$(vd_user_keep "$VD") 个文件"; fi
     vd_prog_rm "$VD"

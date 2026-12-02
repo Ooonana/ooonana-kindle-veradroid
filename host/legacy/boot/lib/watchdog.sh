@@ -453,6 +453,8 @@ watchdog() {
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || { type wa_adb_tick >/dev/null 2>&1 && wa_adb_tick; }
         # 系统盘快满了就自动扩（storage.sh）。冻结时不做。
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { type st_auto_tick >/dev/null 2>&1 && st_auto_tick; }
+        # 书 / 媒体目录放在 Kindle 空间时，vfat 掉线要把目录盖成只读空目录（media.sh）
+        [ -f $W/saver_frozen ] || [ -f $W/frozen ] || { type media_guard >/dev/null 2>&1 && media_guard; }
         # 桌面的备用通道（fix/input-display-1126，同 pw6 / k49）：ctl/cmd 没人读时，桌面把用户点的 回 Kindle / 重启 / 关机 / 诊断 写成它自己
         # 目录里的空文件（$X/home 只有桌面能写，ctl/ 它写不了），这里换成 ctl 里的同名请求，下面照常处理
         for hr_f in diag stop restart exit; do

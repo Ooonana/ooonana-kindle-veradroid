@@ -173,6 +173,14 @@ final class BlocksPanel {
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(Ui.rule(ctx, ruleH, Color.BLACK));
 
+        // 面板名称：独占一行显示在顶部，不和日期/电量挤在同一行被截断
+        if (panelName.length() > 0) {
+            TextView pn = Ui.text(ctx, panelName, 16, true);
+            pn.setSingleLine(true);
+            pn.setEllipsize(TextUtils.TruncateAt.END);
+            pn.setPadding(0, 0, 0, dp(4));
+            body.addView(pn, Blocks.match());
+        }
         // 顶上：大字时间，右边日期 / 电量，再右边一个收起的方块
         LinearLayout top = new LinearLayout(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -672,7 +680,6 @@ final class BlocksPanel {
         seen = guarded ? null : key;
         set(clock, Ui.clock(ctx));
         StringBuilder sb = new StringBuilder();
-        if (panelName.length() > 0) sb.append(panelName).append("  ·  ");
         sb.append(new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()));
         if (st.get("battery") != null) {
             sb.append("  ·  电量 ").append(st.get("battery")).append("%");

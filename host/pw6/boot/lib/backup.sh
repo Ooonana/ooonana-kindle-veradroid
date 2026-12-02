@@ -6,7 +6,9 @@
 #   full  = 设置、阅读进度和书（书 300 MB 以内，以前的做法，默认）
 #   light = 只备份设置、阅读进度、笔记这些小文件（不备份书）
 #   off   = 不备份。书库清单（state/docs-manifest）照样记，装完第一次开机照样逐个核对；只是少了文件补不回来
-# 结果写在 veradroid/state/backup.last（stamp= mode= kind= result= file=），每份备份是哪种记在 state/backup-kinds。
+# 结果写在 veradroid/state/backup.last（stamp= mode= kind= result= file= fallback= timeout=），每份备份是哪种（full / light / partial）记在 state/backup-kinds。
+# full 有时间上限（vd_backup_cap，默认 60 秒；VD_BACKUP_CAP 或 settings.conf 的 UPDATE_BACKUP_CAP 可改，0 = 不限）：超时了安装器把这次改成 light
+# （kind=light，timeout=light），或只留放得下的那部分书（kind=partial，timeout=partial）；backups 列表里 light=1 / part=1 标明。
 #
 # 这里（宿主）做三件事，都只经管理请求（webadmin.sh 的 wa_do：只认 VeraHome 自己私有目录里的请求，别的应用冒充不了）：
 #   updatebackup full|light|off|?   改设置（settings.conf + state/update-backup 一份副本）
@@ -34,6 +36,17 @@ vd_backup_mode() {
     [ -n "$vbm" ] || vbm=$(head -c 16 "${VD_TOP:-/mnt/base-us}/veradroid/state/update-backup" 2>/dev/null || true)
     vbm=$(printf '%s' "$vbm" | tr -d ' \t\r\n')
     case "$vbm" in full|light|off) echo "$vbm" ;; *) echo full ;; esac
+}
+# 完整备份的时间上限（秒）：环境变量 VD_BACKUP_CAP > settings.conf 的 UPDATE_BACKUP_CAP > 60；0 = 不限；写得不对按 60。只管 full。
+vd_backup_cap() {
+    vbk=${VD_BACKUP_CAP:-}
+    vbc=${SYS:-/mnt/base-us/system/veradroid}/settings.conf
+    if [ -z "$vbk" ] && [ -f "$vbc" ]; then
+        vbk=$(sed -n 's/^UPDATE_BACKUP_CAP=//p' "$vbc" 2>/dev/null | tail -1 || true)
+    fi
+    vbk=$(printf '%s' "$vbk" | tr -d ' \t\r\n')
+    case "$vbk" in ''|*[!0-9]*|??????*) vbk=60 ;; esac
+    echo "$vbk" | sed 's/^0*\(.\)/\1/'
 }
 # END vd_backup_mode
 
@@ -138,7 +151,7 @@ vb_info() {
     if vb_pending; then echo pending=1; else echo pending=0; fi
     echo "free_kb=$(df -Pk "$VB_TOP" 2>/dev/null | awk 'NR==2{print $4 + 0}')"
     if [ -f "$VB_ST/backup.last" ]; then
-        for vi_k in stamp mode kind result; do echo "last.$vi_k=$(sed -n "s/^$vi_k=//p" "$VB_ST/backup.last" | tail -1 | tr -cd 'A-Za-z0-9._-')"; done
+        for vi_k in stamp mode kind result timeout; do echo "last.$vi_k=$(sed -n "s/^$vi_k=//p" "$VB_ST/backup.last" | tail -1 | tr -cd 'A-Za-z0-9._-')"; done
     fi
     vb_items | {
         vi_i=0; vi_tot=0
@@ -148,6 +161,7 @@ vb_info() {
             echo "i.$vi_i.where=$vi_w"; echo "i.$vi_i.name=$vi_n"; echo "i.$vi_i.kind=$(vb_kind "$vi_n")"
             echo "i.$vi_i.kb=$vi_kb"; echo "i.$vi_i.time=$(vb_time "$vi_n" "$vi_p")"
             echo "i.$vi_i.light=$(grep -qxF "$vi_n light" "$VB_ST/backup-kinds" 2>/dev/null && echo 1 || echo 0)"
+            echo "i.$vi_i.part=$(grep -qxF "$vi_n partial" "$VB_ST/backup-kinds" 2>/dev/null && echo 1 || echo 0)"
             echo "i.$vi_i.lock=$(vb_lock "$vi_w" "$vi_n")"
         done
         echo "n=$vi_i"; echo "total_kb=$vi_tot"

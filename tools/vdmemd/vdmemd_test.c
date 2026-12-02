@@ -241,6 +241,7 @@ static void reset_vdmemd_state(const char *work_dir, const char *ctl_dir, const 
     g_freeze_enabled = 1;
     g_parasite_enabled = 1;
     g_last_parasite_kill_ms = 0;
+    g_parasite_key_count = 0;
     g_last_fadvise_ms = 0;
     g_last_compact_ms = 0;
     touch_ts_unmap();
@@ -455,12 +456,13 @@ int main(void)
     reset_vdmemd_state(work_dir, ctl_dir, proc_p);
     setup_mock_proc(proc_p, 500, 0, "init", -1000, "pid:[4026532222]");
     setup_mock_proc(proc_p, 3001, 10060, "com.tencent.weread.eink", 0, "pid:[4026532222]");
-    setup_mock_proc(proc_p, 3002, 10060, "com.tencent.weread.eink:push", 500, "pid:[4026532222]");
+    setup_mock_proc(proc_p, 3002, 10060, "com.tencent.weread.eink:push", 900, "pid:[4026532222]");
     setup_mock_proc(proc_p, 3003, 10060, "com.tencent.weread.eink:bugly", 900, "pid:[4026532222]");
     setup_mock_proc(proc_p, 3004, 10060, "com.tencent.weread.eink:beacon", 0, "pid:[4026532222]"); /* adj==0 forbidden */
     setup_mock_proc(proc_p, 3005, 10060, "com.tencent.weread.eink:seg", 900, "pid:[4026532222]");
     setup_mock_proc(proc_p, 3006, 10060, "com.tencent.weread.eink:player", 500, "pid:[4026532222]");
     setup_mock_proc(proc_p, 3007, 10001, "com.veradroid.home:push", 900, "pid:[4026532222]");
+    setup_mock_proc(proc_p, 3008, 10060, "com.tencent.weread.eink:channel", 200, "pid:[4026532222]"); /* adj 200 = visible / foreground service: a download may run here (audit r108 #8) */
 
     /* While com.tencent.weread.eink is foreground, its parasite subprocesses must NOT be killed */
     snprintf(path, sizeof(path), "%s/fg", ctl_dir);
@@ -493,6 +495,12 @@ int main(void)
     assert(count_sig(3005, SIGKILL) == 0);
     assert(count_sig(3006, SIGKILL) == 0);
     assert(count_sig(3007, SIGKILL) == 0);
+    assert(count_sig(3008, SIGKILL) == 0);
+    /* the same subprocess killed PARASITE_MAX_KILLS times is left alone from then on */
+    assert(parasite_kills_of("com.tencent.weread.eink:push") == 1);
+    parasite_note_kill("com.tencent.weread.eink:push");
+    assert(parasite_kills_of("com.tencent.weread.eink:push") >= PARASITE_MAX_KILLS);
+    assert(parasite_kills_of("com.dragon.read:ad") == 0);
 
     /* 8. 256MB (MemTotal < 400MB) single-task exclusive escort */
     char proc_256[256];
@@ -567,7 +575,8 @@ int main(void)
     setup_mock_thread(proc_sched, 5001, 5001, "example.reader", 0);
     setup_mock_thread(proc_sched, 5001, 5002, "RenderThread", 0);
     setup_mock_proc(proc_sched, 5003, 10081, "com.example.audio", 200, "pid:[4026532222]");
-    setup_mock_proc(proc_sched, 5004, 10082, "com.example.bgprev", 700, "pid:[4026532222]");
+    setup_mock_proc(proc_sched, 5004, 10082, "com.example.bgprev", 900, "pid:[4026532222]");
+    setup_mock_proc(proc_sched, 5009, 10084, "com.example.prevapp", 700, "pid:[4026532222]");
     setup_mock_proc(proc_sched, 5005, 10083, "com.example.bgcached", 900, "pid:[4026532222]");
     setup_mock_proc(proc_sched, 5006, 10001, "com.veradroid.home", 900, "pid:[4026532222]");
 
@@ -583,7 +592,9 @@ int main(void)
     /* Perceptible audio (adj=200) and whitelisted home (adj=900) are NOT demoted */
     assert(mock_find_tid(5003) == NULL);
     assert(mock_find_tid(5006) == NULL);
-    /* Background 3rd-party (adj=700 and adj=900) demoted to SCHED_IDLE + IOPRIO_CLASS_IDLE */
+    /* adj=700 (previous app / service B) is NOT demoted: system_server calls its binder threads synchronously (audit r108 #9A) */
+    assert(mock_find_tid(5009) == NULL);
+    /* Cached background 3rd-party (adj=900) demoted to SCHED_IDLE + IOPRIO_CLASS_IDLE */
     assert(mock_find_tid(5004) != NULL);
     assert(mock_find_tid(5004)->sched_policy == SCHED_IDLE);
     assert(mock_find_tid(5004)->ioprio == IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0));
@@ -757,6 +768,22 @@ int main(void)
     /* Subsequent ticks must NOT re-warm */
     vdmemd_tick(2000, 2, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
     assert(g_mock_willneed_count == 4);
+
+    /* audit r108 #9B: the state letter comes from /proc/<pid>/stat (comm may hold spaces and parentheses) */
+    {
+        char sp[256];
+        snprintf(sp, sizeof(sp), "%s/proc_state", base);
+        mkdir_p(sp);
+        g_proc_root = sp;
+        snprintf(path, sizeof(path), "%s/7001", sp);
+        mkdir_p(path);
+        snprintf(path, sizeof(path), "%s/7001/stat", sp);
+        write_str(path, "7001 (a (b) c) T 1 7001 0 0 -1\n");
+        assert(proc_state_char(7001) == 'T');
+        write_str(path, "7001 (reader) S 1 7001 0 0 -1\n");
+        assert(proc_state_char(7001) == 'S');
+        assert(proc_state_char(7002) == 0);
+    }
 
     /* Cleanup temp dir */
     char cmd[320];

@@ -159,11 +159,20 @@ final class Panel {
         builtConf = sig;
         wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
         btOk = BluetoothActivity.supported();
+        try { panelName = Store.prefs(c, "home").getString("panelname", ""); } catch (Throwable ignored) { }
 
         frame = new Frame();
         frame.setOrientation(LinearLayout.VERTICAL);
         root = frame;
         root.setBackgroundColor(Color.WHITE);
+
+        if (panelName.length() > 0) {
+            TextView pn = Ui.text(ctx, panelName, 16, true);
+            pn.setSingleLine(true);
+            pn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            pn.setPadding(dp(18), dp(8), dp(18), 0);
+            root.addView(pn);
+        }
 
         // 顶上一行：时间、日期 / 电量（第一屏）或“‹ 标题”（其余几页）；右边通知和收起
         LinearLayout top = new LinearLayout(ctx);
@@ -184,6 +193,7 @@ final class Panel {
         info = Ui.text(ctx, "", 14, false);
         info.setPadding(dp(12), 0, 0, 0);
         info.setSingleLine(true);
+        info.setEllipsize(android.text.TextUtils.TruncateAt.END);
         top.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bellBtn = Icons.bar(ctx, Icons.Kind.BELL, 26, new View.OnClickListener() {
             @Override public void onClick(View v) { show(P_NOTES); }
@@ -823,7 +833,7 @@ final class Panel {
             sb.append("  电量 ").append(st.get("battery")).append("%");
             if ("1".equals(st.get("charging"))) sb.append("（充电中）");
         }
-        set(info, (panelName.length() > 0 ? panelName + "  ·  " : "") + sb.toString());
+        set(info, sb.toString());
         int max = HostLink.num(st, "lightmax", 24);
         // Older hosts do not send these flags; treat missing as "present".
         vis(lightRow, HostLink.num(st, "haslight", 1) == 1);

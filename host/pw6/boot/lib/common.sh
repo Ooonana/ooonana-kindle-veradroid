@@ -8,6 +8,8 @@ SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系�
 [ -f "$VD/boot/lib/tidy.sh" ] && . "$VD/boot/lib/tidy.sh"
 # 更新前备份的设置和“已备份的数据”（列出 / 删除）：backup.sh
 [ -f "$VD/boot/lib/backup.sh" ] && . "$VD/boot/lib/backup.sh"
+# 书和媒体放在 Kindle 的大空间里（VeraDroid-Media，用户自己开关；docs/media-on-kindle.md）：media.sh
+[ -f "$VD/boot/lib/media.sh" ] && . "$VD/boot/lib/media.sh"
 # 有的机型（KT6，eink-emulator 实测）loop 节点只有 /dev/loop/N，没有 /dev/loopN，`mount -o loop` 找不到空闲设备。
 # 先试 mount -o loop，不行就自己挑一个空闲节点用 busybox losetup 绑定。
 LOOPOPT_BASE=rw,noatime
@@ -209,10 +211,10 @@ wifi_set() { # 0|1
     wd=$(wifi_dis wifi)
     if [ -n "$wd" ]; then
         wn=$(wifi_dis wan); [ "$1" = 1 ] && wv=0 || wv=1
-        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
+        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
         # 用户明确要开 Wi-Fi 而飞行模式开着：只有关掉飞行模式 Wi-Fi 才会真的开（蓝牙按 Kindle 自己的规则恢复）
-        [ "$1" = 1 ] && [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && lipc-set-prop -i com.lab126.cmd wirelessEnable 1
-    else lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
+        [ "$1" = 1 ] && [ "$(vd_timeout 5 lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 1
+    else vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
 }
 alive() { [ -f "$1" ] || return 1; _ap=$(cat "$1" 2>/dev/null); [ -n "$_ap" ] && kill -0 "$_ap" 2>/dev/null; }
 # 当前（子）shell 的唯一临时后缀（写入变量 $1）：BusyBox ash / POSIX sh 的子 shell 共享父 $$，

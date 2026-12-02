@@ -174,9 +174,11 @@ static int fby8_ok(void)
 {
     if (fby8map) return 1;
     if (!g_y8 || !fby8path[0]) return 0;
-    int fd = open(fby8path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    int fd = open(fby8path, O_RDWR | O_CREAT | O_CLOEXEC, 0660);
     if (fd < 0) return 0;
-    fchmod(fd, 0666);
+    /* audit r108 #10: only the system user (SurfaceFlinger / the HWC) writes the shared framebuffers. 0666 let any app truncate the file,
+       and the next read of the mapping killed us with SIGBUS. */
+    fchmod(fd, 0660); (void)!fchown(fd, 1000, 1000);
     struct stat sb;
     void *m = MAP_FAILED;
     size_t sz = (size_t)LW * LH;
@@ -2441,9 +2443,9 @@ static void verify_page(const uint8_t *shm)
 
 static int cmd_run(const char *shm, const char *fifo, const char *ctl)
 {
-    int sfd = open(shm, O_RDWR | O_CREAT, 0666);
+    int sfd = open(shm, O_RDWR | O_CREAT, 0660);
     if (sfd < 0) { perror("epd: open shm"); return 1; }
-    fchmod(sfd, 0666);
+    fchmod(sfd, 0660); (void)!fchown(sfd, 1000, 1000);   /* audit r108 #10, see fby8_ok */
     if (ftruncate(sfd, (off_t)LW * LH * 4 * 2) < 0) perror("epd: ftruncate shm");
     cur_y8 = malloc((size_t)W * H);
     prev_y8 = malloc((size_t)W * H);

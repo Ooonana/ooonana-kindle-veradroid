@@ -29,7 +29,7 @@ for h in pw6 k49; do
     grep -q 'kindle-frontlight.txt' host/$h/boot/lib/watchdog.sh || fail "$h diag has no frontlight file"
     awk '/^light_set\(\)/,/^}/' $C > $T/ls.sh
     rm -f $T/p/* $T/set.log; echo 1 > $T/p/flAuto; echo 10 > $T/p/flIntensity; echo 900 > $T/p/flRawIntensity
-    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 't() { echo "LOG $*"; }; status_write() { echo STATUS; }; . '$T'/ls.sh; light_set 5')
+    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 'vd_timeout() { shift; "$@"; }; t() { echo "LOG $*"; }; status_write() { echo STATUS; }; . '$T'/ls.sh; light_set 5')
     [ "$(cat $T/p/flAuto)" = 0 ] || fail "$h: auto brightness still on after a manual level"
     [ "$(cat $T/p/flIntensity)" = 5 ] || fail "$h: level not set"
     echo "$out" | grep -q 'auto brightness was on' || fail "$h: no log line for auto off"
@@ -37,17 +37,17 @@ for h in pw6 k49; do
     head -1 $T/set.log | grep -q '^flAuto=0$' || fail "$h: auto must be turned off before the level is set"
     # 自动本来就关着：不写 flAuto、不重写状态、不记日志
     rm -f $T/set.log; echo 0 > $T/p/flAuto
-    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 't() { echo "LOG $*"; }; status_write() { echo STATUS; }; . '$T'/ls.sh; light_set 7')
+    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 'vd_timeout() { shift; "$@"; }; t() { echo "LOG $*"; }; status_write() { echo STATUS; }; . '$T'/ls.sh; light_set 7')
     [ -z "$out" ] || fail "$h: unexpected output with auto off: $out"
     grep -q flAuto $T/set.log && fail "$h: flAuto written although it was off"
     # powerd 不理：记一行读回的值
     touch $T/p/stuck
-    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 't() { echo "LOG $*"; }; status_write() { :; }; . '$T'/ls.sh; light_set 20')
+    out=$(P=$T/p PATH=$T/bin:$PATH sh -c 'vd_timeout() { shift; "$@"; }; t() { echo "LOG $*"; }; status_write() { :; }; . '$T'/ls.sh; light_set 20')
     echo "$out" | grep -q "light 20: powerd reads back '7' (raw 900)" || fail "$h: read-back mismatch not logged: $out"
     rm -f $T/p/stuck
     # 没有 flAuto 属性的固件：照常设亮度
     rm -f $T/p/flAuto
-    P=$T/p PATH=$T/bin:$PATH sh -c 't() { :; }; status_write() { :; }; . '$T'/ls.sh; light_set 3'
+    P=$T/p PATH=$T/bin:$PATH sh -c 'vd_timeout() { shift; "$@"; }; t() { :; }; status_write() { :; }; . '$T'/ls.sh; light_set 3'
     [ "$(cat $T/p/flIntensity)" = 3 ] || fail "$h: level not set without flAuto"
 done
 echo "light-auto-test: OK"

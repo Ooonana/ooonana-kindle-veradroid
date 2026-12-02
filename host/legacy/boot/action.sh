@@ -23,7 +23,7 @@ if [ "$1" != poke ]; then
 fi
 [ -f $SYS/settings.conf ] && . $SYS/settings.conf
 # 给宿主的命令（FIFO，宿主没在听也不会卡住这个脚本）
-send() { _p=$(cat $W/cmd.pid 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 0; ( echo "$1" > $X/ctl/cmd ) & }   # 没人监听就不发，否则每个手势留下一个永远阻塞的进程
+send() { _p=$(cat $W/cmd.pid 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || return 0; _k=$(cat $W/cmd.tok 2>/dev/null); ( [ -n "$_k" ] && printf '\n%s %s\n' "$_k" "$1" || echo "$1" ) > $X/ctl/cmd & }   # 没人监听就不发，否则每个手势留下一个永远阻塞的进程。stop / restart 要带宿主的密钥（cmd.sh 的门，审计 r108 #3）；开头的换行把应用留在 FIFO 里的半行截断
 # ---- 手势提示（docs/gesture-hint.md）：宿主自己让显示桥画一个“方块”小牌子（图标 + 粗体中文 + 英文小字），Android 卡住也看得到 ----
 # GESTURE_HINT=all（默认：每个手势都提示）| stuck（只在 Android 没有响应时提示）| off
 # POS = 牌子贴着哪条边 / 哪个角（t b l r tl tr bl br，逻辑画面的方向，旋转由显示桥处理），由下面的分派设置

@@ -357,6 +357,7 @@ net_setup
 netd_hostnet_fix   # chroot：换上不会在 wlan0 断开时卡死的 netd（network.sh）
 boot_mark_setup
 type boot_heal_pre >/dev/null 2>&1 && boot_heal_pre   # 上一轮开机卡住：只清包管理缓存（bootwatch.sh）
+type media_prepare >/dev/null 2>&1 && media_prepare   # 用户在存储页点过“书和媒体放在 Kindle 空间”的开关：容器起来之前（Android 没在运行）搬文件，先拷贝核对、再删原件（media.sh）
 container_start || { exec >>/tmp/veradroid-stop.log 2>&1; sh $VD/boot/stop.sh >/dev/null 2>&1; vd_notice "VeraDroid：系统没能启动（容器起不来），已回到 Kindle" "VeraDroid: Android could not be started, back to Kindle"; exit 1; }
 bat_baseline       # 电量统计起点（energy.sh）
 net_start

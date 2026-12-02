@@ -148,6 +148,11 @@ vdr_pre_ext4() {
     return 0
 }
 # 装 VeraDroid 的目录（没有 loop 镜像的机型上它就是 Kindle 的分区）里：半截安装 / 回退留下的 *.failed.*；没装 VeraDroid 时整套系统部分
+# 更新以后新版本已经正常开机（boot-ok 比 version 新）并且那次开机是 VDR_BAK_MIN 分钟（默认一天）以前的事
+vdr_boot_proven() { # 系统目录
+    vdr_bo=$VDR_TOP/veradroid/state/boot-ok
+    [ -f "$vdr_bo" ] && [ -f "$1/version" ] && [ "$vdr_bo" -nt "$1/version" ] && [ -n "$(find "$vdr_bo" -mmin +${VDR_BAK_MIN:-1440} 2>/dev/null)" ]
+}
 vdr_sys_leftover() { # [full]
     vdr_s=$VDR_TOP/system/veradroid
     [ -d "$vdr_s" ] || return 0
@@ -163,17 +168,24 @@ vdr_sys_leftover() { # [full]
         # 没装：整套系统部分都没用了。有 host.bak.*（更新做到一半、可能要回退）的不动
         if [ -z "$vdr_hb" ] && ! vdr_android_up; then vdr_sys_parts "$vdr_s"; fi
     elif [ "${1:-}" = full ] && [ -f "$vdr_s/version" ] && ! vdr_android_up; then
-        # 更新以后留着的上一版（回退用的）：装完以后没人再自动回退，只占地方（PW6 上每次更新留下约 2 GB）
-        for vdr_e in "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.*; do
-            [ -e "$vdr_e" ] || continue
-            vdr_rm_tree "$vdr_e" || true
-        done
+        # 更新以后留着的上一版（回退用的）：装完以后没人再自动回退，只占地方（PW6 上每次更新留下约 2 GB）。
+        # 但它是新版本起不来时唯一的回退路径（安装器结束时就是这么告诉用户的）：新版本要先正常开机、又跑过一天（boot-ok，afterboot 写）才清
+        if vdr_boot_proven "$vdr_s"; then
+            for vdr_e in "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.*; do
+                [ -e "$vdr_e" ] || continue
+                vdr_log "the update booted fine more than a day ago: removing its fallback copy $vdr_e"
+                vdr_rm_tree "$vdr_e" || true
+            done
+        elif [ -n "$(ls -d "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.* 2>/dev/null)" ]; then
+            vdr_log "keeping the previous version (rootfs.bak / host.bak): the updated system has not booted successfully for a day yet"
+        fi
     fi
     return 0
 }
 # ---- 4. 零碎 ----
 vdr_pid_ours() { # pid：还活着、而且是安装器 / 自动更新 / VeraDroid 的进程
-    [ -n "$1" ] && kill -0 "$1" 2>/dev/null && tr '\000' ' ' < "$VDR_PROC/$1/cmdline" 2>/dev/null | grep -q -e bootstrap -e auto-update -e VeraDroid -e veradroid
+    # 进程还活着就一律当它是安装器：在线一行命令（curl | sh）的进程命令行只有 "sh"，认关键字会把正在装的临时目录当成没人要的删掉
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 vdr_attached() { grep -qs "veradroid-sys.img" "$VDR_SYSBLOCK"/loop*/loop/backing_file; }
 vdr_stray() {
@@ -272,6 +284,12 @@ vdr_img_leftover() {
     for vdr_fs in ext4 ext3; do
         if mount -t "$vdr_fs" -o loop,ro,noload "$VDR_TOP/veradroid-sys.img" "$vdr_mnt" 2>/dev/null || mount -t "$vdr_fs" -o loop,ro "$VDR_TOP/veradroid-sys.img" "$vdr_mnt" 2>/dev/null; then
             vdr_books=$(find "$vdr_mnt/data/media" -type f 2>/dev/null | wc -l | tr -d ' ')
+            # 没有书不等于没有用户的东西：用户装的应用（data/app）和应用的登录态（data/data 里不是系统自带的包）也算
+            if [ "$vdr_books" = 0 ]; then
+                vdr_ua=$(ls -A "$vdr_mnt/data/app" 2>/dev/null | wc -l | tr -d ' ')
+                vdr_ud=$(ls -A "$vdr_mnt/data/data" 2>/dev/null | grep -v -e '^android$' -e '^com\.android\.' -e '^com\.google\.' -e '^com\.veradroid\.' -e '^com\.qualcomm' -e '^com\.svox' | wc -l | tr -d ' ')
+                if [ "${vdr_ua:-0}" != 0 ] || [ "${vdr_ud:-0}" != 0 ]; then vdr_books=U; vdr_uapps="${vdr_ua:-0} apps, ${vdr_ud:-0} app data dirs"; fi
+            fi
             umount "$vdr_mnt" 2>/dev/null || umount -l "$vdr_mnt" 2>/dev/null || true
             break
         fi
@@ -283,6 +301,7 @@ vdr_img_leftover() {
     case "$vdr_books" in
         -1) vdr_log "could not open the system image to look inside: leaving it" ;;
         0)  vdr_log "VeraDroid is not installed and the system image holds no books: deleting it"; vdr_rm_tree "$VDR_TOP/veradroid-sys.img" || true ;;
+        U)  vdr_log "VeraDroid is not installed; the system image has no books but keeps your apps / logins (${vdr_uapps}): not deleted"; vdr_shrink_img || true ;;
         *)  vdr_log "VeraDroid is not installed; the system image keeps $vdr_books book files (not deleted)"; vdr_shrink_img || true ;;
     esac
     return 0

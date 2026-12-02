@@ -592,8 +592,12 @@ final class BlocksFiles {
             File[] fs = list(path);
             if (fs == null) break;
             for (File f : fs) {
-                if (f.getName().startsWith(".")) continue;
-                if (f.isDirectory()) out.add(folder(f.getName(), f.getAbsolutePath()));
+                String fn = f.getName();
+                if (fn.startsWith(".")) continue;
+                if (f.isDirectory()) {
+                    if (fn.toLowerCase(Locale.US).endsWith(".sdr")) continue;
+                    out.add(folder(fn, f.getAbsolutePath()));
+                }
             }
             for (File f : fs) {
                 if (f.getName().startsWith(".") || f.isDirectory()) continue;

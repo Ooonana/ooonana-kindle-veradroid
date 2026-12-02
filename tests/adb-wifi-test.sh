@@ -9,7 +9,7 @@ forbid() { grep -qE "$2" "$1" && { echo "FAIL $(basename "$1"): $3"; fail=1; } |
 
 for tree in pw6 k49; do
     H=$REPO/host/$tree/boot
-    need "$H/lib/webadmin.sh" 'adbstart\) \{ wa_adbstart "\$arg"' "$tree: adbstart verb"
+    need "$H/lib/webadmin.sh" 'adbstart\) \{ wa_with adb wa_adbstart "\$arg"' "$tree: adbstart verb"
     need "$H/lib/webadmin.sh" 'wa_adb_ipv6 \|\| \{ echo "adb.error=noipv6"' "$tree: refuses on kernels without IPv6"
     need "$H/lib/webadmin.sh" '\[ -n "\$\(wa_adb_validkeys\)" \] \|\| \{ echo "adb.error=nokey"' "$tree: never starts without a key"
     need "$H/lib/webadmin.sh" 'rm -f \$SYS/data/misc/adb/adb_keys \$W/adb.until' "$tree: keys removed from Android when switched off"

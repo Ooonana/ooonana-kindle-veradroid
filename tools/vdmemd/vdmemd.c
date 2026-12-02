@@ -40,7 +40,9 @@
 #define MAX_BOOSTED_TIDS    8
 #define PROC_BUF_SZ         4096
 #define FREEZE_MIN_ADJ      900    /* CACHED_APP_MIN_ADJ: never freeze perceptible/service apps */
-#define IDLE_SCHED_MIN_ADJ  700    /* PREVIOUS_APP_ADJ+: demote bg 3rd-party to SCHED_IDLE + IOPRIO_CLASS_IDLE */
+#define IDLE_SCHED_MIN_ADJ  900    /* CACHED_APP_MIN_ADJ: demote only cached bg 3rd-party to SCHED_IDLE + IOPRIO_CLASS_IDLE. 700-899 (previous app, service B) has binder threads system_server calls synchronously: starved by SCHED_IDLE they end in ANR / Watchdog (audit r108 #9) */
+#define PARASITE_MIN_ADJ    900    /* only cached subprocesses are hunted: visible / perceptible / foreground-service ones (adj 100-899) carry real work such as a download in a ":channel" process (audit r108 #8) */
+#define PARASITE_MAX_KILLS  2      /* the same subprocess killed this often came back each time (START_STICKY): stop, the respawn costs more than it saves */
 #define TOUCH_SPRINT_MS     600    /* 600ms zero-interference page-turn sprint window */
 #define COMPACT_IDLE_MS     5000   /* reading-idle gap before async compact_memory */
 #define COMPACT_COOLDOWN_MS 180000 /* at most once every 180s */
@@ -166,6 +168,48 @@ static int g_last_tick_frozen = 0;
 static const volatile uint64_t *g_touch_ts_map = NULL;
 static int64_t g_touch_ts_retry_ms = -10000;
 static int64_t g_last_parasite_kill_ms = 0;
+
+#define MAX_PARASITE_KEYS 48
+static struct { char key[MAX_PKG_LEN]; int kills; } g_parasite_kills[MAX_PARASITE_KEYS];
+static int g_parasite_key_count = 0;
+static int parasite_kills_of(const char *key)
+{
+    for (int i = 0; i < g_parasite_key_count; i++)
+        if (strcmp(g_parasite_kills[i].key, key) == 0)
+            return g_parasite_kills[i].kills;
+    return 0;
+}
+static void parasite_note_kill(const char *key)
+{
+    for (int i = 0; i < g_parasite_key_count; i++) {
+        if (strcmp(g_parasite_kills[i].key, key) == 0) {
+            g_parasite_kills[i].kills++;
+            return;
+        }
+    }
+    if (g_parasite_key_count >= MAX_PARASITE_KEYS)
+        return;
+    snprintf(g_parasite_kills[g_parasite_key_count].key, MAX_PKG_LEN, "%s", key);
+    g_parasite_kills[g_parasite_key_count].kills = 1;
+    g_parasite_key_count++;
+}
+
+/* State letter of /proc/<pid>/stat ('T' = stopped), 0 when it cannot be read */
+static char proc_state_char(pid_t pid)
+{
+    char path[128], buf[512];
+    snprintf(path, sizeof(path), "%s/%d/stat", g_proc_root, (int)pid);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return 0;
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    const char *rp = strrchr(buf, ')');
+    if (!rp || rp[1] != ' ')
+        return 0;
+    return rp[2];
+}
 static int64_t g_last_fadvise_ms = 0;
 static int64_t g_last_compact_ms = 0;
 static int g_emer_mb        = 0;   /* 0 = auto (40MB for <=640MB, 64MB for >640MB) */
@@ -1043,12 +1087,19 @@ static void vdmemd_tick(int64_t now, uint32_t gen, int total_mb,
                     continue;
                 e->last_adj = adj;
                 e->is_parasite = parasite;
+                /* signal-mode thaw (host: kill -CONT for the whole namespace) wakes what we froze: believe /proc, not our flag (audit r108 #9B) */
+                if (e->frozen) {
+                    char st = proc_state_char(pid);
+                    if (st && st != 'T' && st != 't')
+                        e->frozen = 0;
+                }
 
                 if (!parasite && fg_pkg[0] && strcmp(pkg, fg_pkg) == 0 && !is_system_or_vd_pkg(pkg))
                     fg_is_third_party = 1;
 
                 /* A. Parasite subprocess hunter (strict suffix match, adj > 0, survived >= 15s, never fg pkg) */
-                if (g_parasite_enabled && parasite && adj > 0 &&
+                if (g_parasite_enabled && parasite && adj >= PARASITE_MIN_ADJ &&
+                    parasite_kills_of(cmdline) < PARASITE_MAX_KILLS &&
                     !(fg_pkg[0] && strcmp(pkg, fg_pkg) == 0)) {
                     if (e->boosted || e->boosted_count > 0)
                         restore_proc_prio(e);
@@ -1065,6 +1116,7 @@ static void vdmemd_tick(int64_t now, uint32_t gen, int total_mb,
                         e->idle_demoted = 0;
                         e->kill_sent = 1;
                         g_last_parasite_kill_ms = now;
+                        parasite_note_kill(cmdline);
                     }
                     continue;
                 }

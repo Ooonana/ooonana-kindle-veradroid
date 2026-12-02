@@ -145,10 +145,24 @@ mkenv inst; sysleft; mkdir -p "$E/top/veradroid/boot"; : > "$E/top/veradroid/boo
 run auto
 [ -e "$S/rootfs/system" ] && [ -e "$S/rootfs.bak.1/system" ] || bad "installed (auto): rootfs / rootfs.bak must stay"
 [ -e "$S/rootfs.failed.1" ] && bad "installed (auto): rootfs.failed not removed"
+# audit r108 #12: the fallback copy of the previous version is the only way back when the new one does not boot. It goes only after the updated
+# system booted (state/boot-ok newer than the version file) and that was more than a day ago.
 run full
 [ -e "$S/rootfs/system" ] || bad "installed (full): the running system was deleted!"
-[ -e "$S/rootfs.bak.1" ] && bad "installed (full): the old rootfs.bak (leaked ~2 GB per update) was kept"
+[ -e "$S/rootfs.bak.1" ] || bad "installed (full): rootfs.bak removed although the updated system never booted successfully (no boot-ok)"
+grep -q 'keeping the previous version' "$E/out" || bad "installed (full): no log line about keeping the fallback copy"
+touch -t 202001010000 "$S/version"; touch "$E/top/veradroid/state/boot-ok"
+run full
+[ -e "$S/rootfs.bak.1" ] || bad "installed (full): rootfs.bak removed on the day of the first successful boot"
+touch -t 202001100000 "$E/top/veradroid/state/boot-ok"
+run full
+[ -e "$S/rootfs/system" ] || bad "installed (full): the running system was deleted!"
+[ -e "$S/rootfs.bak.1" ] && bad "installed (full): the old rootfs.bak (leaked ~2 GB per update) was kept after a proven boot"
+touch -t 202001200000 "$S/version"; mkdir -p "$S/rootfs.bak.2"
+run full
+[ -e "$S/rootfs.bak.2" ] || bad "installed (full): a boot-ok older than the version file (new update, not booted yet) must not release the fallback copy"
 mkenv inst-up; sysleft; mkdir -p "$E/top/veradroid/boot"; : > "$E/top/veradroid/boot/veradroid.sh"; echo 1.0 > "$S/version"; echo $$ > "$E/shm/pid"
+touch -t 202001010000 "$S/version"; touch -t 202001100000 "$E/top/veradroid/state/boot-ok"
 run full
 [ -e "$S/rootfs.bak.1" ] || bad "Android running: rootfs.bak removed"
 mkenv inc; sysleft; touch "$E/top/veradroid/state/install.incomplete"
@@ -175,7 +189,7 @@ done
 
 # 5. 零碎：活着的安装器的临时目录不删，半截镜像（没有 ext 魔数）删，有 ext 魔数的留，交换文件在用的留
 mkenv stray
-mkdir -p "$E/top/veradroid/state/install.$$/x" "$E/proc/$$"; printf 'sh\0bootstrap.sh\0' > "$E/proc/$$/cmdline"
+mkdir -p "$E/top/veradroid/state/install.$$/x" "$E/proc/$$"; printf 'sh\0' > "$E/proc/$$/cmdline"     # curl ... | sh: the command line says nothing (audit r108 #13)
 dd if=/dev/zero of="$E/top/veradroid-sys.img" bs=1024 count=4 2>/dev/null
 : > "$E/top/veradroid-swap"; : > "$E/top/vdswap.img"; echo "$E/top/vdswap.img file 1 0 -1" > "$E/proc/swaps"
 run auto
@@ -241,6 +255,8 @@ peek() { # 名字 书的个数 [installed]
     [ -n "${3:-}" ] && { mkdir -p "$E/top/veradroid/boot"; : > "$E/top/veradroid/boot/veradroid.sh"; }
     mkimg "$E/top/veradroid-sys.img" 524288 480000
     rm -rf "$E/imgtree"; mkdir -p "$E/imgtree/data/media/0"; n=0; while [ "$n" -lt "$2" ]; do echo b$n > "$E/imgtree/data/media/0/b$n.epub"; n=$((n + 1)); done
+    [ -n "${PEEK_APPS:-}" ] && mkdir -p "$E/imgtree/data/app/com.jd.app.reader-1" "$E/imgtree/data/data/com.tencent.weread.eink" "$E/imgtree/data/data/com.android.settings"
+    [ -n "${PEEK_SYSONLY:-}" ] && mkdir -p "$E/imgtree/data/data/com.android.settings" "$E/imgtree/data/data/com.veradroid.home" "$E/imgtree/data/data/android"
     cat > "$E/bin/mount" <<EOF2
 #!/bin/sh
 case " \$* " in *" ext4 "*) exit 32 ;; esac
@@ -271,9 +287,14 @@ grep -q 'losetup -d /dev/loop/7' "$E/calls" || bad "leftover: the loop device le
 [ -s "$E/sysblock/loop7/loop/backing_file" ] && bad "leftover: loop7 still holds the image after the check"
 [ "$(( $(wc -c < "$E/top/veradroid-sys.img") / 1048576 ))" -lt 2048 ] || bad "leftover: the image with books was not shrunk: $(cat "$E/out")"
 grep -q 'keeps 3 book files' "$E/out" || bad "leftover: no log line about the books"
-peek peek-empty 0
-[ -e "$E/top/veradroid-sys.img" ] && bad "leftover: an image without any book was kept (2 GB for nothing)"
+PEEK_SYSONLY=1 peek peek-empty 0
+[ -e "$E/top/veradroid-sys.img" ] && bad "leftover: an image without any book or user app was kept (2 GB for nothing)"
 grep -q 'losetup -d /dev/loop/7' "$E/calls" || bad "leftover (empty): loop device not detached"
+# audit r108 #2: no books, but the user's apps and their logins (data/app, data/data of a third-party package) are inside: shrink, never delete
+PEEK_APPS=1 peek peek-apps 0
+[ -f "$E/top/veradroid-sys.img" ] || bad "leftover: an image with the user's apps / logins but no books was deleted"
+grep -q 'no books but keeps your apps' "$E/out" || bad "leftover (apps): no log line explaining why the image was kept: $(cat "$E/out")"
+grep -q 'losetup -d /dev/loop/7' "$E/calls" || bad "leftover (apps): loop device not detached"
 peek peek-installed 2 installed
 [ -f "$E/top/veradroid-sys.img" ] && ! grep -q 'losetup' "$E/calls" || bad "leftover: touched the image of an installed VeraDroid"
 

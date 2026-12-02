@@ -411,37 +411,120 @@ int fallocate64(int fd, int mode, off64_t offset, off64_t len)
     }
     return rc;
 }
-
 /*
- * Optional async fsync (inspired by libeatmydata):
- * When /dev/kfb/fastio exists (host KFB_FASTIO=1), fsync/fdatasync/syncfs on valid fds return 0
- * immediately instead of stalling 10-80ms on slow eMMC + loop ext4 double-journal commits.
- * Host mounts with commit=60 and runs sync before sleep/stop/shutdown to preserve data safety.
- * Set VDSHIM_FASTIO_FLAG in tests to override the flag path without the 10s cache.
+ * Selective async fsync (inspired by libeatmydata).
+ * Mode file /dev/kfb/fastio (host KFB_FASTIO):
+ *   absent  (KFB_FASTIO=0) every fsync / fdatasync / syncfs is real.
+ *   "1"/empty (KFB_FASTIO=1, default, the compromise) fsync / fdatasync return 0 at once ONLY for files that are cheap to
+ *           lose (caches, temp, logs, dex/oat output, crash dumps; see vd_fsync_lowvalue). Databases (sqlite / leveldb
+ *           files, -journal / -wal / -shm), settings and package state (/data/system*, /data/misc, /data/app), shared_prefs
+ *           and everything not on the list keep the real fsync. syncfs() stays real. A path that cannot be resolved
+ *           is treated as important.
+ *   "2"     (KFB_FASTIO=2, old behaviour) everything is a no-op, the host syncs before sleep/stop/shutdown.
+ * The host mounts with commit=60 either way. VDSHIM_FASTIO_FLAG overrides the flag path (tests, no 10 s cache);
+ * VDSHIM_DATA_ROOT overrides "/data" for the root-relative rules (tests only).
  */
 static const char *g_fastio_flag_path = NULL;
+static const char *g_data_root = "/data";
+
+/* VDSHIM-POLICY-BEGIN (pure functions, extracted by tests/fsync-policy-test.sh) */
+static int vd_endswith(const char *s, size_t n, const char *suf)
+{
+    size_t m = strlen(suf);
+    return n >= m && memcmp(s + n - m, suf, m) == 0;
+}
+
+static int vd_startswith(const char *s, const char *pfx)
+{
+    return strncmp(s, pfx, strlen(pfx)) == 0;
+}
+
+/* 1 = the fsync may be skipped (cache / temp / log / regenerable file), 0 = keep it real.
+   path is a resolved absolute path (a trailing " (deleted)" is ignored); root is the Android data root ("/data").
+   Order: not-a-file -> data files -> app/system state -> known scratch locations -> default real. */
+static int vd_fsync_lowvalue(const char *path, const char *root)
+{
+    char p[512];
+    size_t n, k, rl;
+    const char *rel = NULL, *base;
+    if (!path || !path[0]) return 0;
+    if (path[0] != '/' || vd_startswith(path, "/memfd:") || vd_startswith(path, "/dev/") ||
+        vd_startswith(path, "/proc/") || vd_startswith(path, "/sys/")) return 1;   /* pipe, socket, anon inode, memfd */
+    n = strlen(path);
+    if (n > 10 && memcmp(path + n - 10, " (deleted)", 10) == 0) n -= 10;
+    k = n < sizeof(p) - 1 ? n : sizeof(p) - 1;
+    memcpy(p, path, k); p[k] = 0;
+    /* database style files: always real, wherever they live (sqlite, leveldb, realm) */
+    {
+        static const char *const sfx[] = { ".db", "-journal", "-wal", "-shm", ".sqlite", ".sqlite3", ".ldb", ".realm", ".bak", NULL };
+        for (int i = 0; sfx[i]; i++) if (vd_endswith(p, k, sfx[i])) return 0;
+        base = p + k;
+        while (base > p && base[-1] != '/') base--;
+        if (vd_startswith(base, "MANIFEST-") || strcmp(base, "CURRENT") == 0) return 0;
+        /* ".log" may be a leveldb / rocksdb write-ahead log: only plain log directories are skipped */
+        if (vd_endswith(p, k, ".log") && !strstr(p, "/log/") && !strstr(p, "/logs/")) return 0;
+    }
+    if (strstr(p, "/databases/") || strstr(p, "/shared_prefs/") || strstr(p, "/no_backup/") || strstr(p, "/app_webview/")) return 0;
+    rl = strlen(root);
+    if (strncmp(p, root, rl) == 0 && p[rl] == '/') rel = p + rl;
+    if (rel) {
+        static const char *const keep[] = { "/system/", "/system_ce/", "/system_de/", "/misc/", "/app/", "/property/",
+                                            "/backup/", "/app-private/", "/vendor/", NULL };
+        static const char *const low[] = { "/dalvik-cache/", "/local/tmp/", "/anr/", "/tombstones/", "/tmp/", "/log/",
+                                           "/system/dropbox/", "/misc/logd/", NULL };
+        for (int i = 0; low[i]; i++) if (vd_startswith(rel, low[i])) return 1;
+        for (int i = 0; keep[i]; i++) if (vd_startswith(rel, keep[i])) return 0;
+    } else if (vd_startswith(p, "/cache/") || vd_startswith(p, "/tmp/") || vd_startswith(p, "/mnt/shm/")) {
+        return 1;
+    }
+    /* scratch directories inside app private dirs and the emulated storage */
+    {
+        const char *c = rel ? rel : p;   /* below the data root only, so a root that itself lives in /tmp does not match */
+        if (strstr(c, "/cache/") || strstr(c, "/code_cache/") || strstr(c, "/tmp/") || strstr(c, "/temp/") ||
+            strstr(c, "/logs/") || strstr(c, "/log/")) return 1;
+    }
+    return 0;
+}
+/* VDSHIM-POLICY-END */
+
+#ifndef VDSHIM_POLICY_ONLY
+#define FASTIO_OFF 0
+#define FASTIO_SELECTIVE 1
+#define FASTIO_ALL 2
 
 __attribute__((constructor))
 static void vdshim_init(void)
 {
     const char *env = getenv("VDSHIM_FASTIO_FLAG");
     g_fastio_flag_path = (env && env[0]) ? env : NULL;
+    env = getenv("VDSHIM_DATA_ROOT");
+    if (env && env[0] == '/') g_data_root = env;
 }
 
-static int fastio_enabled(void)
+static int fastio_read_mode(const char *path)
 {
-    int saved = errno;
+    char c = 0;
+    int fd = (int)syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | 02000000 /* O_CLOEXEC */, 0);
+    if (fd < 0) return FASTIO_OFF;
+    if ((int)syscall(__NR_read, fd, &c, 1) < 0) c = 0;
+    syscall(__NR_close, fd);
+    return c == '2' ? FASTIO_ALL : FASTIO_SELECTIVE;
+}
+
+static int fastio_mode(void)
+{
+    int saved = errno, m;
     if (g_fastio_flag_path) {
-        int on = ((int)syscall(__NR_faccessat, AT_FDCWD, g_fastio_flag_path, F_OK, 0) == 0);
+        m = fastio_read_mode(g_fastio_flag_path);
         errno = saved;
-        return on;
+        return m;
     }
     static volatile long last_sec = -100;
     static volatile int cached = 0;
     struct timespec ts;
     long now = (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) ? (long)ts.tv_sec : 0;
     if (last_sec == -100 || now - last_sec >= 10 || now < last_sec) {
-        cached = ((int)syscall(__NR_faccessat, AT_FDCWD, "/dev/kfb/fastio", F_OK, 0) == 0);
+        cached = fastio_read_mode("/dev/kfb/fastio");
         last_sec = now;
     }
     errno = saved;
@@ -459,9 +542,28 @@ static int fastio_check_fd(int fd)
     return 0;
 }
 
+/* selective mode: 1 = skip (valid fd on a low-value file), 0 = do the real call; bad fds fall through to the real call
+   so it reports EBADF itself. A path that cannot be read counts as important. */
+static int fastio_skip_fd(int fd)
+{
+    char link[32], path[512];
+    int saved = errno, i = 0, v, r, skip = 0;
+    static const char pfx[] = "/proc/self/fd/";
+    if (fd < 0) return 0;
+    for (; pfx[i]; i++) link[i] = pfx[i];
+    { char d[12]; int nd = 0; v = fd; do { d[nd++] = (char)('0' + v % 10); v /= 10; } while (v); while (nd) link[i++] = d[--nd]; }
+    link[i] = 0;
+    r = (int)syscall(__NR_readlinkat, AT_FDCWD, link, path, sizeof(path) - 1);
+    if (r > 0) { path[r] = 0; skip = vd_fsync_lowvalue(path, g_data_root); }
+    errno = saved;
+    return skip;
+}
+
 int fsync(int fd)
 {
-    if (fastio_enabled()) return fastio_check_fd(fd);
+    int m = fastio_mode();
+    if (m == FASTIO_ALL) return fastio_check_fd(fd);
+    if (m == FASTIO_SELECTIVE && fastio_skip_fd(fd)) return fastio_check_fd(fd);
     static int (*real_fn)(int);
     if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
     if (real_fn) return real_fn(fd);
@@ -470,7 +572,9 @@ int fsync(int fd)
 
 int fdatasync(int fd)
 {
-    if (fastio_enabled()) return fastio_check_fd(fd);
+    int m = fastio_mode();
+    if (m == FASTIO_ALL) return fastio_check_fd(fd);
+    if (m == FASTIO_SELECTIVE && fastio_skip_fd(fd)) return fastio_check_fd(fd);
     static int (*real_fn)(int);
     if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");
     if (real_fn) return real_fn(fd);
@@ -479,7 +583,7 @@ int fdatasync(int fd)
 
 int syncfs(int fd)
 {
-    if (fastio_enabled()) return fastio_check_fd(fd);
+    if (fastio_mode() == FASTIO_ALL) return fastio_check_fd(fd);   /* selective mode: syncfs is rare and stays real */
     static int (*real_fn)(int);
     if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "syncfs");
     if (real_fn) return real_fn(fd);
@@ -490,3 +594,4 @@ int syncfs(int fd)
     return -1;
 #endif
 }
+#endif /* VDSHIM_POLICY_ONLY */

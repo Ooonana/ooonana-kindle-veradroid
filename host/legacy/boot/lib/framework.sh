@@ -96,7 +96,7 @@ fw_restore_running() {
         case "$now" in *" $s "*) continue ;; esac
         rm -f "/var/run/upstart/$s.restarts" "/var/local/upstart/$s.restarts" 2>/dev/null   # 我们起的，不算它崩溃重启
         echo $s >> $FWD/restored
-        start $s >/dev/null 2>&1 && n=$((n + 1))
+        vd_timeout 15 start $s >/dev/null 2>&1 && n=$((n + 1))
     done
     t "fw: $n dependent kindle services restarted"
 }
@@ -434,7 +434,8 @@ framework_start() {
         fw_restore_running
         fw_chroot_dedupe
     else
-        for s in $fw_svc; do start $s >/dev/null 2>&1; done
+        # 审计 r108 #6：upstart 的 start 在任务 pre-start 卡住时不返回，“返回 Kindle”不能无限等：每个最多 15 秒
+        for s in $fw_svc; do vd_timeout 15 start $s >/dev/null 2>&1; done
     fi
     sleep 1
     kindle_home

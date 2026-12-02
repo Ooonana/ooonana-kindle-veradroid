@@ -425,6 +425,10 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
   - 页面上用不了的图格子里写“用不了 + 原因”，点它弹出原因（HEIC：请先转成 JPG；坏图；太大 > 32 MB），不会被选上；放错文件夹（Kindle 盘的 `screensaver` / `linkss`、
     Android 里小写的 `screensaver`）时页面上写在哪、有几张。
 - 测试：`tests/saver-formats-test.sh`（宿主函数 + 假 fbink 轮换 10 次 + `saver list`；JVM 测 SaverFormat 的文件头、缩放、PNG 编码）。
+- 删图（feat/saver-delete-1130）：屏保页“删除图片…”（或长按一张）进入多选，确认框说明会连原文件一起删、不能恢复。Android 的 Screensaver 里的图桌面自己删；USB 的 `veradroid/screensaver/` 里的图由宿主删：
+  桌面发 wa 请求 `saverdel <文件名>`（不走 FIFO，别的应用写不了），宿主 `saver_delete` 删原图、`.vd-cache/vd-<名字>.png(.src)`、`/dev/kfb/saver/` 里的副本和 `.cached` / `.skipped` 里的那一行，回 `ok=1` / `error=…`。
+  同名的两份是两张图，各删各的（确认框会说另一份还在）；“Kindle 自带”不是文件，不能删；正在“只用一张”的那张被删了，`.vd-saver` 改成轮换（还有图）或 Kindle 自带，不留悬空引用（宿主 `saver_choice` 本来也会退回轮换）。
+  缩略图以前按 RGB_565 解码非 PNG，带透明的 webp / gif（Weibo 常把 webp 存成 .jpg）透明处变黑；现在统一 ARGB_8888 垫白底，有转好的灰度图就直接用它，解出来几乎全黑的显示“无法预览”。测试：`tests/saver-delete-test.sh`。
 
 ## 11. 单手模式、崩溃上传先问
 
@@ -497,6 +501,9 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
   `off`：不备份、屏幕上说“更新出问题时无法恢复”；书库清单照样记、第一次开机照样核对（少了只能记下来）。
   完整备份放不下（剩余要够备份 + 100 MB；新机型还要够安装本身）先退到 `light`、屏幕上说，再放不下才跳过。legacy 的 emulator-only 机型 `off` 按 `light` 做。
   结果写 `veradroid/state/backup.last`（stamp / mode / kind / result=ok|off|nospace|failed|empty / file），每份备份是哪种记在 `state/backup-kinds`。
+  full 有时间上限（`vd_backup_cap`，默认 60 秒；环境变量 `VD_BACKUP_CAP` 或 settings.conf 的 `UPDATE_BACKUP_CAP` 可改，0 = 不限；off / light 不受影响）：安装器的 `bk_pack` 开跑 1/6 上限时间后按速度估算，
+  做不完就截短清单重做（kind=partial：非书文件 + 放得下的书整本在备份里），中途变慢到点则杀掉 tar、删半截文件、改做轻量备份（kind=light）；`backup.last` 多一行 `timeout=partial|light`，
+  安装界面 / 日志写“备份超时，已改为轻量备份”，备份列表里 `i.N.light=1` / `i.N.part=1` 标明该次实际的方式。
   离线更新（localupdate.sh）把设置传给包里的安装器；老安装器不认 `off`，`light` / `off` 时至少传 `VD_BACKUP_MB=0`（不备份书）。
 - 管理请求：`backups`（列表）、`backupdel new|root <名字>` / `backupdel all`。只认安装器按固定格式起的名字（`user-backup-<时间>.tgz`、`cc.db.<时间>`、
   `documents-backup.tgz`、`documents-backup.restored-<时间>.tgz`、`media-keep/`），路径由宿主拼：`veradroid/backup/` 里的，或根目录里同名的

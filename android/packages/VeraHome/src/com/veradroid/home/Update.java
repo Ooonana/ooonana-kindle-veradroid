@@ -186,9 +186,16 @@ final class Update {
         return Build.MODEL;
     }
 
+    private static boolean isPlaceholderDeviceId(String s) {
+        if (s == null || s.length() < 6) return true;
+        // Factory-zeroed / degenerate Kindle serials (e.g. 002D0200000000, 00350000000000) collide across devices.
+        return s.endsWith("000000");
+    }
+
     static String deviceId(Context c) {
         // Prefer the host-persisted id in /mnt/base-us/veradroid/device-id.
         // It survives a factory reset of /data; Android ID does not.
+        String hostId = null;
         for (String path : new String[] { "/data/media/0/.veradroid/device-id", "/mnt/base-us/veradroid-device-id", "/mnt/us/veradroid-device-id", "/mnt/base-us/veradroid/device-id", "/mnt/us/veradroid/device-id" }) {
             try {
                 File f = new File(path);
@@ -198,9 +205,28 @@ final class Update {
                 try { s = r.readLine(); } finally { r.close(); }
                 if (s != null) {
                     s = s.trim();
-                    if (s.matches("[A-Za-z0-9_-]{6,64}")) return s;
+                    if (s.matches("[A-Za-z0-9_-]{6,64}")) { hostId = s; break; }
                 }
             } catch (Throwable ignored) { }
+        }
+        if (hostId != null) {
+            if (!isPlaceholderDeviceId(hostId)) return hostId;
+            // Host id is a degenerate zero-padded placeholder: if we already generated a unique fallback,
+            // keep using it; if the device is already bound with the legacy id, preserve that binding;
+            // otherwise (brand-new / unbound device) mint a persistent unique id so it never collides.
+            android.content.SharedPreferences p = Store.prefs(c, "home");
+            String fb = p.getString("device_id_fallback", "");
+            if (fb != null && fb.matches("[A-Za-z0-9_-]{6,64}")) return fb;
+            String tok = Token.get(c);
+            if (tok != null && tok.length() > 0) return hostId;
+            String aid = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (aid != null && aid.matches("[A-Za-z0-9_-]{12,64}") && !isPlaceholderDeviceId(aid)) {
+                fb = aid;
+            } else {
+                fb = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            }
+            p.edit().putString("device_id_fallback", fb).apply();
+            return fb;
         }
         String device = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID);
         if (device == null || device.length() < 6) device = "unknown-" + Build.SERIAL;

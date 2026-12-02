@@ -162,7 +162,12 @@ public class FilePickerActivity extends Activity {
                         return a.getName().compareToIgnoreCase(b.getName());
                     }
                 });
-                for (File f : fs0) if (!f.getName().startsWith(".") && (f.isDirectory() || allowed(f))) files.add(f);
+                for (File f : fs0) {
+                    String fn = f.getName();
+                    if (fn.startsWith(".")) continue;
+                    if (f.isDirectory() && fn.toLowerCase(java.util.Locale.US).endsWith(".sdr")) continue;
+                    if (f.isDirectory() || allowed(f)) files.add(f);
+                }
             }
             paged.toFirst();
             return;
@@ -178,6 +183,7 @@ public class FilePickerActivity extends Activity {
         });
         for (final File f : fs) {
             if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory() && f.getName().toLowerCase(java.util.Locale.US).endsWith(".sdr")) continue;
             if (!f.isDirectory() && !allowed(f)) continue;
             LinearLayout r = new LinearLayout(this);
             r.setOrientation(LinearLayout.VERTICAL);

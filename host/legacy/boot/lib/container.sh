@@ -55,11 +55,11 @@ display_prepare() {
     chmod 0644 $X/page 2>/dev/null || true
     : > $X/fb2
     chown 1000:1000 $X/fb2 2>/dev/null || true
-    chmod 0666 $X/fb2 2>/dev/null || true
+    chmod 0660 $X/fb2 2>/dev/null || true
     if y8_enabled; then
         : > $X/fb.y8
         chown 1000:1000 $X/fb.y8 2>/dev/null || true
-        chmod 0666 $X/fb.y8 2>/dev/null || true
+        chmod 0660 $X/fb.y8 2>/dev/null || true
     fi
     chmod 0644 $X/info $X/model $X/hwc.off $X/hz $X/hwc.dim $X/onepage $X/rgb565 $X/y8 $X/fastio 2>/dev/null || true
     kfb_home_chown
@@ -82,7 +82,7 @@ kfb_home_chown() {
 # 3.0 内核没有 memfd：区域是 /dev/vdshm 上已删除的文件（0600），掩码同样记在文件权限里。两种模式（命名空间 / chroot）都在
 # display_prepare 里、容器起来之前装。先写 .new 再 mv：镜像里的文件和回退用的旧镜像（rootfs.bak）可能是硬链接，不能原地改。
 vdshim_prepare() {
-    if [ "${KFB_FASTIO:-1}" = 1 ]; then touch $X/fastio; else rm -f $X/fastio; fi
+    case "${KFB_FASTIO:-1}" in 0) rm -f $X/fastio ;; 2) echo 2 > $X/fastio ;; *) echo 1 > $X/fastio ;; esac   # 1 = selective (databases keep real fsync), 2 = all no-op, 0 = off
     vs_dst=$R/system/lib/libvdshim.so
     [ -f "$VD/bin/libvdshim.so" ] && [ -f "$vs_dst" ] || return 0
     cmp -s "$VD/bin/libvdshim.so" "$vs_dst" && return 0
@@ -377,6 +377,7 @@ container_start() {
     appdata_owner_fix      # VeraHome 的数据目录属主要和 packages.list 一致，否则 installd 不让它有数据目录
     type saver_tree_fix >/dev/null 2>&1 && saver_tree_fix     # 屏保文件夹 / 转换缓存的主人（桌面 uid 变了、被 root 动过），saver.sh
     docs_snapshot         # 开机完成后 after_boot 拿它核对 Kindle 书库（docs_verify）
+    type media_snapshot >/dev/null 2>&1 && media_snapshot   # 同样记下 VeraDroid-Media 各目录的文件个数（media_verify）
     if [ -f $SYS/data/system/uiderrors.txt ]; then wc -l < $SYS/data/system/uiderrors.txt | tr -d ' ' > $W/uiderr.lines; else echo 0 > $W/uiderr.lines; fi
     if hostns; then
         # 先进 freezer 组再 fork（port of c1f3b033）：以前只 freezer_setup，内核有 cgroup freezer 时“冻结”的是一个空组、Android 在屏保里
@@ -466,6 +467,7 @@ run_in_ns() {
     mount --make-rprivate / 2>/dev/null
     # Kindle 书库的挂载点在根下（见 common.sh 的 KLIB_MP）：根马上要变只读，先建好
     [ -f $R/.demo ] || mkdir -p $R$KLIB_MP 2>/dev/null
+    [ -f $R/.demo ] || { type media_mkmp >/dev/null 2>&1 && media_mkmp; }   # 书和媒体放在 Kindle 空间：容器根下的挂载点（media.sh）
     mount --bind $R $R || exit 1                       # pivot_root 要求新根是挂载点
     DEMO=; [ -f $R/.demo ] && DEMO=1
     [ -z "$DEMO" ] && mount -o remount,ro,bind $R
@@ -586,6 +588,7 @@ run_in_ns() {
                 fi
             else echo "veradroid: KindleLibrary link not in place, Kindle library NOT bound into Android" >&2; fi
         fi
+        type media_mount >/dev/null 2>&1 && media_mount   # 用户开启的书 / 媒体目录（VeraDroid-Media）：vfat 在才绑，不在就盖一层只读空目录（media.sh）
         # Kindle 自带字体（宋体/黑体/Bookerly 等）只读绑进 Android，阅读器可以直接选，不复制、不打包
         mkdir -p $R/data/media/0/KindleFonts $R/data/media/0/Fonts
         [ -d /usr/java/lib/fonts ] && mount --bind /usr/java/lib/fonts $R/data/media/0/KindleFonts

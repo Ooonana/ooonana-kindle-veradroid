@@ -50,7 +50,7 @@ public class BackupActivity extends Activity {
 
     /** 设置页那一行的说明。 */
     static String desc() {
-        String s = "更新系统前先在 Kindle 上备份，更新出问题时自动找回。默认备份设置、阅读进度和 300 MB 以内的书。当前：" + MODE_L[mode()] + "。";
+        String s = "更新系统前先在 Kindle 上备份，更新出问题时自动找回。默认备份设置、阅读进度和 300 MB 以内的书；书多、备份超过 1 分钟时自动改为轻量备份，免得更新等太久。当前：" + MODE_L[mode()] + "。";
         if (off()) s += "\n注意：" + OFF_WARN;
         return s;
     }
@@ -160,7 +160,7 @@ public class BackupActivity extends Activity {
     }
 
     private static final class Item {
-        String where, name, kind, time, lock; int kb; boolean light;
+        String where, name, kind, time, lock; int kb; boolean light, part;
         boolean locked() { return lock != null && lock.length() > 0; }
     }
 
@@ -171,7 +171,7 @@ public class BackupActivity extends Activity {
             Item it = new Item();
             it.where = st.get("i." + i + ".where"); it.name = st.get("i." + i + ".name"); it.kind = st.get("i." + i + ".kind");
             it.time = st.get("i." + i + ".time"); it.lock = st.get("i." + i + ".lock");
-            it.kb = HostLink.num(st, "i." + i + ".kb", 0); it.light = "1".equals(st.get("i." + i + ".light"));
+            it.kb = HostLink.num(st, "i." + i + ".kb", 0); it.light = "1".equals(st.get("i." + i + ".light")); it.part = "1".equals(st.get("i." + i + ".part"));
             if (it.where == null || it.name == null) continue;
             l.add(it);
         }
@@ -184,8 +184,10 @@ public class BackupActivity extends Activity {
         return String.format(Locale.US, "%.2f GB", kb / (1024f * 1024f));
     }
 
-    static String kindLabel(String kind, boolean light) {
-        if ("user".equals(kind)) return light ? "更新前备份（设置和阅读进度）" : "更新前备份";
+    static String kindLabel(String kind, boolean light) { return kindLabel(kind, light, false); }
+
+    static String kindLabel(String kind, boolean light, boolean part) {
+        if ("user".equals(kind)) return light ? "更新前备份（设置和阅读进度）" : part ? "更新前备份（备份超时，只备份了一部分书）" : "更新前备份";
         if ("cc".equals(kind)) return "Kindle 书库索引";
         if ("docs".equals(kind)) return "旧版书库备份";
         if ("docsr".equals(kind)) return "旧版书库备份（已恢复过一次）";
@@ -194,7 +196,7 @@ public class BackupActivity extends Activity {
     }
 
     private static String what(Item it) {
-        if ("user".equals(it.kind)) return it.light ? "设置、阅读进度和笔记，不含书。" : "设置、阅读进度、笔记和一部分书。";
+        if ("user".equals(it.kind)) return it.light ? "设置、阅读进度和笔记，不含书。" : it.part ? "设置、阅读进度、笔记和一部分书（备份超过时间上限，后面的书没有备份）。" : "设置、阅读进度、笔记和一部分书。";
         if ("cc".equals(it.kind)) return "Kindle 自己的书库目录数据库，书库出问题时用。";
         if ("docs".equals(it.kind)) return "老版本做的书库备份，下次更新时会用它补回缺的书一次。";
         if ("docsr".equals(it.kind)) return "老版本做的书库备份，已经用来补过书。";
@@ -236,7 +238,7 @@ public class BackupActivity extends Activity {
             r.setPadding(0, dp(8), 0, dp(8));
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.addView(Ui.text(this, kindLabel(it.kind, it.light), 18, true));
+            col.addView(Ui.text(this, kindLabel(it.kind, it.light, it.part), 18, true));
             String sub = (it.time == null || it.time.length() == 0 ? "" : it.time + " · ") + size(it.kb);
             if ("root".equals(it.where)) sub += " · 在 Kindle 根目录（旧版位置）";
             col.addView(Ui.text(this, sub, 14, false));
@@ -269,11 +271,19 @@ public class BackupActivity extends Activity {
 
     private void pagesLater() { sv.scrollTo(0, 0); handler.postDelayed(new Runnable() { @Override public void run() { pages(); } }, 100); }
 
+    /** 备份超过时间上限（安装器 bk_pack）：改成了轻量备份，或只留了放得下的那部分书。 */
+    private String timeoutNote() {
+        String t = st.get("last.timeout");
+        if ("light".equals(t)) return "，备份超时，已改为轻量备份（只备份了设置和阅读进度）";
+        if ("partial".equals(t)) return "，备份超时，已改为轻量备份（只备份了一部分书）";
+        return "";
+    }
+
     private String lastLine() {
         String r = st.get("last.result"), s = st.get("last.stamp");
         if (r == null || r.length() == 0) return null;
         String when = s != null && s.matches("\\d{8}-\\d{6}") ? s.substring(0, 4) + "-" + s.substring(4, 6) + "-" + s.substring(6, 8) + " " + s.substring(9, 11) + ":" + s.substring(11, 13) + " " : "";
-        if (r.equals("ok")) return "上次更新（" + when.trim() + "）：已备份" + ("light".equals(st.get("last.kind")) && !"light".equals(st.get("last.mode")) ? "，空间不够只备份了设置和阅读进度" : "") + "。";
+        if (r.equals("ok")) return "上次更新（" + when.trim() + "）：已备份" + ("light".equals(st.get("last.kind")) && !"light".equals(st.get("last.mode")) && !"light".equals(st.get("last.timeout")) ? "，空间不够只备份了设置和阅读进度" : "") + timeoutNote() + "。";
         if (r.equals("off")) return "上次更新（" + when.trim() + "）：备份已关闭，没有备份。";
         if (r.equals("nospace")) return "上次更新（" + when.trim() + "）：空间不够，没有备份。";
         if (r.equals("failed")) return "上次更新（" + when.trim() + "）：备份失败，没有备份。";
@@ -281,7 +291,7 @@ public class BackupActivity extends Activity {
     }
 
     private void confirmOne(final Item it) {
-        String msg = kindLabel(it.kind, it.light) + (it.time == null || it.time.length() == 0 ? "" : "，" + it.time) + "，" + size(it.kb) + "。\n"
+        String msg = kindLabel(it.kind, it.light, it.part) + (it.time == null || it.time.length() == 0 ? "" : "，" + it.time) + "，" + size(it.kb) + "。\n"
             + what(it) + "\n\n删除后不能恢复。";
         new VeraDialog.Builder(this).title("删除这份备份？").message(msg).negative("取消", null)
             .positive("删除", new Runnable() { @Override public void run() { ask("backupdel", it.where + " " + it.name); } }).show();
@@ -292,7 +302,7 @@ public class BackupActivity extends Activity {
         int shown = 0, kept = 0;
         for (Item it : items) {
             if (it.locked()) { kept++; continue; }
-            if (shown++ < 8) sb.append("· ").append(kindLabel(it.kind, it.light)).append(it.time == null || it.time.length() == 0 ? "" : " " + it.time).append("，").append(size(it.kb)).append("\n");
+            if (shown++ < 8) sb.append("· ").append(kindLabel(it.kind, it.light, it.part)).append(it.time == null || it.time.length() == 0 ? "" : " " + it.time).append("，").append(size(it.kb)).append("\n");
         }
         if (shown > 8) sb.append("· 另外 ").append(shown - 8).append(" 份\n");
         if (kept > 0) sb.append("正在使用的 ").append(kept).append(" 份不删。\n");

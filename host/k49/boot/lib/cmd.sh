@@ -26,19 +26,20 @@ status_patch() {
     _sp=$$; [ -r /proc/self/stat ] && read -r _sp _ < /proc/self/stat 2>/dev/null || true
     sed "s/^$1=.*/$1=$2/" "$X/ctl/status" > "$X/ctl/status.tmp.$_sp" 2>/dev/null && mv -f "$X/ctl/status.tmp.$_sp" "$X/ctl/status"
 }
+# audit r108 #5: cmd_listen is one thread; a lipc call that hangs (powerd busy right after wake / long power press) used to stop every command for good, so each call is bounded (vd_timeout 5).
 light_set() {
     ls_p=com.lab126.powerd; ls_a=
-    if [ -z "${W:-}" -o ! -f "$W/fl.auto_off" ] && [ "$(lipc-get-prop $ls_p flAuto 2>/dev/null)" = 1 ]; then
-        lipc-set-prop -i $ls_p flAuto 0 2>/dev/null && ls_a=1 && t "light: auto brightness was on (powerd flAuto=1), turned it off for the manual level $1"
+    if [ -z "${W:-}" -o ! -f "$W/fl.auto_off" ] && [ "$(vd_timeout 5 lipc-get-prop $ls_p flAuto 2>/dev/null)" = 1 ]; then
+        vd_timeout 5 lipc-set-prop -i $ls_p flAuto 0 2>/dev/null && ls_a=1 && t "light: auto brightness was on (powerd flAuto=1), turned it off for the manual level $1"
     fi
     [ -n "${W:-}" ] && touch "$W/fl.auto_off" 2>/dev/null || true
-    if ! lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1; then
+    if ! vd_timeout 5 lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1; then
         usleep 80000
-        lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1 || t "light $1: lipc-set-prop flIntensity failed"
+        vd_timeout 5 lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1 || t "light $1: lipc-set-prop flIntensity failed"
     fi
-    ls_got=$(lipc-get-prop $ls_p flIntensity 2>/dev/null)
+    ls_got=$(vd_timeout 5 lipc-get-prop $ls_p flIntensity 2>/dev/null)
     if [ -n "$ls_got" ] && [ "$ls_got" != "$1" ]; then
-        ls_raw=$(lipc-get-prop $ls_p flRawIntensity 2>/dev/null)
+        ls_raw=$(vd_timeout 5 lipc-get-prop $ls_p flRawIntensity 2>/dev/null)
         t "light $1: powerd reads back '$ls_got' (raw ${ls_raw:-?})"
     fi
     type status_patch >/dev/null 2>&1 && status_patch light "${ls_got:-$1}"
@@ -401,10 +402,12 @@ cmd_listen() {
     trap 'exec 3>&- 3<&- 2>/dev/null; exit 0' TERM INT
     # The FIFO is 0666: any Android app can write to it. Commands with root-level effects (install / uninstall / fullupdate /
     # uninstallapp / diag-upload / feedback) only count when they carry this per-run secret, which only the wa request path
-    # (webadmin.sh: request file in VeraHome's private dir, owner-checked) knows. Not exported, never written to a file.
+    # (webadmin.sh: request file in VeraHome's private dir, owner-checked) knows. Not exported; the only copy on disk is $W/cmd.tok (0600, host side only).
     CMD_TOK=$(tr -d '-' < /proc/sys/kernel/random/uuid 2>/dev/null)
     [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
     [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=
+    # Host-side senders (action.sh gestures, test harness) read the secret from here. $W is not bound into the container, so no app sees it.
+    if [ -n "$CMD_TOK" ]; then ( umask 077; printf '%s\n' "$CMD_TOK" > $W/cmd.tok.$$ ) 2>/dev/null && mv -f $W/cmd.tok.$$ $W/cmd.tok 2>/dev/null; chmod 600 $W/cmd.tok 2>/dev/null; else rm -f $W/cmd.tok; fi
     while :; do
         if ! read -r c a <&3; then
             usleep 300000
@@ -416,8 +419,19 @@ cmd_listen() {
         fi
         trusted=0
         if [ -n "$CMD_TOK" ] && [ "$c" = "$CMD_TOK" ]; then trusted=1; c=${a%% *}; case "$a" in *" "*) a=${a#* } ;; *) a= ;; esac; fi
+        # media：只有 info（只读）谁都能问；set / cancel / dismiss 会改用户文件的位置，和上面一样只认 VeraHome 经 wa 发来的
+        case "$c" in media) case "$a" in info) ;; *) [ $trusted = 1 ] || { t "cmd: 'media $a' refused from the FIFO (only VeraHome through wa may change it)"; continue; } ;; esac ;; esac
         case "$c" in install|uninstall|fullupdate|uninstallapp|diag-upload|feedback)
             [ $trusted = 1 ] || { t "cmd: '$c' refused from the FIFO (writable by every app; only VeraHome through wa may send it)"; continue; } ;;
+        esac
+        # audit r108 #3: the verbs below disturb or destroy the user's data (offline shrink of the system disk, cleanup, wipe the per-app
+        # display settings, offline update, recompile, DNS): same secret as above. VeraHome sends them as wa "fifo" requests, the
+        # Kindle-side scripts (action.sh, test harness) read the secret from $W/cmd.tok (host-only, not visible in the container).
+        # Left open on purpose: exit / fg / status / light / warmth / poke ..., "storage info", and stop / restart: Android's own
+        # android_reboot (small-patches.py) writes those two into the FIFO and cannot carry the secret.
+        case "$c" in reclaim|appset|compile|dns|localupdate|storage)
+            _need=1; [ "$c" = storage ] && case "$a" in info|"info "*) _need=0 ;; esac
+            [ $trusted = 1 ] || [ $_need = 0 ] || { t "cmd: '$c' refused from the FIFO (writable by every app; needs the host secret)"; continue; } ;;
         esac
         case "$c" in
         exit)    do_exit ;;
@@ -484,9 +498,9 @@ cmd_listen() {
             cur=$(sed -n 's/^KFB_INVERT=//p' $X/settings 2>/dev/null); [ "$cur" = 1 ] && n=0 || n=1
             echo "KFB_INVERT=$n" > $X/ctl/settings.new; settings_apply ;;
         light)   numeric "$a" && light_set "$a" ;;
-        lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
-        warmth)  numeric "$a" && { lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
-        sleeptime) numeric "$a" && [ "$a" -ge 60 ] && lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
+        lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; vd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
+        warmth)  numeric "$a" && { vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
+        sleeptime) numeric "$a" && [ "$a" -ge 60 ] && vd_timeout 5 lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
         # 命令 FIFO 是 666（Android 里任何应用都能写）：端口要限在 1024–65535，否则一个应用就能让 Kindle 的防火墙放行 22 等宿主自己的端口
         fwd)     numeric "$a" && [ ${#a} -le 5 ] && [ "$a" -ge 1024 ] && [ "$a" -le 65535 ] && fwd_on "$a" ;;
         fwdoff)  fwd_off ;;
@@ -626,7 +640,7 @@ cmd_listen() {
             type vp_netdiag >/dev/null 2>&1 && ( vp_netdiag $X/ctl/netdiag.status ) </dev/null >/dev/null 2>&1 3>&- & ;;
         saver)   type saver_cmd >/dev/null 2>&1 && ( saver_cmd "$a" ) </dev/null >/dev/null 2>&1 3>&- & ;;   # saver list | done（saver.sh）：屏保挑选页要看 veradroid/screensaver 里的图
         appslim) type appslim_cmd >/dev/null 2>&1 && ( appslim_cmd "$a" ) 3>&- & ;;   # appslim <包> | all | restore（appslim.sh，后台瘦身）
-        compile) type compile_cmd >/dev/null 2>&1 && compile_cmd "$a" ;;   # compile all | compile <包>（compile.sh）；进度 ctl/compile.status
+        compile) type compile_cmd >/dev/null 2>&1 && ( compile_cmd "$a" ) </dev/null >/dev/null 2>&1 3>&- & ;;   # compile all | compile <包>（compile.sh）；进度 ctl/compile.status
         webview) case "$a" in get|cancel) type webview_cmd >/dev/null 2>&1 && webview_cmd "$a" ;; esac ;;   # 新网页内核下载 / 取消（container.sh webview_dl，进度 ctl/webview.status）
         localupdate) # 离线更新文件夹（localupdate.sh）：check = 只看文件名，结果写 ctl/update.local；install = 校验并安装
             case "$a" in
@@ -647,9 +661,10 @@ cmd_listen() {
                 "resize "*) sa=${a#resize }; st_num "$sa" && ( st_cmd resize "$sa" ) 3>&- & ;;
                 "auto on"|"auto off") st_cmd auto "${a#auto }" ;;
             esac ;;
+        media)   type media_cmd >/dev/null 2>&1 && ( media_cmd "$a" ) 3>&- & ;;   # media info | set <目录> on|off | cancel <目录>|all | dismiss（media.sh；真正搬文件在下次启动 Android 之前）
         bt)      type bt_cmd >/dev/null 2>&1 && bt_cmd "$a" 3>&- ;;   # bt map/swap/bridge、scan/list/bond/connect/disconnect/unbond/enable/disable（bt.sh，参数在那里校验）
         optimize) ( opt_run ) 3>&- & ;;   # 面板的“优化机器状态”（opt_run）
-        poke|dl.active) touch $W/dl.active 2>/dev/null; lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
+        poke|dl.active) touch $W/dl.active 2>/dev/null; vd_timeout 5 lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
         wifi)    case "$a" in 0|1) wifi_set "$a"; status_write ;; esac ;;   # 只开关 Wi-Fi，不动飞行模式和蓝牙（common.sh wifi_set）
         wifilist)    ( wifi_list ) 3>&- & ;;
         wificonnect) ( wifi_connect "$a" ) 3>&- & ;;   # 参数在 wifi_connect 里校验（十六进制、没有控制字符）；新网络的密码另走管理请求 wifipsk

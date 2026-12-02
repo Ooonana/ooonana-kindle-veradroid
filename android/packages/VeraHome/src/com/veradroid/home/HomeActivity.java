@@ -574,6 +574,13 @@ public class HomeActivity extends Activity {
     private static String styleName(boolean blocksOn) { return blocksOn ? "blocks" : "classic"; }
 
     private void applyStyle(String style) {
+        boolean wasInSettings = inSettings || (blocks != null && blocks.current() >= 10 && blocks.current() != BlocksHome.S_LIBRARY);
+        int prevTab = inSettings ? tab : -1;
+        if (!inSettings && blocks != null) {
+            int cur = blocks.current();
+            if (BlocksHome.isCat(cur)) prevTab = cur - BlocksHome.S_CATS - 1;
+            else if (cur == BlocksHome.S_CARDS) prevTab = 3;
+        }
         settingsViews[0] = null;   // 设置页上的“界面风格”要跟着变
         java.util.Arrays.fill(settingsSigs, null);
         if (!"blocks".equals(style) && blocks != null) {
@@ -581,8 +588,21 @@ public class HomeActivity extends Activity {
             blocks = null;
             BlocksCards.stopListening(this);
         }
+        shownStyle = styleName("blocks".equals(style));
         tab = -1;
         blocksReturn = -1;
+        if (standalone) { openSettingsEntry(); changed(); return; }
+        if (wasInSettings) {
+            if ("blocks".equals(style)) {
+                showBlocks(prevTab >= 0 ? BlocksHome.catKey(prevTab) : BlocksHome.ME);
+                if (blocks != null) blocks.backTo = BlocksHome.ME;
+            } else {
+                tab = prevTab;
+                showSettings();
+            }
+            changed();
+            return;
+        }
         showMain(TAB_HOME);
         changed();
     }
@@ -790,8 +810,11 @@ public class HomeActivity extends Activity {
      */
     void blocksWall(int key) {
         boolean on = key == BlocksHome.HOME && !standalone && Theme.hasWallpaper();
-        Blocks.veil = on ? Blocks.wallCardAlpha(this) : 255;
+        int nextVeil = on ? Blocks.wallCardAlpha(this) : 255;
+        boolean veilChanged = nextVeil != Blocks.veil;
+        Blocks.veil = nextVeil;
         applyWallpaper(on);
+        if (veilChanged && blocks != null) blocks.root().invalidate();
     }
 
     void onWallpaperChanged(int blocksKey) {
@@ -1730,7 +1753,7 @@ public class HomeActivity extends Activity {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > max) t = t.substring(0, max);
-                    prefs.edit().putString(key, t).apply();
+                    prefs.edit().putString(key, t).commit();
                     showSettings();
                 }
             }).show();
@@ -1900,7 +1923,9 @@ public class HomeActivity extends Activity {
                 @Override public void run() {
                     String t = input.getText().toString().trim();
                     if (t.length() > 24) t = t.substring(0, 24);
-                    prefs.edit().putString("name", t).apply();
+                    prefs.edit().putString("name", t).commit();
+                    refreshStatus();
+                    if (blocks != null) blocks.invalidate(BlocksHome.HOME);
                     showSettings();
                 }
             }).show();
@@ -2811,6 +2836,7 @@ public class HomeActivity extends Activity {
         if (MiniStatusService.KEY_POS.equals(key)) MiniStatusService.sync(this, true);
         if ("size".equals(key)) showSettings();
         if ("wallmode".equals(key) || "wallpaperdim".equals(key)) Theme.prepareAsync(HomeActivity.this, null);
+        if (Blocks.WALLCARD_KEY.equals(key) && blocks != null) blocks.invalidate(BlocksHome.HOME);
         if ("iconstyle".equals(key) || "size".equals(key)) reload();
     }
 

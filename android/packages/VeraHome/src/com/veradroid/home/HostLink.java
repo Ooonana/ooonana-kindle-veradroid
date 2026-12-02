@@ -44,7 +44,7 @@ final class HostLink {
 
     static void cmd(final String line) {
         final String w = verb(line);
-        if (isSensitive(w)) {
+        if (isSensitive(w) || isGated(line)) {
             // The command FIFO is writable by every app: the host refuses these verbs from it. They go as owner-checked requests
             // (HostReq, the file sits in our private dir) instead.
             if (w.equals("install")) {
@@ -151,7 +151,19 @@ final class HostLink {
 
     static boolean isSensitive(String w) {
         return w.equals("install") || w.equals("uninstall") || w.equals("fullupdate") || w.equals("uninstallapp")
-            || w.equals("diag-upload") || w.equals("feedback");
+            || w.equals("diag-upload") || w.equals("feedback") || w.equals("media");
+    }
+
+    /**
+     * Verbs the host refuses from the FIFO unless they carry its secret (audit r108 #3): they shrink the system
+     * disk, clean up, replace the per-app display settings, run an offline update, recompile or change DNS. They go as owner-checked
+     * "fifo" requests: the whole line is the data line, the host sends it on with the secret. "storage info" stays a plain command.
+     */
+    static boolean isGated(String line) {
+        String c = line.trim();
+        String w = verb(c);
+        if (w.equals("storage")) return !(c.equals("storage info") || c.startsWith("storage info "));
+        return w.equals("reclaim") || w.equals("appset") || w.equals("compile") || w.equals("dns") || w.equals("localupdate");
     }
 
     private static void toast(final String msg) {
@@ -206,6 +218,8 @@ final class HostLink {
                 return;
             }
             id = HostReq.fireWithId(ctx, "install", "", arg + " " + sha, onSent);
+        } else if (isGated(line)) {
+            id = HostReq.fireWithId(ctx, "fifo", "", line.trim(), onSent);
         } else {
             id = HostReq.fireWithId(ctx, w, arg, null, onSent);
         }
@@ -228,7 +242,11 @@ final class HostLink {
     }
 
     /** Like cmd() but on the calling thread (never the UI thread): true = the line was written into ctl/cmd (waits up to CMD_TIMEOUT_MS for a reader). */
-    static boolean cmdSync(String line) { return writeCmd(line); }
+    static boolean cmdSync(String line) {
+        // gated verbs (appset ...) cannot be written into the FIFO any more: file the owner-checked request instead
+        if (isGated(line) && appCtx != null) return HostReq.fire(appCtx, "fifo", "", line.trim());
+        return writeCmd(line);
+    }
 
     /** 桌面的应用上下文（提示用）；HostService.onCreate / status() 时记下。 */
     private static volatile android.content.Context appCtx;

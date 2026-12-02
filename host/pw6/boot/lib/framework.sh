@@ -100,10 +100,21 @@ fw_restore_running() {
 
 # 一批 Kindle 服务并行起来，全部起好（upstart 的 start 要等任务真的跑起来）才返回。
 # 以前一个一个 start：每个要 0.3–2 秒（stored、scanner、webreader……），十来个加起来好几秒，都算在“回到书库”里（PW5 模拟器约 9 秒）。
+# 最多等 30 秒（FW_START_TICKS 个 0.2 秒，默认 150）：upstart 的 start 在任务的 pre-start 卡住时永远不返回（审计 r108 #6，stop 模式那支早就有 30 秒上限）。
+# 不用 kill -0 看子进程：ash 里没 wait 过的已结束子进程是僵尸，kill -0 还是成功；每个子 shell 做完自己留一个标记文件。
 fw_start_many() {
-    fs_p=
-    for fs_s in "$@"; do ( start $fs_s >/dev/null 2>&1 ) & fs_p="$fs_p $!"; done
-    for fs_x in $fs_p; do wait $fs_x 2>/dev/null; done
+    fs_d=/tmp/vd-fwsm.$$; rm -f $fs_d.* 2>/dev/null
+    : > $fs_d.run          # 等够了就删掉它：还没做完的子 shell 之后不会再留标记文件
+    fs_n=0
+    for fs_s in "$@"; do fs_n=$((fs_n + 1)); ( start $fs_s >/dev/null 2>&1; [ -e $fs_d.run ] && : > $fs_d.$fs_n ) >/dev/null 2>&1 & done
+    fs_i=0
+    while [ $fs_i -lt ${FW_START_TICKS:-150} ]; do
+        fs_k=1; while [ $fs_k -le $fs_n ]; do [ -e $fs_d.$fs_k ] || break; fs_k=$((fs_k + 1)); done
+        [ $fs_k -gt $fs_n ] && break
+        usleep 200000; fs_i=$((fs_i + 1))
+    done
+    [ $fs_i -ge ${FW_START_TICKS:-150} ] && t "fw: services still starting after $((fs_i / 5)) s, not waiting any longer"
+    rm -f $fs_d.run; rm -f $fs_d.* 2>/dev/null
     return 0
 }
 

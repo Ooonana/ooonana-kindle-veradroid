@@ -307,6 +307,11 @@ vdr_pre_ext4() {
     return 0
 }
 # 装 VeraDroid 的目录（没有 loop 镜像的机型上它就是 Kindle 的分区）里：半截安装 / 回退留下的 *.failed.*；没装 VeraDroid 时整套系统部分
+# 更新以后新版本已经正常开机（boot-ok 比 version 新）并且那次开机是 VDR_BAK_MIN 分钟（默认一天）以前的事
+vdr_boot_proven() { # 系统目录
+    vdr_bo=$VDR_TOP/veradroid/state/boot-ok
+    [ -f "$vdr_bo" ] && [ -f "$1/version" ] && [ "$vdr_bo" -nt "$1/version" ] && [ -n "$(find "$vdr_bo" -mmin +${VDR_BAK_MIN:-1440} 2>/dev/null)" ]
+}
 vdr_sys_leftover() { # [full]
     vdr_s=$VDR_TOP/system/veradroid
     [ -d "$vdr_s" ] || return 0
@@ -322,17 +327,24 @@ vdr_sys_leftover() { # [full]
         # 没装：整套系统部分都没用了。有 host.bak.*（更新做到一半、可能要回退）的不动
         if [ -z "$vdr_hb" ] && ! vdr_android_up; then vdr_sys_parts "$vdr_s"; fi
     elif [ "${1:-}" = full ] && [ -f "$vdr_s/version" ] && ! vdr_android_up; then
-        # 更新以后留着的上一版（回退用的）：装完以后没人再自动回退，只占地方（PW6 上每次更新留下约 2 GB）
-        for vdr_e in "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.*; do
-            [ -e "$vdr_e" ] || continue
-            vdr_rm_tree "$vdr_e" || true
-        done
+        # 更新以后留着的上一版（回退用的）：装完以后没人再自动回退，只占地方（PW6 上每次更新留下约 2 GB）。
+        # 但它是新版本起不来时唯一的回退路径（安装器结束时就是这么告诉用户的）：新版本要先正常开机、又跑过一天（boot-ok，afterboot 写）才清
+        if vdr_boot_proven "$vdr_s"; then
+            for vdr_e in "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.*; do
+                [ -e "$vdr_e" ] || continue
+                vdr_log "the update booted fine more than a day ago: removing its fallback copy $vdr_e"
+                vdr_rm_tree "$vdr_e" || true
+            done
+        elif [ -n "$(ls -d "$vdr_s"/rootfs.bak.* "$vdr_s"/host.bak.* 2>/dev/null)" ]; then
+            vdr_log "keeping the previous version (rootfs.bak / host.bak): the updated system has not booted successfully for a day yet"
+        fi
     fi
     return 0
 }
 # ---- 4. 零碎 ----
 vdr_pid_ours() { # pid：还活着、而且是安装器 / 自动更新 / VeraDroid 的进程
-    [ -n "$1" ] && kill -0 "$1" 2>/dev/null && tr '\000' ' ' < "$VDR_PROC/$1/cmdline" 2>/dev/null | grep -q -e bootstrap -e auto-update -e VeraDroid -e veradroid
+    # 进程还活着就一律当它是安装器：在线一行命令（curl | sh）的进程命令行只有 "sh"，认关键字会把正在装的临时目录当成没人要的删掉
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 vdr_attached() { grep -qs "veradroid-sys.img" "$VDR_SYSBLOCK"/loop*/loop/backing_file; }
 vdr_stray() {
@@ -431,6 +443,12 @@ vdr_img_leftover() {
     for vdr_fs in ext4 ext3; do
         if mount -t "$vdr_fs" -o loop,ro,noload "$VDR_TOP/veradroid-sys.img" "$vdr_mnt" 2>/dev/null || mount -t "$vdr_fs" -o loop,ro "$VDR_TOP/veradroid-sys.img" "$vdr_mnt" 2>/dev/null; then
             vdr_books=$(find "$vdr_mnt/data/media" -type f 2>/dev/null | wc -l | tr -d ' ')
+            # 没有书不等于没有用户的东西：用户装的应用（data/app）和应用的登录态（data/data 里不是系统自带的包）也算
+            if [ "$vdr_books" = 0 ]; then
+                vdr_ua=$(ls -A "$vdr_mnt/data/app" 2>/dev/null | wc -l | tr -d ' ')
+                vdr_ud=$(ls -A "$vdr_mnt/data/data" 2>/dev/null | grep -v -e '^android$' -e '^com\.android\.' -e '^com\.google\.' -e '^com\.veradroid\.' -e '^com\.qualcomm' -e '^com\.svox' | wc -l | tr -d ' ')
+                if [ "${vdr_ua:-0}" != 0 ] || [ "${vdr_ud:-0}" != 0 ]; then vdr_books=U; vdr_uapps="${vdr_ua:-0} apps, ${vdr_ud:-0} app data dirs"; fi
+            fi
             umount "$vdr_mnt" 2>/dev/null || umount -l "$vdr_mnt" 2>/dev/null || true
             break
         fi
@@ -442,6 +460,7 @@ vdr_img_leftover() {
     case "$vdr_books" in
         -1) vdr_log "could not open the system image to look inside: leaving it" ;;
         0)  vdr_log "VeraDroid is not installed and the system image holds no books: deleting it"; vdr_rm_tree "$VDR_TOP/veradroid-sys.img" || true ;;
+        U)  vdr_log "VeraDroid is not installed; the system image has no books but keeps your apps / logins (${vdr_uapps}): not deleted"; vdr_shrink_img || true ;;
         *)  vdr_log "VeraDroid is not installed; the system image keeps $vdr_books book files (not deleted)"; vdr_shrink_img || true ;;
     esac
     return 0
@@ -490,6 +509,17 @@ vd_backup_mode() {
     [ -n "$vbm" ] || vbm=$(head -c 16 "${VD_TOP:-/mnt/base-us}/veradroid/state/update-backup" 2>/dev/null || true)
     vbm=$(printf '%s' "$vbm" | tr -d ' \t\r\n')
     case "$vbm" in full|light|off) echo "$vbm" ;; *) echo full ;; esac
+}
+# 完整备份的时间上限（秒）：环境变量 VD_BACKUP_CAP > settings.conf 的 UPDATE_BACKUP_CAP > 60；0 = 不限；写得不对按 60。只管 full。
+vd_backup_cap() {
+    vbk=${VD_BACKUP_CAP:-}
+    vbc=${SYS:-/mnt/base-us/system/veradroid}/settings.conf
+    if [ -z "$vbk" ] && [ -f "$vbc" ]; then
+        vbk=$(sed -n 's/^UPDATE_BACKUP_CAP=//p' "$vbc" 2>/dev/null | tail -1 || true)
+    fi
+    vbk=$(printf '%s' "$vbk" | tr -d ' \t\r\n')
+    case "$vbk" in ''|*[!0-9]*|??????*) vbk=60 ;; esac
+    echo "$vbk" | sed 's/^0*\(.\)/\1/'
 }
 # END vd_backup_mode
 # BEGIN vd_where_notes
@@ -1296,6 +1326,13 @@ fsize() { { wc -c < "$1"; } 2>/dev/null | tr -d ' ' || true; }
 dl_code() {
     case "$1" in 6) echo 12 ;; 7|35|51|60|22|52|56) echo 13 ;; 23) echo 21 ;; *) echo 14 ;; esac
 }
+# 下载失败时 die 的原因（23 = 存储空间不够放下剩下的部分，vd_download 已经把半截文件删了）
+dl_fail_msg() {
+    case "$1" in
+        23) echo "存储空间不够，安装包下载失败：下载目录的剩余空间放不下安装包，半截文件已清理，没有改动任何文件。请删掉一些书或文件后再试" ;;
+        *) echo "安装包下载失败（curl $1）" ;;
+    esac
+}
 # BEGIN vd_dl
 # ---- 分段并行下载 + 镜像（docs/download-speed.md）----
 # 这一块在 bootstrap.sh 和 bootstrap-legacy.sh 里一字不差（tests/dl-block-test.sh）。要用到：curl_do、vlog、fsize、vp_now、$TMP、$BASE。
@@ -1318,6 +1355,20 @@ VD_DEF_MIRRORS='"https://dl.wenjin.jp"'
 # VD_DIRECT= 关掉；主站改了（VD_BASE，测试服务器）时默认不用，测试时显式给 VD_DIRECT
 case "$BASE" in https://veradroid.wenjin.jp|https://veradroid.wenjin.jp/) VD_DIRECT=${VD_DIRECT-https://dl.wenjin.jp} ;; *) VD_DIRECT=${VD_DIRECT-} ;; esac
 VD_MIRRORS=
+# 中途卡住（低速超时）才换镜像：还有没试过的候选时，连续 VD_STALL_SEC 秒低于 VD_STALL_BPS 就断开换下一个；已经没有可换的了就按老的 1 KB/s 门槛
+VD_STALL_BPS=${VD_STALL_BPS:-8192}; case "$VD_STALL_BPS" in ''|*[!0-9]*) VD_STALL_BPS=8192 ;; esac
+VD_STALL_SEC=${VD_STALL_SEC:-30}; case "$VD_STALL_SEC" in ''|*[!0-9]*) VD_STALL_SEC=30 ;; esac
+# 日志里只写镜像的域名（不写路径 / 查询 / IP，没有任何用户信息）；失败的镜像记在 $TMP/dl.bad（一行一个域名），本次安装里不再选它
+vd_host() { v_h=${1#*://}; v_h=${v_h%%/*}; v_h=${v_h##*@}; printf '%s' "${v_h%%:*}"; }
+vd_bad() { vd_isbad "$1" || echo "$1" >> "$TMP/dl.bad" 2>/dev/null; rm -f "$TMP/dl.pick"; return 0; }
+vd_isbad() { grep -Fxq "$1" "$TMP/dl.bad" 2>/dev/null; }
+vd_freekb() { df -k "$1" 2>/dev/null | awk 'NR > 1 { l = $0 } END { n = split(l, a, " "); if (n >= 3) print a[n - 2] + 0; else print -1 }'; }
+# 向服务器要镜像列表（/api/mirrors，5 秒超时）：要到了就用它（服务器随时能改），要不到用元数据里的 "mirrors"，都没有用内置默认
+vd_mirrors_load() { # 元数据 json
+    l_j=$(curl_do -fsSL --connect-timeout 3 --max-time 5 "${BASE%/}/api/mirrors?t=$(vp_now)" 2>/dev/null) || l_j=
+    if printf '%s' "$l_j" | grep -q '"mirrors"'; then vlog "mirrors: list from the server"; vd_mirrors_from "$l_j"
+    else vlog "mirrors: no list from the server, using the metadata / built-in default"; vd_mirrors_from "$1"; fi
+}
 vd_mirrors_from() { # 元数据 json → VD_MIRRORS（空格分开）
     m_pat='https'; case "$BASE" in http://*) m_pat='https\{0,1\}' ;; esac
     VD_MIRRORS=$( { [ -z "${VD_MIRROR:-}" ] || printf '"%s",' "$VD_MIRROR"
@@ -1338,10 +1389,11 @@ vd_cands() { # 主站地址 → 候选地址（每行一个：镜像按顺序在
 vd_pick() {
     p_o=$1; p_best=; p_bs=-1; p_seg=1; p_why=
     for p_u in $(vd_cands "$p_o"); do
-        p_w=$(curl_do -sL -o /dev/null -r 0-262143 --connect-timeout 8 --max-time 12 -w '%{http_code} %{size_download} %{time_total}' "$p_u" 2>/dev/null) || p_w="000 0 0"
+        vd_isbad "$(vd_host "$p_u")" && { vlog "probe: $(vd_host "$p_u") skipped (failed earlier in this install)"; continue; }
+        p_rc=0; p_w=$(curl_do -sL -o /dev/null -r 0-262143 --connect-timeout 8 --max-time 12 -w '%{http_code} %{size_download} %{time_total}' "$p_u" 2>/dev/null) || { p_rc=$?; p_w="000 0 0"; }
         set -- $p_w
         # 206 = 支持 Range；镜像必须支持（不然多半是错误页 / 跳转页），主站 200 也行（不分段）
-        case "$1" in 206) ;; 200) [ "$p_u" = "$p_o" ] || continue ;; *) vlog "probe: $p_u -> HTTP $1"; continue ;; esac
+        case "$1" in 206) ;; 200) [ "$p_u" = "$p_o" ] || { vlog "probe: $(vd_host "$p_u") -> HTTP 200 (no Range) curl=$p_rc"; continue; } ;; *) vlog "probe: $p_u -> HTTP $1 curl=$p_rc"; continue ;; esac
         p_sp=$(awk -v b="$2" -v t="$3" 'BEGIN { if (t > 0) printf "%d", b / t; else print 0 }')
         vlog "probe: $p_u -> HTTP $1, $2 bytes, $p_sp B/s"
         # 直链优先：镜像够快（或整个小文件都拿到了）就用它，后面的（主站）不测
@@ -1350,7 +1402,7 @@ vd_pick() {
         fi
         if [ "$p_sp" -gt "$p_bs" ] 2>/dev/null; then p_best=$p_u; p_bs=$p_sp; p_seg=1; [ "$1" = 206 ] && p_seg=$VD_SEGS; p_why=fastest; fi
     done
-    [ -n "$p_best" ] || { p_best=$p_o; p_seg=0; p_why="nothing answered"; }   # 都测不通：分段数未知（0），交给真正的下载去报错
+    [ -n "$p_best" ] || { p_best=$p_o; p_seg=0; p_why="nothing answered"; rm -f "$TMP/dl.bad"; }   # 候选都试过了：清掉失败记录，下一轮重新来过   # 都测不通：分段数未知（0），交给真正的下载去报错
     vlog "source: $p_best ($p_why, $p_bs B/s, $p_seg segments)"
     # 记下选了哪个源（第几个候选），小文件（增量更新的部件）在 10 分钟内直接用它，不再一个个测
     p_i=0; for p_u in $(vd_cands "$p_o"); do p_i=$((p_i + 1)); [ "$p_u" = "$p_best" ] && break; done
@@ -1378,8 +1430,14 @@ vd_fetch() {
         f_n=1
     else f_src=$f_u; f_n=1; fi
     [ "$f_src" = "$f_u" ] || vlog "download from mirror: $f_src"
+    echo "$f_src" > "$TMP/dl.src" 2>/dev/null || true
+    # 还有别的候选可换：低速就断开换（VD_STALL_BPS / VD_STALL_SEC）；没有了就不要太苛刻（1 KB/s）
+    f_sl=1024; f_st=30
+    for f_a2 in $(vd_cands "$f_u"); do
+        [ "$f_a2" = "$f_src" ] || vd_isbad "$(vd_host "$f_a2")" || { f_sl=$VD_STALL_BPS; f_st=$VD_STALL_SEC; break; }
+    done
     if [ "$f_n" -le 1 ] 2>/dev/null; then
-        curl_do -fsSL --retry 2 --retry-delay 3 --connect-timeout 20 --max-time 1800 --speed-limit 1024 --speed-time 30 -C - -o "$f_o" "$f_src" 2>"$TMP/curl.err"
+        curl_do -fsSL --retry 2 --retry-delay 3 --connect-timeout 20 --max-time 1800 --speed-limit $f_sl --speed-time $f_st -C - -o "$f_o" "$f_src" 2>"$TMP/curl.err"
         return $?
     fi
     mkdir -p "$f_d" || return 23
@@ -1391,7 +1449,7 @@ vd_fetch() {
         [ $((f_a + f_h)) -le $((f_b + 1)) ] || { rm -f "$f_d/$f_i"; f_h=0; }   # 比这一段还长：坏了，重下这段
         if [ $((f_a + f_h)) -le $f_b ]; then
             # 输出用 >> 接在已下好的后面；--stderr 带上目录名，安装器清理残留进程时能按目录找到它
-            curl_do -fsSL --connect-timeout 20 --max-time 1800 --speed-limit 1024 --speed-time 30 --stderr "$f_d/err.$f_i" \
+            curl_do -fsSL --connect-timeout 20 --max-time 1800 --speed-limit $f_sl --speed-time $f_st --stderr "$f_d/err.$f_i" \
                 -r $((f_a + f_h))-$f_b "$f_src" >> "$f_d/$f_i" &
             f_pids="$f_pids $!"
         fi
@@ -1439,7 +1497,15 @@ vd_download() {
     du_u=$1; du_o=$2; du_t=${3:-0}; [ "$du_t" -gt 0 ] 2>/dev/null || du_t=0
     du_try=0; du_spd=0; du_slow=0; du_stall=0; du_t0=$(vp_now); DL_RC=0
     while :; do
-        du_a=$(vd_have "$du_o"); du_last=$du_a; du_lt=$(vp_now)
+        du_a=$(vd_have "$du_o"); du_last=$du_a; du_lt=$(vp_now); du_at=$du_lt; du_killed=
+        # 剩余空间不够放下剩下的部分（+ 4 MB 余量）：不再下，清掉半截文件，明确报“空间不足”（curl 23 = 写入失败）
+        if [ $du_t -gt 0 ]; then
+            du_fk=$(vd_freekb "$(dirname "$du_o")"); du_nk=$(( (du_t - du_a) / 1024 + 4096 ))
+            if [ "${du_fk:--1}" -ge 0 ] && [ "$du_fk" -lt "$du_nk" ]; then
+                vlog "dlfail: no space: need ${du_nk} KB more, only ${du_fk} KB free in $(dirname "$du_o"), removing the partial download"
+                rm -rf "$du_o" "$du_o.seg" "$du_o.rc"; DL_RC=23; return 1
+            fi
+        fi
         # 结束标记文件 + kill -0 一起看（同 bootstrap-legacy.sh：只看 kill -0 时 busybox 测试里偶尔一直转圈，进程早就结束了）
         rm -f "$du_o.rc"
         { vd_fetch "$du_u" "$du_o" "$du_t" && echo 0 > "$du_o.rc" || echo $? > "$du_o.rc"; } &
@@ -1474,6 +1540,7 @@ vd_download() {
                     tr '\0' ' ' < "/proc/$_kp/cmdline" 2>/dev/null | grep -Fq "$du_o" && kill "$_kp" 2>/dev/null || true
                 done
                 kill $du_p 2>/dev/null || true
+                du_killed=stall
                 break
             fi
             if [ $du_stall != 0 ] && [ $((du_now - du_stall)) -ge 15 ]; then
@@ -1498,15 +1565,27 @@ vd_download() {
         DL_RC=0; wait $du_p 2>/dev/null || true; VP_EN2=
         DL_RC=$(cat "$du_o.rc" 2>/dev/null || echo 1); rm -f "$du_o.rc"; [ -n "$DL_RC" ] || DL_RC=1
         du_sz=$(vd_have "$du_o")
-        [ $DL_RC = 0 ] && return 0
+        # 日志：哪个镜像（只写域名）、curl 退出码、这一轮用了多久、下了多少（没有 IP / 路径 / 查询 / 用户信息）
+        du_h=$(vd_host "$(cat "$TMP/dl.src" 2>/dev/null)"); du_dtt=$(( $(vp_now) - du_at ))
+        if [ $DL_RC = 0 ]; then vlog "dlok: mirror=$du_h elapsed=${du_dtt}s got=$((du_sz - du_a))B total=${du_sz}B"; rm -f "$TMP"/dl.fc.* 2>/dev/null; return 0; fi
         du_osz=$(fsize "$du_o"); du_osz=${du_osz:-0}
-        [ $du_t -gt 0 ] && [ -f "$du_o" ] && [ "$du_osz" -ge "$du_t" ] 2>/dev/null && return 0
+        [ $du_t -gt 0 ] && [ -f "$du_o" ] && [ "$du_osz" -ge "$du_t" ] 2>/dev/null && { vlog "dlok: mirror=$du_h elapsed=${du_dtt}s total=${du_sz}B (already complete)"; return 0; }
         # 服务器不支持断点续传（33 / 36）：只能从头来
         case "$DL_RC" in 33|36) rm -rf "$du_o" "$du_o.seg"; du_sz=0 ;; esac
         [ $((du_sz - du_a)) -gt 524288 ] && du_try=0
         du_try=$((du_try + 1))
         vlog "download: curl rc=$DL_RC at $du_sz bytes ($(head -c 200 "$TMP/curl.err" 2>/dev/null | tr '\n' ' ')), attempt $du_try/5"
-        [ $du_try -ge 5 ] && return 1
+        vlog "dlfail: mirror=$du_h curl=$DL_RC${du_killed:+ ($du_killed)} elapsed=${du_dtt}s got=$((du_sz - du_a))B total=${du_sz}B attempt=$du_try/5"
+        # 这一轮几乎没下到东西 / 超时 / 卡住（curl 28；新固件的 curl 把低速中止报成 100 / 102，文字都是 "Operation too slow"）：这个镜像本次不再用，下一轮换下一个（下好的部分和各段保留，续传）
+        # 同一个镜像连续失败两轮也不再用（掉线型的镜像每轮正好下到 512 KB 以上，上面的条件永远不触发，试满 5 轮才放弃，别的镜像和主站一次都没试）
+        du_fc="$TMP/dl.fc.$(printf '%s' "$du_h" | tr -c 'A-Za-z0-9' _)"; du_nf=$(( $(cat "$du_fc" 2>/dev/null || echo 0) + 1 )); echo $du_nf > "$du_fc" 2>/dev/null
+        if [ $((du_sz - du_a)) -lt 524288 ] || [ $du_nf -ge 2 ] || [ "$DL_RC" = 28 ] || [ "$DL_RC" = 100 ] || [ "$DL_RC" = 102 ] || grep -qi 'too slow' "$TMP/curl.err" 2>/dev/null || [ -n "$du_killed" ]; then
+            [ -z "$du_h" ] || { vd_bad "$du_h"; vlog "download: $du_h marked bad, switching to the next source"; }
+        fi
+        if [ $du_try -ge 5 ]; then
+            rm -rf "$du_o" "$du_o.seg" "$du_o.rc"   # 放弃了：不留半截文件占空间
+            return 1
+        fi
         VP_EN2="Network dropped, retrying ($du_try/5). Not the device."
         vp_progress "${du_pct:--1}" "$(vp_mb $du_sz) MB 已下好" "网络断了 / 卡住了，正在重试（$du_try/5）…
 这是网络的问题，不是机器的问题。" force
@@ -2161,7 +2240,12 @@ if [ "$LOOP" = 1 ]; then
             mv "$SYS" "$SYS.pre-ext4.$stamp" 2>/dev/null || true
         fi
         mkdir -p "$SYS"
-        loop_mount "$SYSTEM_IMG" "$SYS" || die "无法挂载 ext4 系统盘"
+        loop_mount "$SYSTEM_IMG" "$SYS" || {
+            # 审计 r108 #14：旧目录已经改名成 pre-ext4，挂载失败就把它放回原位（下一次安装 / 回收会把 pre-ext4 里的 rootfs 当残留清掉）
+            if [ -d "$SYS.pre-ext4.$stamp" ] && [ -z "$(ls -A "$SYS" 2>/dev/null)" ] && ! grep -q " $SYS " /proc/mounts; then
+                rmdir "$SYS" 2>/dev/null && mv "$SYS.pre-ext4.$stamp" "$SYS" 2>/dev/null && vlog "ext4 mount failed: the old system folder was put back in place"
+            fi
+            die "无法挂载 ext4 系统盘"; }
     fi
     # 卸载（或更早的非 loop 安装）留下的书 / 微信读书下载 / token 在 $SYS.pre-ext4.*/data/media：搬进系统盘（不覆盖、原目录保留）
     if [ ! -d "$SYS/data/media/0" ]; then
@@ -2211,7 +2295,7 @@ vd_parts_get() {
         vd_download "$(vd_parts_url "$1" "$2")" "$pg_f" "$3" || { vlog "parts: $1: download failed (curl $DL_RC)"; return 1; }
         PARTS_DL=$((PARTS_DL + $3))
         verify_sha "$pg_f" "$2" && return 0
-        vlog "parts: $1: sha256 mismatch"; rm -rf "$pg_f" "$pg_f.seg"
+        vlog "parts: $1: sha256 mismatch (dlfail: mirror=$(vd_host "$(cat "$TMP/dl.src" 2>/dev/null)"))"; rm -rf "$pg_f" "$pg_f.seg"
         VD_MIRRORS=; rm -f "$TMP/dl.pick"   # 重下只用主站
     done
     return 1
@@ -2857,7 +2941,7 @@ else
     ver=$(printf '%s' "$json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
     size=$(printf '%s' "$json" | sed -n 's/.*"size": *\([0-9]*\).*/\1/p')
     [ -n "$url" ] && [ -n "$sha" ] || DIE_CODE=13 die "服务器没有可用的安装包"
-    vd_mirrors_from "$json"
+    vd_mirrors_load "$json"
     # 增量更新（vd_parts_prepare）：成功就跳过下面的整包下载 / 校验 / 解压；不成功什么都不影响，照常下整包
     # 失败时 PARTS_ROOTFS 等也要清掉：vd_parts_prepare 中途（部件解压失败）已经把它设成了 full / tree，后面解 rootfs 的
     # vd_parts_rootfs_install 只看 PARTS_ROOTFS，会去解已经删掉的 $PD 里的部件，整包下好了却报“解压 Android rootfs 失败（空间不足？）”
@@ -2870,7 +2954,7 @@ else
     [ -n "$PARTS" ] || vp_step dl "连接服务器…" "$NET_SUM"
     [ -n "$PARTS" ] || show "正在下载 VeraDroid $ver（约 $(( ${size:-136314880} / 1048576 )) MB）…"
     # 断点续传；卡住 / 断了自动从断点重试（vd_download）。下完核对大小，再校验 SHA-256
-    [ -n "$PARTS" ] || vd_download "$url" "$TMP/bundle.tar.gz" "${size:-0}" || DIE_CODE=$(dl_code "$DL_RC") die "安装包下载失败（curl $DL_RC）"
+    [ -n "$PARTS" ] || vd_download "$url" "$TMP/bundle.tar.gz" "${size:-0}" || DIE_CODE=$(dl_code "$DL_RC") die "$(dl_fail_msg "$DL_RC")"
     if [ -z "$PARTS" ] && [ -n "$size" ] && [ "$size" -gt 0 ] 2>/dev/null; then
         got=$(wc -c < "$TMP/bundle.tar.gz" | tr -d ' ')
         [ "$got" = "$size" ] || DIE_CODE=14 die "下载不完整（${got}/${size} bytes）"
@@ -2882,11 +2966,11 @@ if [ -n "$sha" ]; then
         # 离线包坏了：没有可重下的地址（GitHub #21）
         [ "$offline" = 1 ] && DIE_CODE=16 die "离线安装包已损坏（SHA-256 校验失败）：请重新下载、完整拷进 documents（拷完先安全弹出）后再试"
         # 下载损坏（网络传输出错）：自动重下一次
-        vlog "sha256 mismatch: downloading again"
+        vlog "sha256 mismatch: downloading again (dlfail: mirror=$(vd_host "$(cat "$TMP/dl.src" 2>/dev/null)") sha256 mismatch)"
         rm -rf "$TMP/bundle.tar.gz" "$TMP/bundle.tar.gz.seg"
         VD_MIRRORS=; rm -f "$TMP/dl.pick"   # 第二次只从主站下（镜像上的文件可能是旧的）
         vp_step dl "文件校验没通过：下载的文件损坏，正在重新下载…" "这是网络传输出错，不是机器的问题"
-        vd_download "$url" "$TMP/bundle.tar.gz" "${size:-0}" || DIE_CODE=$(dl_code "$DL_RC") die "安装包下载失败（curl $DL_RC）"
+        vd_download "$url" "$TMP/bundle.tar.gz" "${size:-0}" || DIE_CODE=$(dl_code "$DL_RC") die "$(dl_fail_msg "$DL_RC")"
         vp_step verify "SHA-256（第二次）"
         ui_run in "$TMP/bundle.tar.gz" "${size:-0}" "核对下载的文件" verify_sha "$TMP/bundle.tar.gz" "$sha" || DIE_CODE=15 die "SHA-256 校验失败"
     fi
@@ -3001,18 +3085,107 @@ bk_watch() {
     while kill -0 "$1" 2>/dev/null; do
         n=$(wc -l < "$2" 2>/dev/null | tr -d ' '); dk=0
         [ "${n:-0}" -gt 0 ] 2>/dev/null && dk=$(sed -n "${n}p" $BKC 2>/dev/null)
-        dk=${dk:-0}; el=$(( $(vp_now) - bw_t0 )); bp=$(( dk * 100 / ($3 + 1) )); [ "$bp" -gt 99 ] && bp=99
-        eta=; [ "$dk" -gt 0 ] && [ "$el" -ge 5 ] && eta=$(( el * ($3 - dk) / dk / 60 + 1 ))
+        bw_tot=$(tail -n 1 $BKC 2>/dev/null); bw_tot=${bw_tot:-$3}   # 清单被截短 / 改成轻量之后总数跟着变
+        dk=${dk:-0}; el=$(( $(vp_now) - bw_t0 )); bp=$(( dk * 100 / (bw_tot + 1) )); [ "$bp" -gt 99 ] && bp=99
+        eta=; [ "$dk" -gt 0 ] && [ "$el" -ge 5 ] && eta=$(( el * (bw_tot - dk) / dk / 60 + 1 ))
         if [ -n "${VP_ON:-}" ] || [ -n "${UI_AUTO:-}" ]; then
-            vp_progress "$bp" "$((dk / 1024)) / $(($3 / 1024)) MB${eta:+ · 还要约 $eta 分钟} · 已用 $(vp_elapsed)" "${VP_L2:-}"
+            vp_progress "$bp" "$((dk / 1024)) / $((bw_tot / 1024)) MB${eta:+ · 还要约 $eta 分钟} · 已用 $(vp_elapsed)" "${VP_L2:-}"
         else
-            progress_line "$bp" "Backup $((dk / 1024))/$(($3 / 1024)) MB${eta:+, about $eta min left} / 备份"
+            progress_line "$bp" "Backup $((dk / 1024))/$((bw_tot / 1024)) MB${eta:+, about $eta min left} / 备份"
         fi
         sleep 1
     done
     return 0
 }
-USER_SAFE=; BK_RESULT=empty; BK_FELL=
+# BEGIN bk_pack
+# 完整备份有时间上限（vd_backup_cap，默认 60 秒；只管 full，light / off 不受影响）。一遍 tar|gzip 写到 $part；有上限时旁边跑一个
+# 看门人 bk_guard，每秒看一次：
+#  - 开跑 cap/6 秒后按已备份的速度估一下：照这个速度在上限内备份不完，就马上停下，把清单截到上限内做得完的那一段
+#    （设置、阅读进度等非书文件一定留着，书从小到大补到做得完为止），从头再做一遍。已经放进去的书整本完好，其余的书不备份，
+#    只记在书库清单里（少了照样核对、报 DOCUMENTS LOSS）；
+#  - 到了上限还没做完（速度中途变慢）：停下，删掉半截文件，改做轻量备份（只备份设置和阅读进度）。
+# 停下的是 tar（杀掉），.partial 在每遍之前先删，成功了才由调用方改名：不留半截备份。BK_CAPPED = partial | light 记下发生过什么。
+# 返回 0 = $part 是完好的 gzip。
+bk_guard() { # 上限秒数 总开始时间 本遍开始时间 能不能重排(1/0) 日志
+    bg_cap=$1; bg_t0=$2; bg_s0=$3; bg_plan=$4; bg_v=$5; bg_cal=$(( bg_cap / 6 )); [ $bg_cal -ge 1 ] || bg_cal=1
+    bk_floor   # 清单开头的非书文件备份完之前不估（它们小而零碎，按大小算速度会偏得很离谱）
+    while sleep 1; do
+        bg_tp=$(cat "$bg_v.tp" 2>/dev/null) || continue
+        kill -0 "$bg_tp" 2>/dev/null || break
+        bg_now=$(date +%s)
+        if [ $(( bg_now - bg_t0 )) -ge "$bg_cap" ]; then echo late > "$bg_v.cut"; kill "$bg_tp" 2>/dev/null; break; fi
+        [ "$bg_plan" = 1 ] && [ $(( bg_now - bg_s0 )) -ge $bg_cal ] || continue
+        bg_n=$(wc -l < "$bg_v" 2>/dev/null | tr -d ' '); bg_dk=0
+        [ "${bg_n:-0}" -gt 1 ] 2>/dev/null && bg_dk=$(sed -n "$((bg_n - 1))p" $BKC 2>/dev/null)
+        [ "${bg_dk:-0}" -gt "$BK_FLOORK" ] 2>/dev/null || continue
+        bg_el=$(( bg_now - bg_s0 )); bg_tot=$(tail -n 1 $BKC 2>/dev/null); bg_left=$(( bg_cap - (bg_now - bg_t0) ))
+        bg_plan=0
+        if [ $(( bg_tot * bg_el / bg_dk )) -gt $(( bg_cap - (bg_s0 - bg_t0) )) ]; then
+            [ $bg_left -gt 0 ] || bg_left=0
+            echo "plan $(( bg_dk * bg_left * 9 / 10 / bg_el ))" > "$bg_v.cut"; kill "$bg_tp" 2>/dev/null; break
+        fi
+    done
+    return 0
+}
+# 清单开头的非书文件（一定要备份的）累计多少 KB -> BK_FLOORK
+bk_floor() {
+    bt_nb=0; while IFS= read -r bt_f; do bk_is_book "$bt_f" && break; bt_nb=$((bt_nb + 1)); done < $BKL
+    BK_FLOORK=0; [ $bt_nb -gt 0 ] && BK_FLOORK=$(sed -n "${bt_nb}p" $BKC)
+    BK_FLOORK=${BK_FLOORK:-0}
+}
+# 清单截到累计 KB 不超过预算（非书文件一定留着）；真的变短了返回 0，BK_NEEDK 跟着变
+bk_trunc() { # 预算 KB
+    bk_floor; bt_lim=$1; bt_fl=$BK_FLOORK
+    [ "$bt_lim" -ge "$bt_fl" ] 2>/dev/null || bt_lim=$bt_fl
+    awk -v lim=$bt_lim 'NR==FNR { c[NR] = $1; next } c[FNR] <= lim' $BKC $BKL > $BKL.t || { rm -f $BKL.t; return 1; }
+    awk -v lim=$bt_lim '$1 <= lim' $BKC > $BKC.t || { rm -f $BKL.t $BKC.t; return 1; }
+    if [ -s $BKL.t ] && [ "$(wc -l < $BKL.t | tr -d ' ')" -lt "$(wc -l < $BKL | tr -d ' ')" ]; then
+        mv -f $BKL.t $BKL; mv -f $BKC.t $BKC; BK_NEEDK=$(tail -n 1 $BKC); return 0
+    fi
+    rm -f $BKL.t $BKC.t; return 1
+}
+bk_pack() {
+    bp_cap=0; BK_CAPPED=
+    if [ "${BK_MODE:-}" = full ] && [ "${BK_BUDGETK:-0}" != 0 ]; then bp_cap=$(vd_backup_cap); fi
+    if [ "$bp_cap" -gt 0 ]; then bk_floor; [ "$BK_FLOORK" -lt "$(tail -n 1 $BKC 2>/dev/null || echo 0)" ] 2>/dev/null || bp_cap=0; fi   # 清单里一本书都没有：没什么可限时的
+    bp_t0=$(date +%s); bp_s0=$bp_t0; bp_plan=1
+    while :; do
+        rm -f "$part" $bv.rc $bv.tp $bv.cut; : > $bv
+        # 管道的退出码只看 gzip：tar 的失败另外记下来；tar 的 pid 记在 $bv.tp，看门人要停它
+        ( { sh -c 'echo $$ > "$1"; exec tar -cvf - -C /mnt/us -T "$2"' sh $bv.tp $BKL 2>$bv || echo fail > $bv.rc; } | gzip -1 > "$part" ) &
+        bp_pid=$!; bp_g=
+        if [ "$bp_cap" -gt 0 ]; then bk_guard "$bp_cap" "$bp_t0" "$bp_s0" "$bp_plan" $bv </dev/null & bp_g=$!; fi
+        bk_watch $bp_pid $bv "$BK_NEEDK"
+        bp_rc=0; wait $bp_pid || bp_rc=$?
+        if [ -n "$bp_g" ]; then kill "$bp_g" 2>/dev/null || true; wait "$bp_g" 2>/dev/null || true; fi
+        if [ -f $bv.cut ]; then
+            bp_c=$(cat $bv.cut); rm -f $bv.cut $bv.rc $bv.tp "$part"
+            case "$bp_c" in
+                plan\ *) if bk_trunc "${bp_c#plan }"; then
+                    BK_CAPPED=partial; bp_plan=0; bp_s0=$(date +%s); need=$BK_NEEDK
+                    vlog "user backup: too slow for the ${bp_cap}s limit, cut to ${BK_NEEDK}K ($(wc -l < $BKL | tr -d ' ') files): the books that fit stay, the rest are not backed up"
+                    show "Backup timed out, changed to a light backup (books already backed up are kept) / 备份超时，已改为轻量备份（放得下的书照常备份，其余的书不备份）"
+                    vp_step backup "备份超时，已改为轻量备份（约 $((need / 1024)) MB）" "放得下的书照常备份，其余的书不备份；装完核对书库"
+                    continue
+                fi ;;
+            esac
+            BK_CAPPED=light; BK_BUDGETK=0; bp_lim=$bp_cap; bp_cap=0
+            bk_select || true
+            if type bk_prune >/dev/null 2>&1; then bk_prune; fi
+            need=$BK_NEEDK
+            vlog "user backup: not finished within ${bp_cap}s limit (${bp_c%% *}), changed to a light backup (${BK_NEEDK}K)"
+            show "Backup timed out, changed to a light backup / 备份超时，已改为轻量备份（只备份设置和阅读进度，书不备份）"
+            vp_step backup "备份超时，已改为轻量备份（约 $((need / 1024)) MB）" "书不备份；装完核对书库"
+            [ -s $BKL ] || return 1
+            bp_s0=$(date +%s)
+            continue
+        fi
+        if [ $bp_rc = 0 ] && [ ! -f $bv.rc ] && gzip -t "$part" 2>/dev/null; then return 0; fi
+        return 1
+    done
+}
+# END bk_pack
+USER_SAFE=; BK_RESULT=empty; BK_FELL=; BK_CAPPED=
 BK_MODE=$(vd_backup_mode)
 # 放得下吗（bk_room 要备份的KB 带不带安装的估算）：剩余空间要够备份 + 100 MB；完整备份另外还要给接下来的安装留出下面“空间预检”
 # 估的那么多（不用镜像的机型：系统装在同一个分区上）。以前完整备份放不下就整个跳过，放得下又可能把安装要的空间吃掉、到预检才失败。
@@ -3059,12 +3232,8 @@ if [ -s $BKL ]; then
         vp_step backup "$bk_l1" "$bk_l2"
         vlog "user backup: ${need}K to back up ($(wc -l < $BKL | tr -d ' ') files)"
         t0=$(date +%s)
-        # 管道的退出码只看 gzip：tar 的失败另外记下来
-        ( { tar -cvf - -C /mnt/us -T $BKL 2>$bv || echo fail > $bv.rc; } | gzip -1 > "$part" ) &
-        bkp=$!
-        bk_watch $bkp $bv "$need"
-        bk_rc=0; wait $bkp || bk_rc=$?
-        if [ $bk_rc = 0 ] && [ ! -f $bv.rc ] && gzip -t "$part" 2>/dev/null; then
+        # 做备份（bk_pack：full 有时间上限，超时自动改成轻量；见上面）
+        if bk_pack; then
             USER_SAFE=/mnt/base-us/veradroid/backup/user-backup-$stamp.tgz
             mv "$part" "$USER_SAFE"; BK_RESULT=ok
             vlog "user backup ok: $USER_SAFE ($(wc -c < "$USER_SAFE") bytes, $(( $(date +%s) - t0 )) s)"
@@ -3096,13 +3265,15 @@ fi
 rm -f $BKL $BKC
 # 这次的备份结果（veradroid/state/backup.last；设置里“已备份的数据”看它：核对书库之前这次的备份不能删）和每份备份是哪种（backup-kinds）
 bk_kind=$BK_MODE; [ "$BK_BUDGETK" = 0 ] && [ "$BK_MODE" != off ] && bk_kind=light
+[ "$BK_CAPPED" = partial ] && bk_kind=partial
 { echo "stamp=$stamp"; echo "mode=$BK_MODE"; echo "kind=$bk_kind"; echo "result=$BK_RESULT"
   if [ -n "$USER_SAFE" ]; then echo "file=${USER_SAFE##*/}"; fi
-  if [ -n "$BK_FELL" ]; then echo "fallback=light"; fi; } > "$VD_STATE/backup.last.tmp" 2>/dev/null && mv -f "$VD_STATE/backup.last.tmp" "$VD_STATE/backup.last" || true
+  if [ -n "$BK_FELL" ]; then echo "fallback=light"; fi
+  if [ -n "$BK_CAPPED" ]; then echo "timeout=$BK_CAPPED"; fi; } > "$VD_STATE/backup.last.tmp" 2>/dev/null && mv -f "$VD_STATE/backup.last.tmp" "$VD_STATE/backup.last" || true
 if [ -n "$USER_SAFE" ]; then
     { tail -n 19 "$VD_STATE/backup-kinds" 2>/dev/null || true; echo "${USER_SAFE##*/} $bk_kind"; } > "$VD_STATE/backup-kinds.tmp" 2>/dev/null && mv -f "$VD_STATE/backup-kinds.tmp" "$VD_STATE/backup-kinds" || true
 fi
-vlog "user backup: mode=$BK_MODE kind=$bk_kind result=$BK_RESULT${USER_SAFE:+ file=${USER_SAFE##*/}}"
+vlog "user backup: mode=$BK_MODE kind=$bk_kind result=$BK_RESULT${USER_SAFE:+ file=${USER_SAFE##*/}}${BK_CAPPED:+ timeout=$BK_CAPPED}"
 # 安装前的 Kindle 书库清单（2026-11-13 事故后加）：新系统第一次开机完成后 after_boot（boot/lib/afterboot.sh 的 boot_data_check）
 # 逐个核对，少了就大声记日志并从上面那份安装前备份补回；核对完改名 .checked。安装器自己启动 Android 时也在这里等它核对。
 DOCS_MANIFEST=/mnt/base-us/veradroid/state/docs-manifest
@@ -3211,7 +3382,12 @@ vd_where_notes
 # Stable identity lives outside $VD because $VD is moved to .bak on every
 # install. It also survives a factory reset of /data.
 if [ ! -s "$STABLE" ]; then
-    usid=$(tr -cd '0-9A-Fa-f' </proc/usid 2>/dev/null | cut -c1-16)
+    # Keep full alphanumeric base-32 Kindle serial (0-9A-Za-z) and reject factory-zeroed placeholders (*000000)
+    usid=$(tr -cd '0-9A-Za-z' </proc/usid 2>/dev/null | cut -c1-16)
+    case "$usid" in
+        ''|*000000) usid= ;;
+    esac
+    [ "${#usid}" -ge 12 ] || usid=
     if [ -z "$usid" ]; then
         usid=$(tr -d '-' </proc/sys/kernel/random/uuid 2>/dev/null | cut -c1-16)
     fi

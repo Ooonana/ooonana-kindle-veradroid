@@ -368,13 +368,15 @@ st_auto_tick() {
     from=$ST_IMG
     st_log "auto: $f MB free in the image, growing $from -> $to MB"
     if st_online_ok; then
-        st_lock || return 0
-        if st_grow_online "$to"; then
-            st_unlock; st_last ok grow "$from" "$to" auto-online; st_notify "grown $from $to"
-        else
-            st_unlock; cut -d. -f1 /proc/uptime > $W/st.wait
-            [ "$(st_img_mb)" = "$to" ] && st_notify "pending $to"      # 文件已加长：下次启动把文件系统补上
-        fi
+        # 审计 r108 #4：vfat 上加长镜像要真的写零（每 8 MB 一次 dd + sync + sleep 1，慢存储上几分钟），而这里是看门狗自己的循环：
+        # 整段放到脱离的后台进程里（ST_LOCK 防重入，下一轮看到锁目录就跳过），看门狗继续拉起命令监听 / 显示桥 / 屏保
+        ( st_lock || exit 0
+          if st_grow_online "$to"; then
+              st_unlock; st_last ok grow "$from" "$to" auto-online; st_notify "grown $from $to"
+          else
+              st_unlock; cut -d. -f1 /proc/uptime > $W/st.wait
+              [ "$(st_img_mb)" = "$to" ] && st_notify "pending $to"      # 文件已加长：下次启动把文件系统补上
+          fi ) </dev/null >/dev/null 2>&1 3>&- &
     else
         echo "$to" > $ST_PENDING; st_notify "pending $to"
     fi

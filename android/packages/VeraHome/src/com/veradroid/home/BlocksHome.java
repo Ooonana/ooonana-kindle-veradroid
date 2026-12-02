@@ -116,6 +116,7 @@ final class BlocksHome {
         Perf.measure(a.perfRoot(), "blocks " + key);
         if (key == HOME || key == FILES) a.ensureLib();
         if (key < 10) dropCats();
+        a.blocksWall(key);
         View v = page(key);
         for (int i = 0; i < body.getChildCount(); i++) {
             View c = body.getChildAt(i);
@@ -123,7 +124,6 @@ final class BlocksHome {
             if (c.getVisibility() != vis) c.setVisibility(vis);
         }
         cur = key;
-        a.blocksWall(key);
         nav.setActive(key == S_LIBRARY ? HOME : key >= 10 ? ME : key);
         if (key == HOME) { tickClock(); BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); } } }); }
         if (key == ME) refreshMe();
@@ -191,7 +191,7 @@ final class BlocksHome {
             Calendar c = Calendar.getInstance();
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
                 + "|" + prefs.getString("la_pkg", "") + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
-                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|d" + Blocks.density(a) + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0);
+                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|d" + Blocks.density(a) + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + prefs.getString("name", "VeraDroid");
         }
         case FILES: return caps + "|" + files.sig();
         case APPS: return appsSig(caps, a.appsVersion());
@@ -261,7 +261,7 @@ final class BlocksHome {
     private String homeLayoutSig() {
         boolean wide = a.getResources().getDisplayMetrics().widthPixels > a.getResources().getDisplayMetrics().heightPixels;
         return Blocks.caps(a) + "/" + Fonts.weight(a) + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + a.libOn()
-            + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + wide + "|" + (a.libOn() ? Lib.all().size() : 0);
+            + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + prefs.getString("name", "VeraDroid") + "|" + wide + "|" + (a.libOn() ? Lib.all().size() : 0);
     }
 
     /** 一张卡片用到的数据（和 sig(HOME) 里的各项对应：每一项都至少落在一张卡片上）。 */
@@ -328,7 +328,9 @@ final class BlocksHome {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
         int n = a.libOn() ? Lib.all().size() : 0;
-        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", "首页", Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
+        String customName = prefs.getString("name", "VeraDroid");
+        String headTitle = (customName.length() > 0 && !"VeraDroid".equals(customName)) ? customName : "首页";
+        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", headTitle, Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
             @Override public void onClick(View v) { a.mainMenu(); }
         }));
         head.setBackground(new Blocks.Veil());   // 有壁纸时标题行也垫一层白（按“卡片遮盖”的浓淡）

@@ -21,6 +21,10 @@ SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系�
 [ -f "$VD/boot/lib/tidy.sh" ] && . "$VD/boot/lib/tidy.sh"
 # 更新前备份的设置和“已备份的数据”（列出 / 删除）：backup.sh
 [ -f "$VD/boot/lib/backup.sh" ] && . "$VD/boot/lib/backup.sh"
+# 书和媒体放在 Kindle 的大空间里（VeraDroid-Media，用户自己开关；docs/media-on-kindle.md）：media.sh
+VM_NEEDS_NS=1   # 3.0 内核（hostns）上 Android 在宿主进不去的私有挂载命名空间里：开机后叠不了可写层，那种机型不提供这个功能（media.sh vm_ns_ok）
+VM_STYLE=bind   # legacy 也用挂载点（和 pw6 / k49 一样）：data/media/0/<目录> 是挂载点。符号链接那种做法（link）在老机型上用不了：Android 的 /sdcard 走 sdcard 守护进程（FUSE），它不认符号链接（读链接直接 ENOSYS），应用在 /sdcard/Books 里什么都看不到（r110 门测在 3.0 / 4.1 模拟器上实测）
+[ -f "$VD/boot/lib/media.sh" ] && . "$VD/boot/lib/media.sh"
 # 有的机型（KT6，eink-emulator 实测）loop 节点只有 /dev/loop/N，没有 /dev/loopN，`mount -o loop` 找不到空闲设备。
 # 先试 mount -o loop，不行就自己挑一个空闲节点用 busybox losetup 绑定。
 # 3.0 内核：ext3 的用户扩展属性（user.*）只有带 user_xattr 挂载才有；PW2 5.12 固件的 mkfs.ext3 不把它写进超级块的默认挂载选项
@@ -269,9 +273,9 @@ wifi_set() { # 0|1
     wd=$(wifi_dis wifi)
     if [ -n "$wd" ]; then
         wn=$(wifi_dis wan); [ "$1" = 1 ] && wv=0 || wv=1
-        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
-        [ "$1" = 1 ] && [ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && lipc-set-prop -i com.lab126.cmd wirelessEnable 1
-    else lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
+        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
+        [ "$1" = 1 ] && [ "$(vd_timeout 5 lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 1
+    else vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
 }
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
 # 当前（子）shell 的唯一临时后缀（写入变量 $1）：BusyBox ash / POSIX sh 的子 shell 共享父 $$，

@@ -151,29 +151,29 @@ int main(void)
     const char *iofile = getenv("VDSHIM_BENCH_FILE");
     if (!iofile || !iofile[0]) iofile = "/tmp/shimtest.io";
     if (flag && flag[0]) {
-        int ffd = open(flag, O_CREAT | O_RDWR | O_TRUNC, 0644);
-        if (ffd >= 0) close(ffd);
+        int ffd = open(flag, O_CREAT | O_RDWR | O_TRUNC, 0644);   /* mode 2 = every fsync a no-op (selective mode: tests/fsync-policy-test.sh) */
+        if (ffd >= 0) { if (write(ffd, "2", 1) < 0) fails++; close(ffd); }
         int iofd = open(iofile, O_CREAT | O_RDWR | O_TRUNC, 0644);
         CHECK(iofd >= 0, "open bench file %s", iofile);
         char blk[4096];
         memset(blk, 0x5a, sizeof(blk));
         CHECK(write(iofd, blk, sizeof(blk)) == (ssize_t)sizeof(blk), "write 4K");
         errno = 0;
-        CHECK(fsync(iofd) == 0 && errno == 0, "fastio on: fsync(valid) == 0");
+        CHECK(fsync(iofd) == 0 && errno == 0, "fastio all (mode 2): fsync(valid) == 0");
         errno = 0;
-        CHECK(fdatasync(iofd) == 0 && errno == 0, "fastio on: fdatasync(valid) == 0");
+        CHECK(fdatasync(iofd) == 0 && errno == 0, "fastio all (mode 2): fdatasync(valid) == 0");
         errno = 0;
-        CHECK(syncfs(iofd) == 0 && errno == 0, "fastio on: syncfs(valid) == 0");
+        CHECK(syncfs(iofd) == 0 && errno == 0, "fastio all (mode 2): syncfs(valid) == 0");
         errno = 0;
-        CHECK(fsync(-1) == -1 && errno == EBADF, "fastio on: fsync(-1) -> EBADF");
+        CHECK(fsync(-1) == -1 && errno == EBADF, "fastio all (mode 2): fsync(-1) -> EBADF");
         errno = 0;
-        CHECK(fdatasync(-1) == -1 && errno == EBADF, "fastio on: fdatasync(-1) -> EBADF");
+        CHECK(fdatasync(-1) == -1 && errno == EBADF, "fastio all (mode 2): fdatasync(-1) -> EBADF");
         errno = 0;
-        CHECK(syncfs(-1) == -1 && errno == EBADF, "fastio on: syncfs(-1) -> EBADF");
+        CHECK(syncfs(-1) == -1 && errno == EBADF, "fastio all (mode 2): syncfs(-1) -> EBADF");
         int cfd = dup(iofd);
         close(cfd);
         errno = 0;
-        CHECK(fsync(cfd) == -1 && errno == EBADF, "fastio on: fsync(closed) -> EBADF");
+        CHECK(fsync(cfd) == -1 && errno == EBADF, "fastio all (mode 2): fsync(closed) -> EBADF");
 
         /* disable fastio -> passthrough real fsync */
         unlink(flag);
@@ -195,7 +195,7 @@ int main(void)
         long long real_us = (long long)(t1.tv_sec - t0.tv_sec) * 1000000LL + (t1.tv_nsec - t0.tv_nsec) / 1000LL;
 
         ffd = open(flag, O_CREAT | O_RDWR | O_TRUNC, 0644);
-        if (ffd >= 0) close(ffd);
+        if (ffd >= 0) { if (write(ffd, "2", 1) < 0) fails++; close(ffd); }
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (int i = 0; i < 100; i++) {
             pwrite(iofd, blk, sizeof(blk), (off_t)(i * 4096));

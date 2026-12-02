@@ -77,7 +77,14 @@ wa_request() { # 编号
     esac
 }
 
-wa_trusted() { [ -n "${CMD_TOK:-}" ] && echo "$CMD_TOK $*" > $X/ctl/cmd; }
+# The leading newline ends any half line an app left in the FIFO (audit r108 #3B): without it "junk" + "<token> install ..." became one line
+# and the token was no longer first. The junk line that results is an unknown verb and ignored.
+wa_trusted() { [ -n "${CMD_TOK:-}" ] && printf '\n%s %s\n' "$CMD_TOK" "$*" > $X/ctl/cmd; }
+# "fifo": VeraHome's way to send the verbs the FIFO now refuses from other apps (cmd.sh gate): the whole line is the data line of the request.
+wa_fifo() { # 一整行命令
+    [ -n "$1" ] || return 1
+    case "${1%% *}" in reclaim|appset|compile|dns|localupdate|storage) wa_trusted "$1" ;; *) t "wa fifo: '${1%% *}' is not a gated verb"; return 1 ;; esac
+}
 
 # 原子写 $X/ctl/apkinst.status（不依赖外部 progress.sh/vp_kvw，PID 临时文件防并发覆盖）
 wa_apkinst_status() { # state name [key=val ...]
@@ -164,6 +171,23 @@ wa_put() { # 编号 uid
     head -c 4194304 > "$o.tmp" && chown "$2" "$o.tmp" && chmod 400 "$o.tmp" && mv -f "$o.tmp" "$o.out" || rm -f "$o.tmp"
 }
 
+# 审计 r108 #15：耗时动词都在后台并行跑，同一类请求（SSH 公钥读-改-写、adb 开关与看门狗的到时关闭）要一个接一个做：
+# 类别各一把目录锁（$W/wa.lock.<类别>，里面记持有者 pid；持有者没了就接管），最多等 60 秒。
+wa_with() { # 类别 命令...
+    _wl=$W/wa.lock.$1; shift; _wi=0
+    until mkdir "$_wl" 2>/dev/null; do
+        _wo=$(cat "$_wl/pid" 2>/dev/null)
+        if [ -n "$_wo" ] && ! kill -0 "$_wo" 2>/dev/null; then rm -rf "$_wl"; continue; fi
+        _wi=$((_wi + 1)); [ $_wi -le 600 ] || { wa_log "wa: lock $_wl busy for 60 s, giving up"; return 1; }
+        usleep 100000 2>/dev/null || sleep 1
+    done
+    _wp=$$; read -r _wp _ < /proc/self/stat 2>/dev/null || true
+    echo "$_wp" > "$_wl/pid" 2>/dev/null
+    "$@"; _wr=$?
+    rm -rf "$_wl"
+    return $_wr
+}
+
 wa_do() { # 编号 uid 动词 参数 数据
     n=$1; u=$2; verb=$3; arg=$4; data=$5
     case "$verb" in
@@ -172,15 +196,15 @@ wa_do() { # 编号 uid 动词 参数 数据
     logtail)  wa_logtail "$arg" | wa_put "$n" "$u" ;;
     shot)     wa_shot "$n" "$u" ;;
     sshstate) wa_sshstate | wa_put "$n" "$u" ;;
-    sshstart) { wa_sshstart; wa_sshstate; } | wa_put "$n" "$u" ;;
-    sshstop)  { wa_sshstop; wa_sshstate; } | wa_put "$n" "$u" ;;
-    sshkeyadd) { wa_sshkeyadd "$data"; wa_sshstate; } | wa_put "$n" "$u" ;;
-    sshkeydel) { wa_sshkeydel "$arg"; wa_sshstate; } | wa_put "$n" "$u" ;;
+    sshstart) { wa_with ssh wa_sshstart; wa_sshstate; } | wa_put "$n" "$u" ;;
+    sshstop)  { wa_with ssh wa_sshstop; wa_sshstate; } | wa_put "$n" "$u" ;;
+    sshkeyadd) { wa_with ssh wa_sshkeyadd "$data"; wa_sshstate; } | wa_put "$n" "$u" ;;
+    sshkeydel) { wa_with ssh wa_sshkeydel "$arg"; wa_sshstate; } | wa_put "$n" "$u" ;;
     adbstate) wa_adbstate | wa_put "$n" "$u" ;;
-    adbstart) { wa_adbstart "$arg"; wa_adbstate; } | wa_put "$n" "$u" ;;
-    adbstop)  { wa_adbstop web; wa_adbstate; } | wa_put "$n" "$u" ;;
-    adbkeyadd) { wa_adbkeyadd "$data"; wa_adbstate; } | wa_put "$n" "$u" ;;
-    adbkeydel) { wa_adbkeydel "$arg"; wa_adbstate; } | wa_put "$n" "$u" ;;
+    adbstart) { wa_with adb wa_adbstart "$arg"; wa_adbstate; } | wa_put "$n" "$u" ;;
+    adbstop)  { wa_with adb wa_adbstop web; wa_adbstate; } | wa_put "$n" "$u" ;;
+    adbkeyadd) { wa_with adb wa_adbkeyadd "$data"; wa_adbstate; } | wa_put "$n" "$u" ;;
+    adbkeydel) { wa_with adb wa_adbkeydel "$arg"; wa_adbstate; } | wa_put "$n" "$u" ;;
     autoupdate) wa_autoupdate "$arg" | wa_put "$n" "$u" ;;
     updatechannel) wa_updatechannel "$arg" | wa_put "$n" "$u" ;;
     # 更新前备份 / 已备份的数据（backup.sh）：改设置、列出、删除。删除只认 backup.sh 自己拼出来的路径
@@ -193,7 +217,7 @@ wa_do() { # 编号 uid 动词 参数 数据
             echo "error=unknown" | wa_put "$n" "$u"
         fi ;;
     backups)  { if type vb_info >/dev/null 2>&1; then echo "ok=1"; vb_info; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
-    backupdel) { if type vb_del >/dev/null 2>&1; then echo "ok=1"; vb_del "$arg"; vb_info; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
+    backupdel) { if type vb_del >/dev/null 2>&1; then echo "ok=1"; wa_with backup vb_del "$arg"; vb_info; else echo "error=unknown"; fi; } | wa_put "$n" "$u" ;;
     storage)  { echo "ok=1"; st_info; } | wa_put "$n" "$u" ;;
     storageresize) case "$arg" in ''|*[!0-9]*) echo "error=nan" ;; *) st_request "$arg"; st_cmd info >/dev/null 2>&1 ;; esac | wa_put "$n" "$u" ;;
     storageauto) case "$arg" in 0|1) st_cmd auto "$arg" >/dev/null 2>&1; echo "ok=1"; st_info ;; *) echo "error=bad value" ;; esac | wa_put "$n" "$u" ;;
@@ -202,7 +226,11 @@ wa_do() { # 编号 uid 动词 参数 数据
     # Root-level commands only VeraHome may start (the FIFO verbs are refused unless they carry CMD_TOK, cmd.sh)
     install)  wa_install "$n" "$data" ;;
     uninstall|fullupdate|diag-upload|feedback) wa_trusted "$verb" ;;
+    fifo)     wa_fifo "$data" ;;
+    # 书和媒体放在 Kindle 空间（media.sh）：开关会在下次启动时搬用户的文件，只认 VeraHome 来的请求（FIFO 谁都能写），info 也走这里
+    media)    wa_trusted media "$arg" ;;
     uninstallapp) case "$arg" in ''|*[!A-Za-z0-9._]*) ;; *) wa_trusted uninstallapp "$arg" ;; esac ;;
+    saverdel) { type saver_delete >/dev/null 2>&1 && saver_delete "$arg" || echo "error=unknown"; } | wa_put "$n" "$u" ;;   # 屏保页删 veradroid/screensaver 里的图（saver.sh saver_delete）
     ctlack)   type ctl_ack >/dev/null 2>&1 && ctl_ack "$arg" wa ;;   # 桌面看完的 ctl 文件（cmd.sh ctl_ack）；不写结果
     *) wa_log "wa: unknown request '$verb'"; echo "error=unknown" | wa_put "$n" "$u" ;;
     esac
@@ -614,8 +642,9 @@ wa_adb_tick() {   # 看门狗每轮：到时间就关（冻结态跳过，解冻
     [ -f $W/adb.until ] || return 0
     [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || {
         u=$(cat $W/adb.until 2>/dev/null)
-        case "$u" in ''|*[!0-9]*) wa_adbstop bad >/dev/null 2>&1; return 0 ;; esac
-        [ "$(cut -d. -f1 "${WA_UPTIME:-/proc/uptime}")" -ge "$u" ] && wa_adbstop timeout >/dev/null 2>&1
+        [ -d $W/wa.lock.adb ] && return 0      # 网页正在开 / 关 adb：这一轮不插手（下一轮再看），否则会把刚开的转发规则又关掉或反过来
+        case "$u" in ''|*[!0-9]*) wa_with adb wa_adbstop bad >/dev/null 2>&1; return 0 ;; esac
+        [ "$(cut -d. -f1 "${WA_UPTIME:-/proc/uptime}")" -ge "$u" ] && wa_with adb wa_adbstop timeout >/dev/null 2>&1
     }
     return 0
 }

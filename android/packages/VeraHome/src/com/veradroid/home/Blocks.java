@@ -182,13 +182,16 @@ final class Blocks {
         if (v >= 16) { c.drawRect(l, t, r, b, p); return; }
         android.graphics.BitmapShader sh = SCREENS.get(v);
         if (sh == null) {
-            byte[] px = new byte[16];
-            for (int i = 0; i < 16; i++) px[i] = (byte) (Theme.BAYER[i] < v ? 255 : 0);
-            android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ALPHA_8);
-            bm.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(px));
+            // Use ARGB_8888 (opaque white / transparent) instead of ALPHA_8 so HWUI & Skia
+            // both render the 4x4 Bayer screen-door pattern identically.
+            int[] px = new int[16];
+            for (int i = 0; i < 16; i++) px[i] = Theme.BAYER[i] < v ? Color.WHITE : Color.TRANSPARENT;
+            android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888);
+            bm.setPixels(px, 0, 4, 0, 0, 4, 4);
             sh = new android.graphics.BitmapShader(bm, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT);
             SCREENS.put(v, sh);
         }
+        p.setFilterBitmap(false);
         p.setShader(sh);
         c.drawRect(l, t, r, b, p);
         p.setShader(null);
