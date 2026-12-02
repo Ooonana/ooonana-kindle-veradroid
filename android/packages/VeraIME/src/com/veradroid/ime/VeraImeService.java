@@ -58,7 +58,8 @@ public class VeraImeService extends InputMethodService {
     private final List<TextView> letterKeys = new ArrayList<TextView>();
     private TextView shiftKey, modeKey, spaceKey, commaKey, periodKey;
     private int rowH = 140;
-    private int lastScreenW, lastScreenH;
+    private int lastScreenW, lastScreenH, lastDensityDpi;
+    private float lastFontScale;
 
     private boolean chinese = true, shift = false, caps = false, numeric = false, symbols = false, passwordField = false;
     private long lastShiftTap = 0;
@@ -188,6 +189,8 @@ public class VeraImeService extends InputMethodService {
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         lastScreenW = dm.widthPixels;
         lastScreenH = dm.heightPixels;
+        lastDensityDpi = dm.densityDpi;
+        lastFontScale = getResources().getConfiguration().fontScale;
         boolean land = dm.widthPixels > dm.heightPixels;
         int padY = root.getPaddingTop() + root.getPaddingBottom();
         int topH = dp(land ? 24 : 26), candH = dp(land ? 40 : 44);
@@ -239,7 +242,9 @@ public class VeraImeService extends InputMethodService {
         super.onConfigurationChanged(newConfig);
         if (root == null) return;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        if (dm.widthPixels == lastScreenW && dm.heightPixels == lastScreenH) return;
+        float fontScale = newConfig != null ? newConfig.fontScale : getResources().getConfiguration().fontScale;
+        if (dm.widthPixels == lastScreenW && dm.heightPixels == lastScreenH
+                && dm.densityDpi == lastDensityDpi && Float.compare(fontScale, lastFontScale) == 0) return;
         setInputView(onCreateInputView());
     }
 
@@ -1340,8 +1345,15 @@ public class VeraImeService extends InputMethodService {
         // 选中了文字（全选 / 选择 + 方向键）：退格删掉选中的部分。deleteSurroundingText 只删选区前面的一个字
         CharSequence sel = null;
         try { sel = c.getSelectedText(0); } catch (Throwable ignored) { }
-        if (sel != null && sel.length() > 0) c.commitText("", 1);
-        else c.deleteSurroundingText(1, 0);
+        if (sel != null && sel.length() > 0) {
+            c.commitText("", 1);
+        } else {
+            CharSequence before = null;
+            try { before = c.getTextBeforeCursor(2, 0); } catch (Throwable ignored) { }
+            int del = (before != null && before.length() == 2
+                    && Character.isSurrogatePair(before.charAt(0), before.charAt(1))) ? 2 : 1;
+            c.deleteSurroundingText(del, 0);
+        }
     }
 
     /** space: the first candidate (normally the whole sentence); nothing typed: a space */

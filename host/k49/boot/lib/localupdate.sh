@@ -105,11 +105,19 @@ START=; [ "${2:-}" = --start ] && START=1
 mkdir -p $W
 if ! mkdir $W/localupdate.lock 2>/dev/null; then
     op=$(cat $W/localupdate.lock/pid 2>/dev/null)
-    [ -n "$op" ] && kill -0 "$op" 2>/dev/null && { echo "another local update is running"; exit 1; }
-    rm -rf $W/localupdate.lock; mkdir $W/localupdate.lock || exit 1
+    if [ -z "$op" ]; then
+        lt=$(stat -c %Y $W/localupdate.lock 2>/dev/null)
+        case "$lt" in ''|*[!0-9]*) echo "another local update is running"; exit 1 ;; esac
+        [ $(( $(date +%s) - lt )) -lt 10 ] && { echo "another local update is running"; exit 1; }
+    elif kill -0 "$op" 2>/dev/null; then
+        case "$(tr '\000' ' ' < "/proc/$op/cmdline" 2>/dev/null)" in
+            *localupdate*) echo "another local update is running"; exit 1 ;;
+        esac
+    fi
+    rm -rf $W/localupdate.lock; mkdir $W/localupdate.lock 2>/dev/null || exit 1
 fi
 read -r mypid _ < /proc/self/stat; echo "$mypid" > $W/localupdate.lock/pid
-trap 'rm -rf $W/localupdate.lock' EXIT
+trap '[ "$(cat $W/localupdate.lock/pid 2>/dev/null)" = "$mypid" ] && rm -rf $W/localupdate.lock' EXIT
 { [ -f "$INCOMPLETE" ] || [ -f /mnt/base-us/veradroid-install.incomplete ]; } && { lg "previous install incomplete, not updating now"; exit 1; }   # root-legacy: 老安装器的标记
 
 # 1. 只按名字挑：先把不合格的改名（不再重试），在合格的里挑最新的

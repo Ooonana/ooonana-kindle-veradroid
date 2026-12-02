@@ -153,12 +153,18 @@ au_others() {
     done
     return 1
 }
+au_others && exit 0
 if [ -d "$LOCK" ]; then
     old=$(cat "$LOCK/pid" 2>/dev/null)
-    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null && au_is "$old"; then exit 0; fi
+    if [ -z "$old" ]; then
+        lt=$(stat -c %Y "$LOCK" 2>/dev/null)
+        case "$lt" in ''|*[!0-9]*) exit 0 ;; esac
+        [ $(( $(date +%s) - lt )) -lt 10 ] && exit 0
+    elif kill -0 "$old" 2>/dev/null && au_is "$old"; then
+        exit 0
+    fi
     rm -rf "$LOCK"
 fi
-au_others && exit 0
 mkdir "$LOCK" 2>/dev/null || exit 0
 echo $$ > "$LOCK/pid"
 trap 'rm -rf "$LOCK" "$TMP" 2>/dev/null' EXIT

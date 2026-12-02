@@ -235,7 +235,8 @@ framework_stop() {
             # 就把框架起回去并记下来——宁可不省内存，也不能让电源键失灵。模式记成 stopfail：返回时照样要把跟着框架停掉的任务起回去。
             i=0; ok=
             while [ $i -lt 12 ]; do
-                [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && kill -0 "$(cat $W/vdkaf.pid 2>/dev/null)" 2>/dev/null && { ok=1; break; }
+                _vp=$(cat $W/vdkaf.pid 2>/dev/null)
+                [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" = 1 ] && [ -n "$_vp" ] && kill -0 "$_vp" 2>/dev/null && { ok=1; break; }
                 [ -f $FWD/abort ] && { ok=abort; break; }
                 sleep 1; i=$((i + 1))
             done

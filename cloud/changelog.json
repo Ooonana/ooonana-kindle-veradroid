@@ -1,5 +1,17 @@
 [
   {
+    "date": "2026-12-03",
+    "version": "1.94",
+    "k49_version": "2.02",
+    "legacy_version": "0.8.103",
+    "title": "PW6 1.94 / 其他机型 2.02 / 老机型 0.8.103：修复老机型电源键偶发失灵与自动/本地更新锁目录竞态；修复 VeraIME 切换 DPI/字体缩放错位与退格劈断 Emoji（VeraIME 0.25.11 / 71）",
+    "items": [
+      "修复老机型 framework.sh 中 BusyBox kill -0 \"\" 返回 0 绕过 vdkaf 自检、偶发导致电源键失灵的问题。",
+      "修复 VeraIME 切换按应用 DPI 或字体缩放时键盘与候选栏缩放错位，并修复退格键劈断 Emoji/生僻字（UTF-16 代理对）的问题（VeraIME 0.25.11）。",
+      "修复 localupdate.sh 与 auto-update.sh 空 PID 锁目录竞态（新增 10 秒宽限与进程归属校验）。"
+    ]
+  },
+  {
     "date": "2026-12-02",
     "version": "1.93",
     "k49_version": "2.01",
