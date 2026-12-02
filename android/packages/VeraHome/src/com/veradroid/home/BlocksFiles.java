@@ -321,17 +321,23 @@ final class BlocksFiles {
 
     private void fileMenu(final Item it) {
         final File f = it.file();
-        new VeraDialog.Builder(a).title(f.getName()).items(new String[] { "打开", "重命名…", "移动到…", "删除…", "多选" }, new VeraDialog.OnPick() {
-            @Override public void onPick(int w) {
-                List<String> one = new ArrayList<String>(); one.add(f.getAbsolutePath());
-                switch (w) {
-                case 0: it.open(); break;
-                case 1: renameDialog(f); break;
-                case 2: moveDialog(one); break;
-                case 3: deleteDialog(one); break;
-                default: selecting = true; picked.clear(); picked.add(f.getAbsolutePath()); render(); a.changed(); break;
-                }
-            }
+        final List<String> opts = new ArrayList<String>();
+        final List<Runnable> acts = new ArrayList<Runnable>();
+        final List<String> one = new ArrayList<String>(); one.add(f.getAbsolutePath());
+        opts.add("打开"); acts.add(new Runnable() { @Override public void run() { it.open(); } });
+        opts.add("重命名…"); acts.add(new Runnable() { @Override public void run() { renameDialog(f); } });
+        opts.add("移动到…"); acts.add(new Runnable() { @Override public void run() { moveDialog(one); } });
+        if (seg == 0) {
+            opts.add("从最近移除（保留文件）"); acts.add(new Runnable() { @Override public void run() {
+                Lib.removeFromRecent(a, f.getAbsolutePath());
+                render(); a.changed();
+                VeraToast.show(a, "已从最近阅读移除（文件已保留）");
+            } });
+        }
+        opts.add("删除…"); acts.add(new Runnable() { @Override public void run() { deleteDialog(one); } });
+        opts.add("多选"); acts.add(new Runnable() { @Override public void run() { selecting = true; picked.clear(); picked.add(f.getAbsolutePath()); render(); a.changed(); } });
+        new VeraDialog.Builder(a).title(f.getName()).items(opts.toArray(new String[0]), new VeraDialog.OnPick() {
+            @Override public void onPick(int w) { acts.get(w).run(); }
         }).negative("取消", null).show();
     }
 
@@ -660,7 +666,7 @@ final class BlocksFiles {
         switch (seg) {
         case 0:
             if (!a.libOn()) break;
-            for (final Lib.Book b : Lib.sorted(Lib.SORT_RECENT, Lib.FILTER_ALL, null)) out.add(bookItem(b));
+            for (final Lib.Book b : Lib.sorted(Lib.SORT_RECENT, Lib.FILTER_ALL, null)) if (!b.hideRecent) out.add(bookItem(b));
             break;
         case 1:
             if (ROOT.equals(path)) {

@@ -1092,6 +1092,12 @@ public class HomeActivity extends Activity {
                 .positive("知道了", null).show();
         } });
         items.add("默认阅读器…"); acts.add(new Runnable() { @Override public void run() { readerDefaultDialog(); } });
+        if (!b.hideRecent) {
+            items.add("从最近移除（保留文件）"); acts.add(new Runnable() { @Override public void run() {
+                Lib.removeFromRecent(HomeActivity.this, b.path);
+                VeraToast.show(HomeActivity.this, "已从最近阅读移除（文件已保留）");
+            } });
+        }
         items.add("删除…"); acts.add(new Runnable() { @Override public void run() {
             confirm("删除《" + b.title + "》？", "文件会从设备上删掉，不能恢复。", new Runnable() {
                 @Override public void run() { if (!Lib.delete(HomeActivity.this, b)) VeraToast.show(HomeActivity.this, "删不掉（权限或只读）"); }

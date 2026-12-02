@@ -68,7 +68,7 @@ public class ReaderActivity extends Activity {
     private String fontPath, fontName = "系统默认", bookTitle = "";
     private float lineSpacing = 1.35f;
     /** 对齐：0 左对齐、1 居中、2 两端对齐（两端对齐和左对齐断行一样，只是画的时候把每行拉满，见 JustifiedText）。 */
-    private int marginDp = 24, align = 0;
+    private int marginDp = 24, vmarginDp = 32, align = 0;
     /** 段距（字高的倍数，0 = 没有；默认 0.35em 配合单换行段落紧凑自然）、首行缩进（字数）、极简全屏（不显示页脚）、点按方式（0 左边上一页 / 1 全屏下一页）。 */
     private float paraSpacing = 0.35f;
     private int indent = 0, tapMode = 0;
@@ -335,10 +335,11 @@ public class ReaderActivity extends Activity {
         g.tp.setTypeface(typeface());
         g.tp.setTextSize(textSize * dm.scaledDensity);
         g.w = Math.max(200, dm.widthPixels - 2 * dp(marginDp));
-        // 正文区域高度：隐藏工具栏时正文占满整屏（上边距 dp(34) 给状态栏，下边距 dp(30) 给页脚）。
+        // 正文区域高度：隐藏工具栏时正文占满整屏（默认 vmarginDp=32 -> 上边距 dp(34) 给状态栏，下边距 dp(30) 给页脚）。
         // 打开书时正文还没排版，先按屏幕高度算；排版后实际高度不一样才改（见 onCreate 里的监听），前后用的是同一个数。
         int viewH = availH > 0 ? availH : dm.heightPixels;
-        g.h = Math.max(240, viewH - dp(34) - dp(30));
+        int topPad = dp(vmarginDp + 2), botPad = dp(Math.max(20, vmarginDp - 2));
+        g.h = Math.max(240, viewH - topPad - botPad);
         g.al = align == 1 ? android.text.Layout.Alignment.ALIGN_CENTER : android.text.Layout.Alignment.ALIGN_NORMAL;
         g.sig = textSize + "|" + lineSpacing + "|" + marginDp + "|" + align + "|" + fontPath + "|" + g.w + "x" + g.h + (indent > 0 || paraSpacing > 0 ? "|" + indent + "|" + paraSpacing : "");
         g.indentPx = Math.round(indent * textSize * dm.scaledDensity);
@@ -1854,7 +1855,7 @@ public class ReaderActivity extends Activity {
                 // 整本还没分完页（先显示的那一页）：只记位置，不动页码和总页数
                 if (!isPdf && provIndex >= 0) {
                     SharedPreferences.Editor e = prefs().edit().putInt("c:" + path, provIndex).putInt("o:" + path, provStart)
-                        .putLong("r:" + path, System.currentTimeMillis());
+                        .putLong("r:" + path, System.currentTimeMillis()).remove("hr:" + path);
                     // 从目录跳到了别的章：续读时先读的那个文件也要跟着改（以前这里只在同一章里往后翻，文件名不会变）
                     if (provChapter != null && provChapter.entry != null) e.putString("e:" + path, provChapter.entry);
                     e.apply();
@@ -1863,7 +1864,7 @@ public class ReaderActivity extends Activity {
             }
             SharedPreferences.Editor e = prefs().edit().putInt("p:" + path, page).putInt("t:" + path, total)
                  .putInt("s:" + path, textSize);       // p: / t: 还给图书馆算百分比
-            e.putLong("r:" + path, System.currentTimeMillis());   // 上次阅读时间：书库“最近”排序用
+            e.putLong("r:" + path, System.currentTimeMillis()).remove("hr:" + path);   // 上次阅读时间：书库“最近”排序用
             if (!isPdf && !pages.isEmpty()) {
                 Page cur = pages.get(Math.max(0, Math.min(pages.size() - 1, page)));
                 e.putInt("c:" + path, cur.chapter).putInt("o:" + path, cur.start);
@@ -1963,6 +1964,7 @@ public class ReaderActivity extends Activity {
             fontName = p.getString("fontName", home.getString("reader_font_name", "系统默认"));
             lineSpacing = p.getFloat("line", 1.35f);
             marginDp = p.getInt("margin", 24);
+            vmarginDp = Math.max(24, Math.min(80, p.getInt("vmargin", 32)));
             align = Math.max(0, Math.min(2, p.getInt("align", 0)));
             paraSpacing = p.getFloat("para", 0.35f);
             indent = p.getInt("indent", 0);
@@ -1976,7 +1978,7 @@ public class ReaderActivity extends Activity {
     private void saveStyle() {
         try {
             prefs().edit().putInt("size", textSize).putString("font", fontPath).putString("fontName", fontName)
-                .putFloat("line", lineSpacing).putInt("margin", marginDp).putInt("align", align)
+                .putFloat("line", lineSpacing).putInt("margin", marginDp).putInt("vmargin", vmarginDp).putInt("align", align)
                 .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putInt("tapmode", tapMode)
                 .putInt("bg", bgMode).putString("bgimg", bgImg).commit();
             Store.prefs(this, "home").edit().putString("reader_font_path", fontPath)
@@ -2181,7 +2183,7 @@ public class ReaderActivity extends Activity {
         content.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         content.setIncludeFontPadding(true);
         int m = dp(marginDp);
-        content.setPadding(m, dp(34), m, dp(30));   // 下面 30dp 留给页脚
+        content.setPadding(m, dp(vmarginDp + 2), m, dp(Math.max(20, vmarginDp - 2)));   // 默认 vmarginDp=32 -> 上 34dp 状态栏 / 下 30dp 页脚
         content.setGravity(align == 1 ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL) : (Gravity.TOP | Gravity.START));
         content.setJustify(align == 2);
     }
@@ -2350,6 +2352,19 @@ public class ReaderActivity extends Activity {
             marginRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         box.addView(marginRow);
+
+        box.addView(Ui.text(this, "上下边距", 17, true));
+        LinearLayout vmarginRow = new LinearLayout(this);
+        vmarginRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] vmarginVals = { 24, 32, 48 };
+        for (int i = 0; i < marginNames.length; i++) {
+            final int vmv = vmarginVals[i];
+            View b = Ui.button(this, marginNames[i], 14, vmarginDp == vmv, new View.OnClickListener() {
+                @Override public void onClick(View v) { vmarginDp = vmv; saveStyle(); rebuildKeepPosition(); d.dismiss(); }
+            });
+            vmarginRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(vmarginRow);
 
         box.addView(Ui.text(this, "对齐", 17, true));
         LinearLayout alignRow = new LinearLayout(this);
@@ -2770,6 +2785,7 @@ public class ReaderActivity extends Activity {
     private static final float[] LINE_V = { 1.0f, 1.1f, 1.2f, 1.3f, 1.35f, 1.4f, 1.5f, 1.6f, 1.7f, 1.8f, 2.0f };
     private static final float[] PARA_V = { 0f, 0.25f, 0.35f, 0.5f, 0.75f, 1.0f, 1.5f };
     private static final int[] MARGIN_V = { 8, 12, 16, 20, 24, 30, 36, 44, 56 };
+    private static final int[] VMARGIN_V = { 24, 28, 32, 38, 44, 52, 60, 72 };
 
     private static String[] labels(float[] v, String unit) { String[] o = new String[v.length]; for (int i = 0; i < v.length; i++) o[i] = (v[i] == 0 ? "无" : String.format(Locale.US, "%.2f", v[i]).replaceAll("0+$", "").replaceAll("\\.$", "") + unit); return o; }
     private static int nearest(float[] v, float x) { int b = 0; for (int i = 0; i < v.length; i++) if (Math.abs(v[i] - x) < Math.abs(v[b] - x)) b = i; return b; }
@@ -2796,6 +2812,11 @@ public class ReaderActivity extends Activity {
         for (int i = 0; i < mL.length; i++) { mL[i] = MARGIN_V[i] + " dp"; if (Math.abs(MARGIN_V[i] - marginDp) < Math.abs(MARGIN_V[mi] - marginDp)) mi = i; }
         sheetRow("左右边距", "Margin", new Blocks.Stepper(this, mL, mi, new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { marginDp = MARGIN_V[i]; saveStyle(); if (footView != null) footView.setPadding(dp(marginDp), 0, dp(marginDp), dp(6)); rebuildKeepPosition(); } }));
+        String[] vmL = new String[VMARGIN_V.length];
+        int vmi = 0;
+        for (int i = 0; i < vmL.length; i++) { vmL[i] = VMARGIN_V[i] + " dp"; if (Math.abs(VMARGIN_V[i] - vmarginDp) < Math.abs(VMARGIN_V[vmi] - vmarginDp)) vmi = i; }
+        sheetRow("上下边距", "Vertical margin", new Blocks.Stepper(this, vmL, vmi, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { vmarginDp = VMARGIN_V[i]; saveStyle(); rebuildKeepPosition(); } }));
         sheetRow("首行缩进", "First-line indent", new Blocks.Stepper(this, new String[] { "无", "1 字", "2 字" }, Math.max(0, Math.min(2, indent)), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { indent = i; saveStyle(); rebuildKeepPosition(); } }));
         sheetRow("对齐", "Alignment", new Blocks.Stepper(this, new String[] { "左对齐", "居中", "两端对齐" }, Math.max(0, Math.min(2, align)), new Blocks.Stepper.Listener() {

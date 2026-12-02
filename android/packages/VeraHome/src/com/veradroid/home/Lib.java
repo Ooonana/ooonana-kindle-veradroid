@@ -51,6 +51,7 @@ final class Lib {
         int percent;          // 0..100
         boolean done;         // 用户标为已读
         long lastRead;        // 上次打开的时间；0 = 没打开过
+        boolean hideRecent;   // 用户从“最近阅读”中移除（保留文件）；重新打开后恢复
         boolean noCover;      // 生成过，确实没有封面（TXT 等）
         Book(String p) { path = p; file = new File(p); title = base(file.getName()); }
         String ext() { return Lib.ext(file.getName()); }
@@ -127,9 +128,10 @@ final class Lib {
                 int at = p.getInt("p:" + b.path, 0), total = p.getInt("t:" + b.path, 0);
                 boolean done = p.getBoolean("d:" + b.path, false);
                 int pct = done ? 100 : total > 0 ? Math.min(100, (at + 1) * 100 / total) : 0;
-                long r = p.getLong("r:" + b.path, total > 0 ? 1 : 0);   // 旧版本读过的书没有时间，只知道读过
-                if (pct != b.percent || done != b.done || r != b.lastRead) ch = true;
-                b.percent = pct; b.done = done; b.lastRead = r;
+                boolean hr = p.getBoolean("hr:" + b.path, false);
+                long r = hr ? 0 : p.getLong("r:" + b.path, total > 0 ? 1 : 0);   // 旧版本读过的书没有时间，只知道读过
+                if (pct != b.percent || done != b.done || r != b.lastRead || hr != b.hideRecent) ch = true;
+                b.percent = pct; b.done = done; b.lastRead = r; b.hideRecent = hr;
             }
         } catch (Throwable ignored) { }
         if (ch) version++;
@@ -155,8 +157,21 @@ final class Lib {
 
     static void touch(Context c, Book b) {
         b.lastRead = System.currentTimeMillis();
-        Store.prefs(c, "reader").edit().putLong("r:" + b.path, b.lastRead).apply();
+        b.hideRecent = false;
+        Store.prefs(c, "reader").edit().putLong("r:" + b.path, b.lastRead).remove("hr:" + b.path).apply();
         version++;
+    }
+
+    /** 仅从“最近阅读”移除（不删磁盘文件，保留进度；再次打开时自动回到最近列表）。 */
+    static void removeFromRecent(Context c, String path) {
+        if (c == null || path == null || path.length() == 0) return;
+        Store.prefs(c, "reader").edit().remove("r:" + path).putBoolean("hr:" + path, true).apply();
+        Book b = known.get(path);
+        if (b != null) {
+            b.lastRead = 0;
+            b.hideRecent = true;
+        }
+        changed(true);
     }
 
     // ------------------------------------------------------------------ scan (background)
@@ -303,7 +318,10 @@ final class Lib {
     /** “最近阅读”：读过的书按上次阅读时间排（最新的在前）；不够 n 本再用最近放进来的没读过的书补上。 */
     static List<Book> recentlyRead(int n) {
         List<Book> read = new ArrayList<Book>(), unread = new ArrayList<Book>();
-        for (Book b : books) (b.lastRead > 1 ? read : unread).add(b);
+        for (Book b : books) {
+            if (b.hideRecent) continue;
+            (b.lastRead > 1 ? read : unread).add(b);
+        }
         Collections.sort(read, new Comparator<Book>() { @Override public int compare(Book a, Book b) {
             int r = Long.compare(b.lastRead, a.lastRead); return r != 0 ? r : a.path.compareTo(b.path); } });
         Collections.sort(unread, new Comparator<Book>() { @Override public int compare(Book a, Book b) {
@@ -538,7 +556,7 @@ final class Lib {
         finally { android.os.StrictMode.setVmPolicy(vp); }
     }
 
-    private static final String[] READER_PFX = { "p:", "t:", "s:", "c:", "o:", "e:", "ch:", "st:", "fl:", "r:", "bm:", "d:" };
+    private static final String[] READER_PFX = { "p:", "t:", "s:", "c:", "o:", "e:", "ch:", "st:", "fl:", "r:", "hr:", "bm:", "d:" };
 
     /** 删书后同步清理该路径在 reader 偏好里的书签与全部进度键。 */
     static void purgeReaderState(Context c, String path) {
