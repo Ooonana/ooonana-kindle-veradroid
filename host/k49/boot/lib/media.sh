@@ -242,6 +242,14 @@ vm_copy_one() { # 原 目标
     return 0
 }
 
+# 迁回系统盘（ext4）后，把宿主 root 拷回来的目录 / 文件归还给 Android media_rw（1023:1023）并恢复可写权限（不跟随符号链接）
+vm_fix_ext4_perms() {
+    [ ! -L "$1" ] && [ -d "$1" ] || return 0
+    find "$1" ! -type l -exec chown 1023:1023 {} + 2>/dev/null || chown -R 1023:1023 "$1" 2>/dev/null || true
+    find "$1" -type d ! -type l -exec chmod 777 {} + 2>/dev/null || chmod -R a+rwX "$1" 2>/dev/null || true
+    find "$1" -type f ! -type l -exec chmod 666 {} + 2>/dev/null || true
+}
+
 # ---- 迁移一个目录（Android 没在运行时）----
 # vm_move 模式 目录：on = 系统盘 -> vfat；off = vfat -> 系统盘。结果写 media.last。返回 0 = 完成（含 partial），1 = 没做（refused / failed）
 vm_move() {
@@ -268,6 +276,7 @@ vm_move() {
     if [ -L "$vm_sd" ]; then vm_last refused "$vm_mode" "$VM_CUR" 0 0 islink 0; return 1; fi
     if [ -d "$vm_sd" ] && type mounts_under >/dev/null 2>&1 && mounts_under "$vm_sd" 1; then vm_last refused "$vm_mode" "$VM_CUR" 0 0 mounted 0; return 1; fi
     if [ "$vm_mode" = off ] && [ ! -d "$vm_sd" ]; then
+        vm_fix_ext4_perms "$vm_dd"
         vm_on_set "$VM_CUR" del; vm_last ok off "$VM_CUR" 0 0 empty 0; return 0
     fi
     [ -d "$vm_sd" ] || { vm_last ok "$vm_mode" "$VM_CUR" 0 0 empty 0; [ "$vm_mode" = on ] && vm_on_set "$VM_CUR" add; return 0; }
@@ -344,6 +353,7 @@ vm_move() {
     fi
     # off：留在 vfat 上没搬成的（核对失败的）还在原处；全搬完了就把空目录拿掉
     if [ "$vm_left" -eq 0 ]; then rmdir "$vm_sd" 2>/dev/null; fi
+    vm_fix_ext4_perms "$vm_dd"
     if [ "$vm_moved" -eq 0 ] && [ "$vm_left" -gt 0 ]; then vm_last failed off "$VM_CUR" 0 "$vm_left" copyfail "$vm_mb"; return 1; fi
     vm_on_set "$VM_CUR" del || { vm_last failed off "$VM_CUR" "$vm_moved" "$vm_left" conf "$vm_mb"; return 1; }
     [ "$vm_left" -gt 0 ] && vm_r=partial || vm_r=ok

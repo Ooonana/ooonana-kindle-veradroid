@@ -214,6 +214,7 @@ final class Dl {
         if (planned != n) { clear(out); dir.mkdirs(); write(plan, (size + " " + n).getBytes("UTF-8")); }
         final long len = (size + n - 1) / n;
         final Exception[] err = new Exception[1];
+        final boolean[] fallback200 = { false };
         final HttpURLConnection[] activeConns = new HttpURLConnection[n];
         final List<Thread> ts = new ArrayList<Thread>();
         for (int i = 0; i < n; i++) {
@@ -225,6 +226,7 @@ final class Dl {
             Thread t = new Thread(new Runnable() { @Override public void run() {
                 try {
                     synchronized (err) {
+                        if (fallback200[0]) return;
                         if (err[0] instanceof HttpError) {
                             int c = ((HttpError) err[0]).code;
                             if (c == 401 || c == 403 || c == 404 || c == 429) return;
@@ -232,12 +234,16 @@ final class Dl {
                     }
                     range(src, f, a + f.length(), b, mirror, meter, activeConns, idx);
                 } catch (Exception e) {
-                    boolean fatal = false;
+                    boolean abort = false;
                     synchronized (err) {
                         if (e instanceof HttpError) {
                             HttpError he = (HttpError) e;
-                            if (he.code == 401 || he.code == 403 || he.code == 404 || he.code == 429) {
-                                fatal = true;
+                            if (he.code == 200) {
+                                fallback200[0] = true;
+                                abort = true;
+                                if (err[0] == null) err[0] = he;
+                            } else if (he.code == 401 || he.code == 403 || he.code == 404 || he.code == 429) {
+                                abort = true;
                                 if (!(err[0] instanceof HttpError)) err[0] = he;
                             } else if (err[0] == null) {
                                 err[0] = e;
@@ -246,7 +252,7 @@ final class Dl {
                             err[0] = e;
                         }
                     }
-                    if (fatal) abortActive(activeConns, ts);
+                    if (abort) abortActive(activeConns, ts);
                 }
             }}, "StoreSeg" + i);
             ts.add(t);
@@ -267,14 +273,23 @@ final class Dl {
             }
         }
         Exception firstErr;
-        synchronized (err) { firstErr = err[0]; }
+        boolean doFallback200;
+        synchronized (err) {
+            firstErr = err[0];
+            doFallback200 = fallback200[0];
+        }
         if (firstErr instanceof HttpError) {
-            // Proxy/server ignored Range and returned 200: fall back cleanly to single-connection resume/restart.
-            if (((HttpError) firstErr).code == 200) {
-                clear(out);
-                single(src, out, size, p, mirror, meter);
-                return;
-            }
+            int c = ((HttpError) firstErr).code;
+            if (c == 401 || c == 403 || c == 404 || c == 429) throw firstErr;
+        }
+        if (doFallback200) {
+            // Proxy/server ignored Range and returned 200: fall back cleanly to single-connection download
+            // with a fresh Meter so stale warmup/samples from aborted segments cannot trigger a false Slow.
+            clear(out);
+            single(src, out, size, p, mirror, meter != null ? new Meter() : null);
+            return;
+        }
+        if (firstErr instanceof HttpError) {
             throw firstErr;
         }
         if (meter != null && meter.cancel) {

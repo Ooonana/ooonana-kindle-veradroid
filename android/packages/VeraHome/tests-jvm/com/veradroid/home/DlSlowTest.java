@@ -144,6 +144,56 @@ public class DlSlowTest {
         java.net.ServerSocket dead = new java.net.ServerSocket(0); int deadPort = dead.getLocalPort(); dead.close();
         try { Dl.fetchOnce(Arrays.asList("http://127.0.0.1:" + deadPort + "/x"), bo, 3000000, null, null); } catch (Throwable ignored) { }
         check(new File(bs, "0").length() == 500000 && new File(bs, "plan").isFile(), "pieces survive a probe blip");
+        // Segmented HTTP 200 fallback: even if another segment hits IOException first and another mirror is reachable
+        // (meter != null), sibling segments abort promptly and single() finishes with a fresh Meter.
+        final byte[] fbData = new byte[3 << 20];
+        new Random(200).nextBytes(fbData);
+        final java.util.concurrent.atomic.AtomicInteger segReqs = new java.util.concurrent.atomic.AtomicInteger();
+        HttpServer fbSrv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        fbSrv.createContext("/", (HttpExchange x) -> {
+            String r = x.getRequestHeaders().getFirst("Range");
+            if (r != null && r.equals("bytes=0-262143")) {
+                x.getResponseHeaders().set("Content-Range", "bytes 0-262143/" + fbData.length);
+                x.sendResponseHeaders(206, 262144);
+                try (OutputStream o = x.getResponseBody()) { o.write(fbData, 0, 262144); }
+                return;
+            }
+            if (r != null && r.startsWith("bytes=")) {
+                int k = segReqs.incrementAndGet();
+                if (k == 1) {
+                    // First segment fails with IOException (abrupt close) before sibling gets HTTP 200
+                    x.close();
+                    return;
+                }
+                if (k == 2) {
+                    // Second segment gets HTTP 200 (proxy ignored Range)
+                    try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+                    x.sendResponseHeaders(200, 0);
+                    x.close();
+                    return;
+                }
+                // Remaining sibling segments stall until aborted
+                try { Thread.sleep(15000); } catch (InterruptedException ignored) { }
+                x.close();
+                return;
+            }
+            // Fallback single() request without Range: serve full body
+            x.sendResponseHeaders(200, fbData.length);
+            try (OutputStream o = x.getResponseBody()) { o.write(fbData); }
+        });
+        fbSrv.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
+        fbSrv.start();
+        // Second reachable candidate (slower probe) so fetchOnce creates a non-null Meter
+        HttpServer fbBackup = server(0, new int[] {0}, 400);
+        String fbU1 = "http://127.0.0.1:" + fbSrv.getAddress().getPort() + "/api/store/download/20";
+        String fbU2 = "http://127.0.0.1:" + fbBackup.getAddress().getPort() + "/api/store/download/20";
+        File fbOut = new File(dir, "fb200.apk"); Dl.clear(fbOut);
+        long fbT0 = System.currentTimeMillis();
+        Dl.fetchOnce(Arrays.asList(fbU1, fbU2), fbOut, fbData.length, null, new HashSet<String>());
+        long fbMs = System.currentTimeMillis() - fbT0;
+        check(fbOut.length() == fbData.length && Arrays.equals(Files.readAllBytes(fbOut.toPath()), fbData), "200 fallback: complete and identical despite sibling IOException");
+        check(fbMs < 8000, "200 fallback: sibling segments aborted promptly (" + fbMs + " ms)");
+        fbSrv.stop(0); fbBackup.stop(0);
         System.out.println(fails == 0 ? "DlSlowTest: ok" : "DlSlowTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

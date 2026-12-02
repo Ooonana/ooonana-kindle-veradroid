@@ -429,7 +429,7 @@ final class BlocksFiles {
                     VeraToast.show(a, "正在移动 " + copyPaths.size() + " 项…");
                     endSelectQuiet();
                     new Thread(new Runnable() { @Override public void run() {
-                        int ok = 0, skipped = 0, blocked = 0, selfErr = 0;
+                        int ok = 0, skipped = 0, blocked = 0, selfErr = 0, srcLeft = 0;
                         dir.mkdirs();
                         boolean toKindle = inKindle(dir);
                         for (String p : copyPaths) {
@@ -450,8 +450,12 @@ final class BlocksFiles {
                                 if (f.renameTo(to)) {
                                     movedOk = true;
                                 } else if (copyTree(f, to)) {
-                                    if (deleteTree(f, null)) movedOk = true;
-                                    else deleteTree(to, null);
+                                    // Copy succeeded: keep destination intact even if source cleanup is partial.
+                                    movedOk = true;
+                                    if (!deleteTree(f, null)) srcLeft++;
+                                } else {
+                                    // Copy failed: remove partial destination so retries are not blocked.
+                                    deleteTree(to, null);
                                 }
                                 if (movedOk) {
                                     migrateReaderPrefsDir(a, f, finalTo);
@@ -476,7 +480,7 @@ final class BlocksFiles {
                                 }
                             }
                         }
-                        final int moved = ok, skipCnt = skipped, blkCnt = blocked, selfCnt = selfErr;
+                        final int moved = ok, skipCnt = skipped, blkCnt = blocked, selfCnt = selfErr, leftCnt = srcLeft;
                         a.runOnUiThread(new Runnable() { @Override public void run() {
                             if (a.isFinishing()) return;
                             String msg;
@@ -487,6 +491,7 @@ final class BlocksFiles {
                                 if (skipCnt > 0) msg += "（" + skipCnt + " 项已存在跳过）";
                                 if (blkCnt > 0) msg += "（" + blkCnt + " 项受保护跳过）";
                                 if (selfCnt > 0) msg += "（" + selfCnt + " 个文件夹不能移入自身）";
+                                if (leftCnt > 0) msg += "（" + leftCnt + " 个原文件夹有残留未删完，已保留目标副本）";
                             }
                             VeraToast.show(a, msg);
                             changedOnDisk(dir);

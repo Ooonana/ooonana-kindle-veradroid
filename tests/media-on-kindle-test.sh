@@ -136,6 +136,12 @@ ck "s5b data still on vfat" "$before" "$(sums $ROOT/Books)"; ck "s5b still on" B
 vm vm_move off Books; ck "s5b off result" ok "$(lastv result)"; ck "s5b off list" "" "$(sed -n 's/^on=//p' $ST/media.conf)"
 ck "s5b files back in the image (names are vfat-safe now)" "$(echo "$before" | sort)" "$(sums $MD/Books)"
 [ ! -d $ROOT/Books ] || bad "s5b: vfat Books dir must be gone after moving back"
+ck "s5b rolled-back dir mode" "777" "$(stat -c %a "$MD/Books")"
+ck "s5b rolled-back file mode" "666" "$(stat -c %a "$MD/Books/plain.epub")"
+if [ "$(id -u)" = 0 ]; then
+    ck "s5b rolled-back dir owner" "1023:1023" "$(stat -c %u:%g "$MD/Books")"
+    ck "s5b rolled-back file owner" "1023:1023" "$(stat -c %u:%g "$MD/Books/plain.epub")"
+fi
 
 # 2.6 开关校验
 newenv s6

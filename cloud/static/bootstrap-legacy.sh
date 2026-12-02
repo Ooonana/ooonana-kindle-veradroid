@@ -1731,7 +1731,8 @@ vd_download() {
         # 日志：哪个镜像（只写域名）、curl 退出码、这一轮用了多久、下了多少（没有 IP / 路径 / 查询 / 用户信息）
         dw_h=$(vd_host "$(cat "$TMP/dl.src" 2>/dev/null)"); dw_dtt=$(( $(vp_now) - dw_t0 ))
         if [ $DL_RC = 0 ]; then vlog "dlok: mirror=$dw_h elapsed=${dw_dtt}s got=$((dw_sz - dw_a))B total=${dw_sz}B"; rm -f "$TMP"/dl.fc.* 2>/dev/null; return 0; fi
-        [ $dw_t -gt 0 ] && [ $dw_sz -ge $dw_t ] && { vlog "dlok: mirror=$dw_h elapsed=${dw_dtt}s total=${dw_sz}B (already complete)"; return 0; }
+        dw_osz=$(fsize "$dw_o"); dw_osz=${dw_osz:-0}
+        [ $dw_t -gt 0 ] && [ -f "$dw_o" ] && [ "$dw_osz" -ge "$dw_t" ] 2>/dev/null && { vlog "dlok: mirror=$dw_h elapsed=${dw_dtt}s total=${dw_sz}B (already complete)"; return 0; }
         # 服务器不支持断点续传（33 / 36）：只能从头来
         case "$DL_RC" in 33|36) rm -rf "$dw_o" "$dw_o.seg"; dw_sz=0 ;; esac
         [ $((dw_sz - dw_last)) -gt 524288 ] && dw_n=0; dw_last=$dw_sz
