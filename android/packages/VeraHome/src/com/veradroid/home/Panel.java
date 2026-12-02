@@ -750,6 +750,12 @@ final class Panel {
             }
         });
         addCell(go2, cleanLabel);
+        addCell(go2, bigButton("息屏", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                finish();
+                handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("sleepnow"); } }, 150);
+            }
+        }));
         addCell(go2, bigButton("回 Kindle", new View.OnClickListener() { @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); } }));
         offLabel = (TextView) bigButton("关机", new View.OnClickListener() {
             @Override public void onClick(View v) {

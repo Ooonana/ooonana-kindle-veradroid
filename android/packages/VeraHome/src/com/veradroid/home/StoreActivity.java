@@ -740,7 +740,8 @@ public class StoreActivity extends Activity {
                 slow.clear();
             }
             try {
-                Dl.fetchOnce(cands, out, a.size, p, slow);
+                // After 3 failed segmented tries, switch to single-connection HTTP Range resume (206 append / 200 reset).
+                Dl.fetchOnce(cands, out, a.size, p, slow, fails >= 3);
                 if (a.size <= 0 || out.length() == a.size) return;
             } catch (Dl.Slow e) {
                 // 这个源太慢（国内晚上直连镜像常见）：换下一个源，从已经下好的地方接着下，上限防弱网死循环

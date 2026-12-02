@@ -82,6 +82,48 @@ for S in host/legacy/boot/lib/sleep.sh host/k49/boot/lib/sleep.sh host/pw6/boot/
         perl -e "exit($d <= 14 ? 0 : 1)" || bad "$S: wake after a hung lipc-get-prop handled after ${d}s (want <= 14)"
     else bad "$S: wake after a hung lipc-get-prop never handled (sleep_watch blocked in lipc-get-prop)"; fi
     stop_watch
+
+    # ---- 2b. normal readyToSuspend must NOT auto-wake ----
+    (
+        W=$T/w_rts; X=$T/x_rts; VD=$T/vd_rts; SYS=$T/sys_rts; LOG=$T/log_rts
+        rm -rf "$W" "$X" "$T/rts.applied"; mkdir -p "$W" "$X/ctl" "$VD" "$SYS"
+        export W X VD SYS LOG
+        t() { :; }; sleep_plog() { :; }; alive() { return 0; }; freezer_state() { echo THAWED; }; kindle_ui_mode() { echo stop; }
+        . "$S"
+        sleep_apply() { echo "$1" >> "$T/rts.applied"; echo "$1" > "$W/sleep.cur"; [ "$1" = active ] && rm -f "$W/saver_frozen"; }
+        sleep_raw_state() { echo readyToSuspend; }
+        sleep() { :; }
+        me=$$
+        echo $$ > "$W/sleep.pid"
+        echo saver > "$W/sleep.cur"
+        : > "$W/saver_frozen"
+        SLEEP_POLL_FAST_N=35
+        ( usleep 400000; rm -f "$W/sleep.pid" ) &
+        sleep_poll_saver
+        [ ! -s "$T/rts.applied" ] || echo "FAIL $S: readyToSuspend triggered auto-wake" > "$T/rts.fail"
+        [ ! -f "$W/sleep.powerd_stuck" ] || echo "FAIL $S: readyToSuspend set powerd_stuck" > "$T/rts.fail"
+    )
+    [ -f "$T/rts.fail" ] && { cat "$T/rts.fail"; fail=1; rm -f "$T/rts.fail"; }
+
+    # ---- 2c. 3 consecutive __TIMEOUT__ must recover ----
+    (
+        W=$T/w_to; X=$T/x_to; VD=$T/vd_to; SYS=$T/sys_to; LOG=$T/log_to
+        rm -rf "$W" "$X" "$T/to.applied"; mkdir -p "$W" "$X/ctl" "$VD" "$SYS"
+        export W X VD SYS LOG
+        t() { :; }; sleep_plog() { :; }; alive() { return 0; }; freezer_state() { echo THAWED; }; kindle_ui_mode() { echo stop; }
+        . "$S"
+        sleep_apply() { echo "$1" >> "$T/to.applied"; echo "$1" > "$W/sleep.cur"; [ "$1" = active ] && rm -f "$W/saver_frozen"; }
+        sleep_raw_state() { echo __TIMEOUT__; }
+        sleep() { :; }
+        me=$$
+        echo $$ > "$W/sleep.pid"
+        echo saver > "$W/sleep.cur"
+        : > "$W/saver_frozen"
+        sleep_poll_saver
+        grep -qx active "$T/to.applied" 2>/dev/null || echo "FAIL $S: 3x __TIMEOUT__ did not recover active" > "$T/to.fail"
+        [ -f "$W/sleep.powerd_stuck" ] || echo "FAIL $S: 3x __TIMEOUT__ did not set powerd_stuck" > "$T/to.fail"
+    )
+    [ -f "$T/to.fail" ] && { cat "$T/to.fail"; fail=1; rm -f "$T/to.fail"; }
 done
 
 # ---- 3. legacy: test bookkeeping detached ----

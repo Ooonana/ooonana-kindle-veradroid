@@ -718,8 +718,13 @@ final class Transfer {
                 @Override public void onError(String reason) { sendErr.compareAndSet(null, reason); }
             };
             HostLink.sendInstall(ctx, staged.getAbsolutePath(), sendCb);   // absolute: the host accepts the shared and our own staging folder
-            long retryMs = Math.max(25000L, staged.length() / (2L * 1024L * 1024L) * 1000L);
-            long noAckTimeoutMs = Math.max(90000L, retryMs + 60000L);
+            long apkBytes = staged.length();
+            long retryMs = Math.max(25000L, apkBytes / (1024L * 1024L) * 1000L);
+            long noAckTimeoutMs = Math.max(90000L, retryMs + 90000L);
+            if (apkBytes >= 80L * 1024L * 1024L) {
+                retryMs = Math.max(retryMs, 120000L);
+                noAckTimeoutMs = Math.max(noAckTimeoutMs, 240000L);
+            }
             long startUp = android.os.SystemClock.uptimeMillis(), untilUp = startUp + INSTALL_WAIT_MS;
             long lastPkgCheck = startUp;
             boolean accepted = false, retried = false;

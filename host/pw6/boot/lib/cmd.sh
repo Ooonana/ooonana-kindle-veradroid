@@ -503,6 +503,7 @@ cmd_listen() {
         lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; vd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
         warmth)  numeric "$a" && { vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
         sleeptime) numeric "$a" && [ "$a" -ge 60 ] && vd_timeout 5 lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
+        sleepnow) vd_timeout 5 lipc-set-prop -i com.lab126.powerd powerButton 1 >/dev/null 2>&1 || vd_timeout 5 powerd_test -p >/dev/null 2>&1 ;;
         # 命令 FIFO 是 666（Android 里任何应用都能写）：端口要限在 1024–65535，否则一个应用就能让 Kindle 的防火墙放行 22 等宿主自己的端口
         fwd)     numeric "$a" && [ ${#a} -le 5 ] && [ "$a" -ge 1024 ] && [ "$a" -le 65535 ] && fwd_on "$a" ;;
         fwdoff)  fwd_off ;;

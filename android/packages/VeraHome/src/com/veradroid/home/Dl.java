@@ -175,9 +175,14 @@ final class Dl {
 
     /** As above; slow (may be null) collects sources that were too slow: they are skipped by the next try. */
     static void fetchOnce(List<String> cands, final File out, final long size, final Progress p, java.util.Set<String> slow) throws Exception {
+        fetchOnce(cands, out, size, p, slow, false);
+    }
+
+    /** As above; when forceSingle is true, skips multi-segment download and uses single-connection HTTP Range resume. */
+    static void fetchOnce(List<String> cands, final File out, final long size, final Progress p, java.util.Set<String> slow, boolean forceSingle) throws Exception {
         Object[] pk = pick(cands, slow);
         final String src = (String) pk[0];
-        int segs = (Integer) pk[1];
+        int segs = forceSingle ? 1 : (Integer) pk[1];
         int reachable = pk.length > 2 ? (Integer) pk[2] : usable(cands, slow).size();
         final boolean mirror = !src.equals(cands.get(cands.size() - 1));
         // another reachable source left to switch to? Only then a slow source is given up.
@@ -263,7 +268,15 @@ final class Dl {
         }
         Exception firstErr;
         synchronized (err) { firstErr = err[0]; }
-        if (firstErr instanceof HttpError) throw firstErr;
+        if (firstErr instanceof HttpError) {
+            // Proxy/server ignored Range and returned 200: fall back cleanly to single-connection resume/restart.
+            if (((HttpError) firstErr).code == 200) {
+                clear(out);
+                single(src, out, size, p, mirror, meter);
+                return;
+            }
+            throw firstErr;
+        }
         if (meter != null && meter.cancel) {
             long r = Math.max(0, meter.rate());
             android.util.Log.i("VeraStore", "slow source " + host(src) + " " + (r >> 10) + " KB/s, switching (" + (have(out) >> 10) + " KB kept)");

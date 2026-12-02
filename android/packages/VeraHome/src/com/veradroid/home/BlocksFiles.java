@@ -267,9 +267,11 @@ final class BlocksFiles {
         String m = it.meta();
         if (m != null && m.length() > 0) r.addView(Ui.text(a, m, 13, false));
         final File f = it.file();
-        if (selecting && f != null && !it.folder()) {
+        if (selecting && f != null) {
             boolean on = picked.contains(f.getAbsolutePath());
-            View box = new View(a);
+            TextView box = Ui.text(a, on ? "✓" : "", 15, true);
+            box.setGravity(Gravity.CENTER);
+            box.setTextColor(on ? Color.WHITE : Color.BLACK);
             box.setBackground(on ? Blocks.plainFilled(a) : Blocks.plain(a));
             LinearLayout.LayoutParams bp = Blocks.lp(dp(24), dp(24));
             bp.leftMargin = dp(8);
@@ -277,10 +279,10 @@ final class BlocksFiles {
         }
         r.setClickable(true);
         r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
-            if (selecting && f != null && !it.folder()) { String k = f.getAbsolutePath(); if (!picked.remove(k)) picked.add(k); render(); return; }
+            if (selecting && f != null) { String k = f.getAbsolutePath(); if (!picked.remove(k)) picked.add(k); render(); return; }
             it.open();
         } });
-        if (f != null && !it.folder() && seg != 3) r.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { fileMenu(it); return true; } });
+        if (f != null && seg != 3) r.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { fileMenu(it); return true; } });
         else Blocks.fast(r);
         return r;
     }
@@ -383,60 +385,103 @@ final class BlocksFiles {
         } }).show();
     }
 
+    private static boolean isSameOrSubDir(File src, File dst) {
+        if (src == null || dst == null) return false;
+        try {
+            String sp = src.getCanonicalPath();
+            String dp = dst.getCanonicalPath();
+            return dp.equals(sp) || dp.startsWith(sp + File.separator);
+        } catch (Throwable t) {
+            String sp = src.getAbsolutePath();
+            String dp = dst.getAbsolutePath();
+            return dp.equals(sp) || dp.startsWith(sp + "/");
+        }
+    }
+
     /** 移动到：Books、下载、Kindle 书库三个地方之一。 */
     private void moveDialog(final List<String> paths) {
-        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件"); return; }
+        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件或文件夹"); return; }
         final String[][] r = roots();
         String[] names = new String[r.length];
         for (int i = 0; i < r.length; i++) names[i] = r[i][0];
-        new VeraDialog.Builder(a).title("把 " + paths.size() + " 个文件移动到").items(names, new VeraDialog.OnPick() { @Override public void onPick(final int w) {
+        new VeraDialog.Builder(a).title("把 " + paths.size() + " 项移动到").items(names, new VeraDialog.OnPick() { @Override public void onPick(final int w) {
             final File dir = new File(r[w][1]);
             if (Transfer.KINDLE.equals(r[w][1]) && ("1".equals(HostLink.kv(HostLink.CTL + "status").get("klibskip")) || WebAdmin.readOnlyWhy("kindle", dir) != null)) {
                 VeraToast.show(a, "Kindle 书库为只读保护（或未挂载），不能直接移入，请用 USB 或 Kindle 同步");
                 return;
             }
-            new VeraDialog.Builder(a).title("确认移动").message(paths.size() + " 个文件移动到“" + r[w][0] + "”。").negative("取消", null)
+            for (String p : paths) {
+                File f = new File(p);
+                if (f.isDirectory() && isSameOrSubDir(f, dir)) {
+                    VeraToast.show(a, "不能把文件夹移动到自身或子目录内");
+                    return;
+                }
+            }
+            new VeraDialog.Builder(a).title("确认移动").message(paths.size() + " 项移动到“" + r[w][0] + "”。").negative("取消", null)
                 .positive("移动", new Runnable() { @Override public void run() {
                     final List<String> copyPaths = new ArrayList<String>(paths);
-                    VeraToast.show(a, "正在移动 " + copyPaths.size() + " 个文件…");
+                    VeraToast.show(a, "正在移动 " + copyPaths.size() + " 项…");
                     endSelectQuiet();
                     new Thread(new Runnable() { @Override public void run() {
-                        int ok = 0, skipped = 0, blocked = 0;
+                        int ok = 0, skipped = 0, blocked = 0, selfErr = 0;
                         dir.mkdirs();
                         boolean toKindle = inKindle(dir);
                         for (String p : copyPaths) {
                             File f = new File(p);
-                            if (!f.isFile() || blockedWhy(f) != null || (toKindle && (WebAdmin.checkName(f.getName()) == null || Transfer.isScript(f.getName())))) {
+                            if (!f.exists() || blockedWhy(f) != null || (toKindle && (WebAdmin.checkName(f.getName()) == null || (!f.isDirectory() && Transfer.isScript(f.getName()))))) {
                                 blocked++;
+                                continue;
+                            }
+                            if (f.isDirectory() && isSameOrSubDir(f, dir)) {
+                                selfErr++;
                                 continue;
                             }
                             File to = new File(dir, f.getName());
                             if (to.exists()) { skipped++; continue; }
                             boolean movedOk = false;
                             File finalTo = to;
-                            if (f.renameTo(to)) {
-                                movedOk = true;
-                            } else if (copy(f, to)) {
-                                if (f.delete()) movedOk = true;
-                                else to.delete();
-                            } else if (Transfer.isKindleRoot(dir)) {
-                                String putName = Transfer.libputFile(a, f, f.getName());
-                                if (putName != null) {
-                                    finalTo = new File(dir, putName);
+                            if (f.isDirectory()) {
+                                if (f.renameTo(to)) {
+                                    movedOk = true;
+                                } else if (copyTree(f, to)) {
+                                    if (deleteTree(f, null)) movedOk = true;
+                                    else deleteTree(to, null);
+                                }
+                                if (movedOk) {
+                                    migrateReaderPrefsDir(a, f, finalTo);
+                                    ok++;
+                                }
+                            } else {
+                                if (f.renameTo(to)) {
+                                    movedOk = true;
+                                } else if (copy(f, to)) {
                                     if (f.delete()) movedOk = true;
+                                    else to.delete();
+                                } else if (Transfer.isKindleRoot(dir)) {
+                                    String putName = Transfer.libputFile(a, f, f.getName());
+                                    if (putName != null) {
+                                        finalTo = new File(dir, putName);
+                                        if (f.delete()) movedOk = true;
+                                    }
+                                }
+                                if (movedOk) {
+                                    if (Lib.isBook(f.getName())) migrateReaderPrefs(a, f.getAbsolutePath(), finalTo.getAbsolutePath());
+                                    ok++;
                                 }
                             }
-                            if (movedOk) {
-                                if (Lib.isBook(f.getName())) migrateReaderPrefs(a, f.getAbsolutePath(), finalTo.getAbsolutePath());
-                                ok++;
-                            }
                         }
-                        final int moved = ok, skipCnt = skipped, blkCnt = blocked;
+                        final int moved = ok, skipCnt = skipped, blkCnt = blocked, selfCnt = selfErr;
                         a.runOnUiThread(new Runnable() { @Override public void run() {
                             if (a.isFinishing()) return;
-                            String msg = "移动了 " + moved + " / " + copyPaths.size() + " 个";
-                            if (skipCnt > 0) msg += "（" + skipCnt + " 个已存在跳过）";
-                            if (blkCnt > 0) msg += "（" + blkCnt + " 个受保护跳过）";
+                            String msg;
+                            if (selfCnt > 0 && moved == 0) {
+                                msg = "不能把文件夹移动到自身或子目录内";
+                            } else {
+                                msg = "移动了 " + moved + " / " + copyPaths.size() + " 项";
+                                if (skipCnt > 0) msg += "（" + skipCnt + " 项已存在跳过）";
+                                if (blkCnt > 0) msg += "（" + blkCnt + " 项受保护跳过）";
+                                if (selfCnt > 0) msg += "（" + selfCnt + " 个文件夹不能移入自身）";
+                            }
                             VeraToast.show(a, msg);
                             changedOnDisk(dir);
                         } });
@@ -446,41 +491,77 @@ final class BlocksFiles {
     }
 
     private void deleteDialog(final List<String> paths) {
-        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件"); return; }
+        if (paths.isEmpty()) { VeraToast.show(a, "还没选文件或文件夹"); return; }
         if (paths.size() == 1) {
             String why = blockedWhy(new File(paths.get(0)));
             if (why != null) { VeraToast.show(a, why); return; }
         }
         String first = new File(paths.get(0)).getName();
-        new VeraDialog.Builder(a).title("删除 " + paths.size() + " 个文件？")
-            .message((paths.size() == 1 ? "《" + first + "》" : "包括《" + first + "》") + "会从设备上删掉，不能恢复。").negative("取消", null)
+        boolean anyDir = false;
+        for (String p : paths) if (new File(p).isDirectory()) { anyDir = true; break; }
+        final boolean hasDir = anyDir;
+        new VeraDialog.Builder(a).title("删除 " + paths.size() + " 项？")
+            .message((paths.size() == 1 ? "《" + first + "》" : "包括《" + first + "》") + (hasDir ? "（含文件夹及其全部内容）" : "") + "会从设备上删掉，不能恢复。").negative("取消", null)
             .positive("删除", new Runnable() { @Override public void run() {
                 final List<String> delPaths = new ArrayList<String>(paths);
                 endSelectQuiet();
-                if (delPaths.size() > 1) VeraToast.show(a, "正在删除 " + delPaths.size() + " 个文件…");
+                if (delPaths.size() > 1 || hasDir) VeraToast.show(a, "正在删除 " + delPaths.size() + " 项…");
                 new Thread(new Runnable() { @Override public void run() {
                     int ok = 0, blocked = 0;
                     final List<String> deletedPaths = new ArrayList<String>();
                     for (String p : delPaths) {
                         File f = new File(p);
                         if (blockedWhy(f) != null) { blocked++; continue; }
-                        if (f.delete()) {
-                            ok++;
-                            deletedPaths.add(p);
-                            Lib.purgeReaderState(a, p);
-                        }
+                        if (deleteTree(f, deletedPaths)) ok++;
                     }
                     final int deleted = ok, blkCnt = blocked;
                     a.runOnUiThread(new Runnable() { @Override public void run() {
                         for (String p : deletedPaths) Lib.removeFromIndex(a, p);
                         if (a.isFinishing()) return;
-                        String msg = "删除了 " + deleted + " / " + delPaths.size() + " 个";
-                        if (blkCnt > 0) msg += "（" + blkCnt + " 个受保护跳过）";
+                        String msg = "删除了 " + deleted + " / " + delPaths.size() + " 项";
+                        if (blkCnt > 0) msg += "（" + blkCnt + " 项受保护跳过）";
                         VeraToast.show(a, msg);
                         changedOnDisk(null);
                     } });
                 } }, "vd-file-delete").start();
             } }).show();
+    }
+
+    private boolean deleteTree(File f, List<String> deletedFiles) {
+        if (f == null || !f.exists() || blockedWhy(f) != null) return false;
+        if (f.isDirectory()) {
+            File[] cs = f.listFiles();
+            if (cs != null) {
+                for (File c : cs) {
+                    if (!deleteTree(c, deletedFiles)) return false;
+                }
+            }
+            return f.delete();
+        }
+        String p = f.getAbsolutePath();
+        if (f.delete()) {
+            if (deletedFiles != null) {
+                deletedFiles.add(p);
+                Lib.purgeReaderState(a, p);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean copyTree(File src, File dst) {
+        if (src == null || !src.exists() || blockedWhy(src) != null) return false;
+        if (src.isDirectory()) {
+            if (!dst.mkdirs() && !dst.isDirectory()) return false;
+            File[] cs = src.listFiles();
+            if (cs != null) {
+                for (File c : cs) {
+                    if (!copyTree(c, new File(dst, c.getName()))) return false;
+                }
+            }
+            return true;
+        }
+        return copy(src, dst);
     }
 
     private void endSelectQuiet() { selecting = false; picked.clear(); }
@@ -583,7 +664,7 @@ final class BlocksFiles {
             break;
         case 1:
             if (ROOT.equals(path)) {
-                for (final String[] r : roots()) out.add(folder(r[0], r[1]));
+                for (final String[] r : roots()) out.add(folder(r[0], r[1], null));
                 break;
             }
             if (!ROOT.equals(path)) out.add(new Item() {
@@ -596,7 +677,7 @@ final class BlocksFiles {
                 if (fn.startsWith(".")) continue;
                 if (f.isDirectory()) {
                     if (fn.toLowerCase(Locale.US).endsWith(".sdr")) continue;
-                    out.add(folder(fn, f.getAbsolutePath()));
+                    out.add(folder(fn, f.getAbsolutePath(), f));
                 }
             }
             for (File f : fs) {
@@ -633,12 +714,12 @@ final class BlocksFiles {
         return out;
     }
 
-    private Item folder(final String name, final String p) {
+    private Item folder(final String name, final String p, final File dir) {
         return new Item() {
             public String name() { return name; } public String meta() { return ""; } public String type() { return ""; }
             public boolean folder() { return true; }
             public void open() { path = p; page = 0; render(); a.changed(); }
-            public File file() { return null; }
+            public File file() { return dir; }
         };
     }
 

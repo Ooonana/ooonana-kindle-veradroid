@@ -279,8 +279,8 @@ sleep_reconcile() {
 # 和 outOfScreenSaver 几乎连着发，后一个正好落在两次订阅之间被漏掉（PW4 5.16.2.1 的诊断：一半以上的唤醒是靠核对补上的，晚几秒到几十秒）。
 # 轮询不依赖事件：前 SLEEP_POLL_FAST_N（120）次每秒一次，之后每 SLEEP_POLL_SAVER_S（2）秒一次；深度休眠时内核停着，计时也停，不耗电，
 # 醒来后第一次轮询就会发现。返回 0 = 已离开屏保（回主循环），1 = 监视该退出了。
-# 同时兜底 powerd 卡死在 readyToSuspend / lipc 超时（唤醒后内核已醒、/proc/uptime 继续走，但 powerd 不回 active）：
-# 连续在 readyToSuspend / 超时态保持清醒 >= SLEEP_STUCK_S（默认 12s）或连续超时 >= 2 次，即强制解冻并恢复显示。
+# 同时兜底 powerd 彻底无响应（lipc-get-prop 连续 3 次 8s 超时，共 >=24s，且 CPU 保持清醒）：
+# 正常休眠态（readyToSuspend / suspending / suspended / sleeping）一律视为正常屏保，绝不误唤醒。
 # 开机以来的秒数 -> $sw_n（读 /proc/uptime，不 fork）
 sw_now() { sw_n=; read -r sw_n _ < /proc/uptime 2>/dev/null; sw_n=${sw_n%%.*}; case "$sw_n" in ''|*[!0-9]*) sw_n=$(date +%s) ;; esac; }
 sleep_poll_saver() {
@@ -295,19 +295,15 @@ sleep_poll_saver() {
         active|charging)
             sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
             sleep_reconcile ;;
-        screenSaver|screenSaverOn)
+        screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping)
             sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck ;;
-        readyToSuspend|suspending|suspended|sleeping|__TIMEOUT__|'')
+        __TIMEOUT__)
             if [ -f $W/saver_frozen ] || [ -f $X/ctl/sleep ]; then
-                sw_now
-                [ -n "$sp_stuck_t0" ] || sp_stuck_t0=$sw_n
-                [ "$sp_raw" = __TIMEOUT__ ] && sp_to_n=$((sp_to_n + 1))
-                sp_dt=$((sw_n - sp_stuck_t0))
-                if [ "$sp_dt" -ge "${SLEEP_STUCK_S:-12}" ] || [ "$sp_to_n" -ge 2 ]; then
-                    t "sleep: powerd stuck (${sp_raw:-empty}, awake ${sp_dt}s, timeouts=${sp_to_n}) while saver/frozen: forcing thaw and display restore"
-                    sleep_plog "powerd stuck (${sp_raw:-empty}, awake=${sp_dt}s, to=${sp_to_n}) -> forced wake"
+                sp_to_n=$((sp_to_n + 1))
+                if [ "$sp_to_n" -ge 3 ]; then
+                    t "sleep: powerd unresponsive (timeouts=${sp_to_n}) while saver/frozen: forcing thaw and display restore"
+                    sleep_plog "powerd unresponsive (to=${sp_to_n}) -> forced wake"
                     touch $W/sleep.powerd_stuck
-                    vd_timeout 3 lipc-set-prop -i com.lab126.powerd wakeUp 1 >/dev/null 2>&1 || true
                     sleep_apply active
                     return 0
                 fi
