@@ -522,8 +522,11 @@ webview_dl_run() {
     mkdir -p $WVD.dl || { webview_status state=error msg=建不了下载目录; return 0; }
     wd_f=$WVD.dl/$WEBVIEW_ALT_FILE
     # 空间：tar.gz + 解开的 APK，再留 50 MB
-    wd_have=$(df -k $VD 2>/dev/null | awk 'NR==2 {print $4}'); wd_got=$(webview_fsize $wd_f)
-    if [ -n "$wd_have" ] && [ $(( wd_have * 1024 )) -lt $(( WEBVIEW_ALT_SIZE - wd_got + WEBVIEW_ALT_APK_SIZE + 52428800 )) ]; then
+    wd_have=$(df -kP "$VD" 2>/dev/null | awk 'NR==2 {print $4}'); wd_got=$(webview_fsize $wd_f)
+    wd_need=$(( WEBVIEW_ALT_SIZE - ${wd_got:-0} + WEBVIEW_ALT_APK_SIZE + 52428800 ))
+    [ "$wd_need" -lt 0 ] && wd_need=0
+    wd_need_kb=$(( (wd_need + 1023) / 1024 ))
+    if [ -n "$wd_have" ] && [ "$wd_have" -lt "$wd_need_kb" ] 2>/dev/null; then
         webview_status state=error msg="空间不够（要约 $(( (WEBVIEW_ALT_SIZE + WEBVIEW_ALT_APK_SIZE) / 1048576 + 50 )) MB）"; return 0
     fi
     wd_ok=; wd_err=
@@ -536,7 +539,7 @@ webview_dl_run() {
         while kill -0 $wd_c 2>/dev/null; do
             sleep 2; wd_got=$(webview_fsize $wd_f)
             webview_status state=downloading got=${wd_got:-0} total=$WEBVIEW_ALT_SIZE src=$wd_src
-            [ -f $W/webview.dl.cancel ] && { kill $wd_c 2>/dev/null; rm -rf $WVD.dl $W/webview.dl.cancel; webview_status state=idle; t "webview: download cancelled"; return 0; }
+            [ -f $W/webview.dl.cancel ] && { kill $wd_c 2>/dev/null; wait $wd_c 2>/dev/null; rm -rf $WVD.dl $W/webview.dl.cancel; webview_status state=idle; t "webview: download cancelled"; return 0; }
         done
         wait $wd_c; wd_rc=$?
         wd_got=$(webview_fsize $wd_f)

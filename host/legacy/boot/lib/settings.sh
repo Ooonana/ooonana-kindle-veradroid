@@ -329,7 +329,9 @@ settings_apply() {
             sa_tmp="$SYS/.settings.conf.tmp.$sa_u"
             # 复制没成 / 写到一半没空间了就放弃这次保存：以前复制失败当成空文件继续，最后用只有这几个键的新文件盖掉 settings.conf（丢掉所有设置）
             sa_ok=1
-            cp "$SYS/settings.conf" "$sa_tmp" 2>/dev/null && cmp -s "$SYS/settings.conf" "$sa_tmp" || sa_ok=0
+            sa_in=$(awk 'END { print NR + 0 }' "$SYS/settings.conf" 2>/dev/null)
+            awk '{ print }' "$SYS/settings.conf" > "$sa_tmp" 2>/dev/null &&
+                [ "$(wc -l < "$sa_tmp" 2>/dev/null | tr -d ' ')" = "$sa_in" ] || sa_ok=0
             while [ "$sa_ok" = 1 ] && IFS='=' read -r sa_k sa_v; do
                 [ -n "$sa_k" ] || continue
                 sa_exp=$(awk -v k="$sa_k" 'index($0, k "=") != 1 { n++ } END { print n + 0 }' "$sa_tmp" 2>/dev/null)

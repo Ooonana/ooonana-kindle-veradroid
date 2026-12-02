@@ -199,11 +199,25 @@ st_fsck() {
     [ $rc -lt 4 ]
 }
 st_state() { printf 'op=%s\nfrom=%s\nto=%s\nphase=%s\n' "$1" "$2" "$3" "$4" > $ST_STATE.tmp && mv -f $ST_STATE.tmp $ST_STATE && sync; }
+st_lock_age() {
+    _sla_m=$(stat -c %Y "$ST_LOCK" 2>/dev/null || stat -f %m "$ST_LOCK" 2>/dev/null)
+    _sla_n=$(date +%s 2>/dev/null)
+    case "$_sla_m:$_sla_n" in
+        *[!0-9:]*|:*) echo 0; return ;;
+    esac
+    [ "$_sla_n" -ge "$_sla_m" ] && echo $((_sla_n - _sla_m)) || echo 0
+}
 st_lock() {
     mkdir -p ${ST_LOCK%/*} 2>/dev/null
     if ! mkdir $ST_LOCK 2>/dev/null; then
         op=$(cat $ST_LOCK/pid 2>/dev/null)
-        [ -n "$op" ] && kill -0 "$op" 2>/dev/null && return 1
+        if [ -n "$op" ]; then
+            kill -0 "$op" 2>/dev/null && return 1
+        else
+            [ "$(st_lock_age)" -lt 10 ] && return 1
+        fi
+        rm -rf $ST_LOCK 2>/dev/null
+        mkdir $ST_LOCK 2>/dev/null || return 1
     fi
     _sl_me=$$; read -r _sl_me _ < /proc/self/stat 2>/dev/null || true
     echo "${1:-$_sl_me}" > $ST_LOCK/pid
@@ -212,8 +226,12 @@ st_unlock() { rm -f $ST_LOCK/pid; rmdir $ST_LOCK 2>/dev/null; return 0; }
 st_locked_by_other() {
     [ -d $ST_LOCK ] || return 1
     op=$(cat $ST_LOCK/pid 2>/dev/null)
-    [ "$op" = "$ST_OWNER" ] && return 1
-    [ -n "$op" ] && kill -0 "$op" 2>/dev/null && return 0
+    [ -n "$ST_OWNER" ] && [ "$op" = "$ST_OWNER" ] && return 1
+    if [ -n "$op" ]; then
+        kill -0 "$op" 2>/dev/null && return 0
+    else
+        [ "$(st_lock_age)" -lt 10 ] && return 0
+    fi
     st_unlock; return 1
 }
 
@@ -347,7 +365,7 @@ st_auto_tick() {
     [ -f "$SYSTEM_IMG" ] || return 0
     st_notify_flush
     st_auto_on || return 0
-    [ -d $ST_LOCK ] && return 0
+    st_locked_by_other && return 0
     [ -f $ST_PENDING ] && return 0
     f=$(df -kP "$SYS" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1024 }')
     st_num "$f" || return 0

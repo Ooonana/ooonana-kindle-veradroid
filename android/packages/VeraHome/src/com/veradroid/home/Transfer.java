@@ -13,6 +13,7 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Wireless file transfer: a small web server inside the system. A phone or computer on the same Wi-Fi opens
@@ -116,17 +118,44 @@ final class Transfer {
     private String csrf = "";      // 每个会话一个：所有 POST 都要在 X-VD-Token 头里带上（别的网站拿不到它，没法替你点删除）
     private WebAdmin admin;
     private long idleMs = 30 * 60 * 1000L;
-    private long lastUse, lastPoke;
+    private volatile long lastUse, lastPoke = -30000L;
+    private final Object pokeLock = new Object();
+    private final AtomicInteger activeTransfers = new AtomicInteger(0);
     final List<Task> tasks = new ArrayList<Task>();
     private int taskSeq = 0;
     private int received;
     private final Runnable idleCheck = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            if (System.currentTimeMillis() - lastUse >= idleMs) { stop(); return; }
+            if (activeTransfers.get() > 0 || hasRunningTask()) {
+                touchActivity();
+                main.postDelayed(this, 30000);
+                return;
+            }
+            if (SystemClock.elapsedRealtime() - lastUse >= idleMs) { stop(); return; }
             main.postDelayed(this, 30000);
         }
     };
+
+    void touchActivity() {
+        long now = SystemClock.elapsedRealtime();
+        lastUse = now;
+        boolean doPoke = false;
+        synchronized (pokeLock) {
+            if (now - lastPoke >= 30000L) {
+                lastPoke = now;
+                doPoke = true;
+            }
+        }
+        if (doPoke) HostLink.cmd("poke");
+    }
+
+    private synchronized boolean hasRunningTask() {
+        for (Task t : tasks) {
+            if ("running".equals(t.state)) return true;
+        }
+        return false;
+    }
 
     private Transfer(Context c) { ctx = c; }
 
@@ -149,7 +178,7 @@ final class Transfer {
 
     boolean running() { return running; }
     /** 上次有人用传书网页到现在多久（毫秒）；没开着时是 -1。 */
-    long idleMs() { return running ? System.currentTimeMillis() - lastUse : -1; }
+    long idleMs() { return running ? Math.max(0L, SystemClock.elapsedRealtime() - lastUse) : -1; }
     String pin() { return guard.pin(); }
     /** 正在用的端口（8080 被占时是备用端口）。 */
     int port() { return port; }
@@ -201,7 +230,7 @@ final class Transfer {
         // “自动关闭”的设置：以前只有从设置页打开时才读，从下拉面板 / 传书页打开一律 30 分钟
         try { setIdleMinutes(Store.prefs(ctx, "home").getInt("xfer_idle", 30)); } catch (Throwable ignored) { }
         running = true;
-        lastUse = System.currentTimeMillis();
+        lastUse = SystemClock.elapsedRealtime();
         pool.execute(new Runnable() { @Override public void run() { acceptLoop(); } });
         HostLink.cmd("fwd " + port);
         HostLink.cmd("status");
@@ -285,6 +314,7 @@ final class Transfer {
     }
 
     private void handle(Socket s) {
+        activeTransfers.incrementAndGet();
         try {
             s.setSoTimeout(HEAD_READ_MS);
             InputStream in = new BufferedInputStream(s.getInputStream(), 65536);
@@ -293,13 +323,13 @@ final class Transfer {
             if (r == null) return;
             s.setSoTimeout(BODY_READ_MS);
             r.ip = s.getInetAddress().getHostAddress();
-            lastUse = System.currentTimeMillis();
-            if (lastUse - lastPoke > 20000) { lastPoke = lastUse; HostLink.cmd("poke"); }   // somebody is using it: keep the Kindle from going to sleep
+            touchActivity();   // somebody is using it: keep the Kindle from going to sleep
             route(r, in, out);
             out.flush();
         } catch (Throwable e) {
             android.util.Log.e("Transfer", "request failed", e);
         } finally {
+            activeTransfers.decrementAndGet();
             try { s.close(); } catch (Exception ignored) { }
         }
     }
@@ -802,25 +832,36 @@ final class Transfer {
     }
 
     private void install(final File apk, final Task t) {
-        pool.execute(new Runnable() {
-            @Override public void run() {
-                synchronized (installLock) {
-                    t.kind = "install"; t.state = "running"; t.msg = "正在安装…（大应用可能要好几分钟）";
-                    String safe = "up" + t.id + "-" + (System.currentTimeMillis() % 100000L) + ".apk";
-                    File staged = new File(tmpDir(), safe);
-                    if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
-                    staged.setReadable(true, false);
-                    android.content.pm.PackageInfo want = apkInfo(ctx, staged);
-                    String out = hostInstall(ctx, staged, want, new InstallProgress() {
-                        @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; }
-                    });
-                    if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else if (out != null) { t.state = "error"; t.msg = "安装失败：" + out; staged.delete(); }
-                    else if (installedNow(ctx, want)) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
-                    else { t.state = "error"; t.msg = "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"; }
+        activeTransfers.incrementAndGet();
+        try {
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        synchronized (installLock) {
+                            touchActivity();
+                            t.kind = "install"; t.state = "running"; t.msg = "正在安装…（大应用可能要好几分钟）";
+                            String safe = "up" + t.id + "-" + (System.currentTimeMillis() % 100000L) + ".apk";
+                            File staged = new File(tmpDir(), safe);
+                            if (!apk.renameTo(staged)) { t.state = "error"; t.msg = "安装失败：不能整理安装包"; return; }
+                            staged.setReadable(true, false);
+                            android.content.pm.PackageInfo want = apkInfo(ctx, staged);
+                            String out = hostInstall(ctx, staged, want, new InstallProgress() {
+                                @Override public void minutes(int n) { t.msg = "正在安装… 已用 " + n + " 分钟"; touchActivity(); }
+                            });
+                            if (out != null && out.contains("Success")) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
+                            else if (out != null) { t.state = "error"; t.msg = "安装失败：" + out; staged.delete(); }
+                            else if (installedNow(ctx, want)) { t.state = "done"; t.msg = "已安装"; staged.delete(); }
+                            else { t.state = "error"; t.msg = "安装 " + (INSTALL_WAIT_MS / 60000) + " 分钟还没有结果（系统是不是被冻结了？稍后可以在应用列表里看是否已装上）"; }
+                        }
+                    } finally {
+                        activeTransfers.decrementAndGet();
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable e) {
+            activeTransfers.decrementAndGet();
+            t.state = "error"; t.msg = "安装失败：" + e.getMessage();
+        }
     }
 
     private File targetDir(String name, String to) {
@@ -932,7 +973,7 @@ final class Transfer {
                 }
             }
             try {
-                long n = mp.copyTo(fo, t);
+                long n = mp.copyTo(fo, t, new Runnable() { @Override public void run() { touchActivity(); } });
                 t.done = n;
             } catch (IOException e) {
                 try { fo.close(); } catch (Exception ignored) { }
@@ -1063,10 +1104,12 @@ final class Transfer {
             return null;
         }
 
-        void skip() throws IOException { copyTo(null, null); }
+        void skip() throws IOException { copyTo(null, null, null); }
+
+        long copyTo(OutputStream o, Task t) throws IOException { return copyTo(o, t, null); }
 
         /** Copy the current part's content up to (not including) the next boundary. Returns the number of bytes. */
-        long copyTo(OutputStream o, Task t) throws IOException {
+        long copyTo(OutputStream o, Task t, Runnable onActivity) throws IOException {
             long total = 0;
             while (true) {
                 int i = indexOfDelim();
@@ -1074,6 +1117,7 @@ final class Transfer {
                     if (o != null) o.write(buf, pos, i - pos);
                     total += i - pos;
                     pos = i;   // leave the boundary for next()
+                    if (onActivity != null) onActivity.run();
                     return total;
                 }
                 int safe = lim - pos - (delim.length - 1);
@@ -1082,6 +1126,7 @@ final class Transfer {
                     total += safe;
                     pos += safe;
                     if (t != null) t.done = total;
+                    if (onActivity != null) onActivity.run();
                 }
                 if (!fill()) throw new IOException("eof in part");
             }
@@ -1092,19 +1137,32 @@ final class Transfer {
 
     private JSONObject importLink(final String url, final String to) {
         final Task t = newTask("download", url.length() > 60 ? url.substring(0, 60) + "…" : url);
-        pool.execute(new Runnable() {
-            @Override public void run() {
-                try {
-                    File f = Cloud.download(url, null, tmpDir(), null, progress(t));
-                    finishDownload(f, to, t);
-                } catch (Exception e) { t.state = "error"; t.msg = String.valueOf(e.getMessage()); }
-            }
-        });
+        activeTransfers.incrementAndGet();
+        try {
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        touchActivity();
+                        File f = Cloud.download(url, null, tmpDir(), null, progress(t));
+                        finishDownload(f, to, t);
+                    } catch (Exception e) { t.state = "error"; t.msg = String.valueOf(e.getMessage()); }
+                    finally { activeTransfers.decrementAndGet(); }
+                }
+            });
+        } catch (Throwable e) {
+            activeTransfers.decrementAndGet();
+            t.state = "error"; t.msg = String.valueOf(e.getMessage());
+        }
         return obj("ok", true, "task", t.id);
     }
 
     private Cloud.Progress progress(final Task t) {
-        return new Cloud.Progress() { @Override public void update(long done, long total) { t.done = done; t.total = total; } };
+        return new Cloud.Progress() {
+            @Override public void update(long done, long total) {
+                t.done = done; t.total = total;
+                touchActivity();
+            }
+        };
     }
 
     /** Safely extract multipart boundary (handles quoted values, trailing parameters like '; charset=utf-8', and malformed quotes). */
@@ -1147,7 +1205,7 @@ final class Transfer {
                     i = new java.io.FileInputStream(f);
                     o = new FileOutputStream(tmp);
                     byte[] b = new byte[65536]; int n;
-                    while ((n = i.read(b)) > 0) o.write(b, 0, n);
+                    while ((n = i.read(b)) > 0) { o.write(b, 0, n); touchActivity(); }
                     o.close(); o = null;
                     i.close(); i = null;
                     boolean moved;
