@@ -173,11 +173,20 @@ wa_put() { # 编号 uid
 
 # 审计 r108 #15：耗时动词都在后台并行跑，同一类请求（SSH 公钥读-改-写、adb 开关与看门狗的到时关闭）要一个接一个做：
 # 类别各一把目录锁（$W/wa.lock.<类别>，里面记持有者 pid；持有者没了就接管），最多等 60 秒。
+wa_lock_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 wa_with() { # 类别 命令...
     _wl=$W/wa.lock.$1; shift; _wi=0
     until mkdir "$_wl" 2>/dev/null; do
         _wo=$(cat "$_wl/pid" 2>/dev/null)
-        if [ -n "$_wo" ] && ! kill -0 "$_wo" 2>/dev/null; then rm -rf "$_wl"; continue; fi
+        case "$_wo" in
+            ''|*[!0-9]*)
+                _wt=$(wa_lock_mtime "$_wl")
+                case "$_wt" in ''|*[!0-9]*) ;; *)
+                    [ $(( $(date +%s) - _wt )) -ge 10 ] && { rm -rf "$_wl"; continue; }
+                ;; esac ;;
+            *)
+                if ! kill -0 "$_wo" 2>/dev/null; then rm -rf "$_wl"; continue; fi ;;
+        esac
         _wi=$((_wi + 1)); [ $_wi -le 600 ] || { wa_log "wa: lock $_wl busy for 60 s, giving up"; return 1; }
         usleep 100000 2>/dev/null || sleep 1
     done
@@ -642,7 +651,15 @@ wa_adb_tick() {   # 看门狗每轮：到时间就关（冻结态跳过，解冻
     [ -f $W/adb.until ] || return 0
     [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || {
         u=$(cat $W/adb.until 2>/dev/null)
-        [ -d $W/wa.lock.adb ] && return 0      # 网页正在开 / 关 adb：这一轮不插手（下一轮再看），否则会把刚开的转发规则又关掉或反过来
+        if [ -d $W/wa.lock.adb ]; then
+            _wp=$(cat $W/wa.lock.adb/pid 2>/dev/null)
+            if [ -n "$_wp" ] && kill -0 "$_wp" 2>/dev/null; then return 0; fi
+            _wt=$(wa_lock_mtime $W/wa.lock.adb)
+            case "$_wt" in ''|*[!0-9]*) ;; *)
+                [ -z "$_wp" ] && [ $(( $(date +%s) - _wt )) -lt 10 ] && return 0
+            ;; esac
+            rm -rf $W/wa.lock.adb
+        fi
         case "$u" in ''|*[!0-9]*) wa_with adb wa_adbstop bad >/dev/null 2>&1; return 0 ;; esac
         [ "$(cut -d. -f1 "${WA_UPTIME:-/proc/uptime}")" -ge "$u" ] && wa_with adb wa_adbstop timeout >/dev/null 2>&1
     }

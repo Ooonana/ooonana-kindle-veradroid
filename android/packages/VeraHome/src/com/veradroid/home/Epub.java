@@ -704,6 +704,14 @@ final class Epub {
                                 .decode(java.nio.ByteBuffer.wrap(b, 0, n - k)).toString();
                         } catch (java.nio.charset.CharacterCodingException stillBad) { }
                     }
+                    if (s == null && looksMostlyUtf8(b, n)) {
+                        try {
+                            s = Charset.forName("UTF-8").newDecoder()
+                                .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+                                .decode(java.nio.ByteBuffer.wrap(b, 0, n)).toString();
+                        } catch (java.nio.charset.CharacterCodingException ignored) { }
+                    }
                     if (s == null) for (String cs : new String[] { "GB18030", "GBK" }) {
                         try { s = new String(b, 0, n, Charset.forName(cs)); break; } catch (Throwable ignored) { }
                     }
@@ -713,6 +721,67 @@ final class Epub {
         }
         if (s.length() > 0 && s.charAt(0) == '\uFEFF') s = s.substring(1);
         return s;
+    }
+
+    /**
+     * Fast byte-level UTF-8 structure check on up to 64KB: returns true when the buffer
+     * is overwhelmingly valid multi-byte UTF-8 with <5% stray corrupt bytes, so a single
+     * malformed byte does not trigger GB18030 mojibake.
+     */
+    static boolean looksMostlyUtf8(byte[] b, int n) {
+        int limit = Math.min(n, 65536);
+        int validMb = 0;
+        int badBytes = 0;
+        int i = 0;
+        while (i < limit) {
+            int c0 = b[i] & 0xff;
+            if (c0 < 0x80) {
+                i++;
+            } else if (c0 >= 0xC2 && c0 <= 0xDF) {
+                if (i + 1 < limit && (b[i + 1] & 0xC0) == 0x80) {
+                    validMb++;
+                    i += 2;
+                } else {
+                    badBytes++;
+                    i++;
+                }
+            } else if (c0 >= 0xE0 && c0 <= 0xEF) {
+                if (i + 2 < limit) {
+                    int c1 = b[i + 1] & 0xff;
+                    int c2 = b[i + 2] & 0xff;
+                    boolean ok = (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80
+                        && !(c0 == 0xE0 && c1 < 0xA0)
+                        && !(c0 == 0xED && c1 >= 0xA0);
+                    if (ok) {
+                        validMb++;
+                        i += 3;
+                        continue;
+                    }
+                }
+                badBytes++;
+                i++;
+            } else if (c0 >= 0xF0 && c0 <= 0xF4) {
+                if (i + 3 < limit) {
+                    int c1 = b[i + 1] & 0xff;
+                    int c2 = b[i + 2] & 0xff;
+                    int c3 = b[i + 3] & 0xff;
+                    boolean ok = (c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80
+                        && !(c0 == 0xF0 && c1 < 0x90)
+                        && !(c0 == 0xF4 && c1 >= 0x90);
+                    if (ok) {
+                        validMb++;
+                        i += 4;
+                        continue;
+                    }
+                }
+                badBytes++;
+                i++;
+            } else {
+                badBytes++;
+                i++;
+            }
+        }
+        return validMb >= 8 && badBytes * 20 <= validMb;
     }
 
     private static final Pattern P_XML_ENC = Pattern.compile("(?is)<\\?xml[^>]*encoding\\s*=\\s*[\"']([A-Za-z0-9._-]+)[\"']");

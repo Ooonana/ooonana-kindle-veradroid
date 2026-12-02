@@ -273,7 +273,7 @@ helpers_supervise() {
         fi
     fi
     # KINDLE_UI=stop 期间 vdkaf 顶替 com.lab126.kaf：异常退出后电源键会永久失灵，立即拉起
-    if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && type vdkaf_start >/dev/null 2>&1; then
+    if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/idlefz ] && type vdkaf_start >/dev/null 2>&1; then
         n=$(cat $W/vdkaf.restarts 2>/dev/null || echo 0)
         if [ "$n" -lt 5 ]; then
             echo $((n + 1)) > $W/vdkaf.restarts
@@ -398,11 +398,6 @@ watchdog() {
                 t "sleep watch (pid $(cat $W/sleep.pid 2>/dev/null)) gone, restarting it"
                 sleep_watch &
                 echo $! > $W/sleep.pid
-                host_oom_protect
-            fi
-            if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && type vdkaf_start >/dev/null 2>&1; then
-                t "fw: vdkaf gone, restarting it"
-                vdkaf_start
                 host_oom_protect
             fi
             if [ ! -f $W/splash.on ] && { [ -f $W/saver_frozen ] || [ -f $W/saver_nofreeze ] || [ -f $X/ctl/sleep ]; } && type sleep_state >/dev/null 2>&1 && [ "$(sleep_state)" = active ]; then
