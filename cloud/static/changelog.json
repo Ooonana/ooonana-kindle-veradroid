@@ -1,6 +1,20 @@
 [
   {
     "date": "2026-12-02",
+    "version": "1.92",
+    "k49_version": "2.00",
+    "legacy_version": "0.8.101",
+    "title": "PW6 1.92 / 其他机型 2.00 / 老机型 0.8.101：修复后台编译抢锁与老机型加固应用重复崩溃；优化选择性 fsync 与编译流畅度；修复 EPD 启动延迟与触摸期内存回收误杀风险（VeraHome 1.90 / 179）",
+    "items": [
+      "修复老机型 compile_scan 每开机重复触发加固应用 dex2oat 崩溃死循环与并发竞态。",
+      "修复三端 compile_kick 后台编译抢锁竞态（新增 10s 锁目录宽限与按进程归属清理）。",
+      "修复 libvdshim.so 选择性 fsync：不再跳过 /dev/* 块设备与非文件描述符（保留 POSIX EINVAL），并将第三方应用 /data/app/*/oat/* 纳入低价值跳过以提升编译流畅度。",
+      "修复 veradroid-epd 收到 LAUNCH 0 后暂存空帧未立即刷出的延迟。",
+      "修复 vdmemd 触摸冲刺期紧急内存回收未复核实时 oom_score_adj 可能误杀刚切前台应用的问题。"
+    ]
+  },
+  {
+    "date": "2026-12-02",
     "version": "1.91",
     "k49_version": "1.99",
     "legacy_version": "0.8.100",

@@ -448,8 +448,8 @@ static int vd_fsync_lowvalue(const char *path, const char *root)
     size_t n, k, rl;
     const char *rel = NULL, *base;
     if (!path || !path[0]) return 0;
-    if (path[0] != '/' || vd_startswith(path, "/memfd:") || vd_startswith(path, "/dev/") ||
-        vd_startswith(path, "/proc/") || vd_startswith(path, "/sys/")) return 1;   /* pipe, socket, anon inode, memfd */
+    if (path[0] != '/' || vd_startswith(path, "/dev/")) return 0;   /* pipe, socket, anon inode, /dev devices: keep real */
+    if (vd_startswith(path, "/memfd:") || vd_startswith(path, "/proc/") || vd_startswith(path, "/sys/")) return 1;
     n = strlen(path);
     if (n > 10 && memcmp(path + n - 10, " (deleted)", 10) == 0) n -= 10;
     k = n < sizeof(p) - 1 ? n : sizeof(p) - 1;
@@ -473,6 +473,7 @@ static int vd_fsync_lowvalue(const char *path, const char *root)
         static const char *const low[] = { "/dalvik-cache/", "/local/tmp/", "/anr/", "/tombstones/", "/tmp/", "/log/",
                                            "/system/dropbox/", "/misc/logd/", NULL };
         for (int i = 0; low[i]; i++) if (vd_startswith(rel, low[i])) return 1;
+        if (vd_startswith(rel, "/app/") && strstr(rel, "/oat/")) return 1;
         for (int i = 0; keep[i]; i++) if (vd_startswith(rel, keep[i])) return 0;
     } else if (vd_startswith(p, "/cache/") || vd_startswith(p, "/tmp/") || vd_startswith(p, "/mnt/shm/")) {
         return 1;

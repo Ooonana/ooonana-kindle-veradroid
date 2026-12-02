@@ -136,15 +136,16 @@ compile_pkg_mode() { # pkg mode
     [ "$2" = speed ] && compile_big "$1" || { echo "$2"; return 0; }
     if compile_has_profile "$1" && ! compile_timed_out "$1" speed-profile; then echo speed-profile; else echo interpret-only; fi
 }
-# 这个包要不要编（$2=force 时只要装着就编）
-compile_needed() { # pkg [force]
+# 这个包要不要编（$2=force 时只要装着就编；stale 绕过 odex_filter 检查，但仍尊重同版本的 crash / fail 上限）
+compile_needed() { # pkg [force|stale]
     app_dir "$1" >/dev/null || return 1
     [ "$2" = force ] && return 0
     cn_m=$(compile_pkg_mode "$1" "$(compile_mode)")
-    compile_done_filter "$(odex_filter "$1")" "$cn_m" && return 1
+    [ "$2" = stale ] || { compile_done_filter "$(odex_filter "$1")" "$cn_m" && return 1; }
     # 同一个安装 dex2oat 崩溃过（如加固包）或失败过两次就不再自动试（命令 compile <包> 仍然会强制编）
     grep -q "^$1 $(app_dir "$1") crash" $CLOG 2>/dev/null && return 1
     nf=$(grep -c "^$1 $(app_dir "$1") fail" $CLOG 2>/dev/null); [ "${nf:-0}" -ge 2 ] && return 1
+    [ "$2" = stale ] && return 0
     grep -q "^$1 $(app_dir "$1") capped" $CLOG 2>/dev/null && return 1
     grep -q "^$1 $(app_dir "$1") timeout $cn_m " $CLOG 2>/dev/null && return 1
     return 0
@@ -186,30 +187,6 @@ compile_stale_pkgs() {
         p != "" { l = $0; gsub(/[ \t]/, "", l); b = b l }
         END { flush() }' | sort -u
 }
-# 完全没有可用 odex 的应用（dumpsys 里 "status: invalid[]"：以前 dex2oat 根本起不来时装的应用、编译被打断留下的半截 odex）：
-# 不等充电，开机后马上在后台补一个 interpret-only（PW4 模拟器上微信读书 107 秒），每次开机最多一次。speed 照旧只在充电时编。
-compile_invalid_pkgs() {
-    adb_sh "dumpsys package dexopt" 2>/dev/null | tr -d '\r' | awk '
-        function flush() { if (p != "" && b ~ /^status:invalid/) print p; p = ""; b = "" }
-        /path: \/data\/app\// { flush(); p = $2; sub(/^\/data\/app\//, "", p); sub(/-[0-9]+\/.*$/, "", p); next }
-        /path:/ || /^ *\[/ { flush(); next }
-        p != "" { l = $0; gsub(/[ \t]/, "", l); b = b l }
-        END { flush() }' | sort -u
-}
-compile_fix_invalid() {
-    [ -f $W/compile.invalid_done ] && return 0
-    : > $W/compile.invalid_done
-    (
-        for p in $(compile_invalid_pkgs); do
-            compile_held && break
-            [ -f $W/frozen ] || [ -f $W/saver_frozen ] && break
-            ci_f=interpret-only; compile_low_big "$p" && ci_f=verify-at-runtime
-            compile_pm_start "$p" $W/compile.inv.out -m $ci_f -f "$p"
-            compile_babysit $cp_ "$p"; compile_pm_wait
-            t "compile: $p had no usable odex, $ci_f -> $(odex_filter "$p") ($(tr '\n' ' ' < $W/compile.inv.out | cut -c1-60))"
-        done
-    ) </dev/null >>$LOG 2>&1 &
-}
 compile_scan() { # 所有还没编好的数据区应用排队
     # 换了版本：以前记的 fail 不再算（同一个安装失败两次就不再自动编；0.8.8 的 compile_held 把 $f 改坏、给安装让路的
     # 中断被记成 fail，KO3 用户诊断：微信读书因此一直没编，升级以后也不会再试）。timeout / capped 保留。
@@ -219,16 +196,16 @@ compile_scan() { # 所有还没编好的数据区应用排队
         echo "$csv" > $SYS/data/.vd-compile.ver 2>/dev/null
     fi
     [ -n "$(compile_mode)" ] || return 0
-    compile_fix_invalid
     for p in $(data_pkgs); do compile_enqueue "$p"; done
     compile_stale_pkgs | while read -r p st; do
         grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue
         echo "$p" >> $W/compile.stale
+        compile_needed "$p" stale || continue
         # 记下 Android 给的真实状态（kOatBootImageOutOfDate / kOatDexOutOfDate / kOatNeedsRelocation / invalid）：
         # KO3 用户诊断里 8 次启动有 3 次所有应用都被重编（约 10 分钟），原因要靠这个分清（编译被返回 Kindle 打断？启动镜像真的变了？）
         t "compile: $p compiled code not usable (${st:-?}, runs interpreted), recompiling"
         : > $W/compile.nocode.$p      # 现在就没有能用的编译代码：在用着也可以编（compile_nocode）
-        compile_enqueue "$p" force
+        compile_enqueue "$p" stale
     done
     [ -s $CQ ] && compile_kick
     return 0
@@ -253,6 +230,10 @@ compile_kick() { # 没有在跑就起一个工作进程（看门狗和 install �
     [ -s $CQ ] || return 0
     if ! mkdir $W/compile.lock 2>/dev/null; then
         alive $W/compile.pid && return 0
+        # 锁刚建、worker 还没来得及写 compile.pid（10 秒宽限期）：当它在跑，别抢锁
+        ck_t=$(stat -c %Y $W/compile.lock 2>/dev/null)
+        case "$ck_t" in ''|*[!0-9]*) return 0 ;; esac
+        [ $(( $(date +%s) - ck_t )) -lt 10 ] && return 0
         rm -rf $W/compile.lock; mkdir $W/compile.lock 2>/dev/null || return 0
     fi
     compile_worker </dev/null >>$LOG 2>&1 &
@@ -756,7 +737,9 @@ compile_nap() { # 秒
     return 0
 }
 compile_worker() {
-    trap 'rm -f $W/compile.pid; rm -rf $W/compile.lock' EXIT
+    cw_pid=$$; read -r cw_pid _ < /proc/self/stat 2>/dev/null || cw_pid=$(sh -c 'echo $PPID' 2>/dev/null || echo $$)
+    echo "$cw_pid" > $W/compile.pid
+    trap '[ "$(cat $W/compile.pid 2>/dev/null)" = "'"$cw_pid"'" ] && { rm -f $W/compile.pid; rm -rf $W/compile.lock; }' EXIT
     compile_keep_cleanup
     idx=$(cat $W/compile.index 2>/dev/null || echo 0); gaveup=
     while [ -s $CQ ]; do

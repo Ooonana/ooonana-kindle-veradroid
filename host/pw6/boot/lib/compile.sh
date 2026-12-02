@@ -311,6 +311,10 @@ compile_kick() { # 没有在跑就起一个工作进程（看门狗和 install �
     [ -s $CQ ] || return 0
     if ! mkdir $W/compile.lock 2>/dev/null; then
         alive $W/compile.pid && return 0
+        # 锁刚建、worker 还没来得及写 compile.pid（10 秒宽限期）：当它在跑，别抢锁
+        ck_t=$(stat -c %Y $W/compile.lock 2>/dev/null)
+        case "$ck_t" in ''|*[!0-9]*) return 0 ;; esac
+        [ $(( $(date +%s) - ck_t )) -lt 10 ] && return 0
         rm -rf $W/compile.lock; mkdir $W/compile.lock 2>/dev/null || return 0
     fi
     compile_worker </dev/null >>$LOG 2>&1 &
@@ -896,7 +900,9 @@ compile_one() { # pkg mode [force|stale]
     [ "$r" != fail ] && [ "$r" != crash ]
 }
 compile_worker() {
-    trap 'rm -f $W/compile.pid; rm -rf $W/compile.lock' EXIT
+    cw_pid=$$; read -r cw_pid _ < /proc/self/stat 2>/dev/null || cw_pid=$(sh -c 'echo $PPID' 2>/dev/null || echo $$)
+    echo "$cw_pid" > $W/compile.pid
+    trap '[ "$(cat $W/compile.pid 2>/dev/null)" = "'"$cw_pid"'" ] && { rm -f $W/compile.pid; rm -rf $W/compile.lock; }' EXIT
     compile_keep_cleanup
     idx=$(cat $W/compile.index 2>/dev/null || echo 0); gaveup=
     while [ -s $CQ ]; do

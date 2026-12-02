@@ -1251,13 +1251,19 @@ static void vdmemd_tick(int64_t now, uint32_t gen, int total_mb,
         }
         if (best_idx >= 0) {
             pid_t vpid = g_procs[best_idx].pid;
-            fprintf(stderr, "vdmemd: emergency kill pid=%d pkg=%s adj=%d avail=%dMB pgmaj+=%llu\n",
-                    (int)vpid, g_procs[best_idx].pkg, g_procs[best_idx].last_adj,
-                    cur_avail_mb, (unsigned long long)pgmaj_delta);
-            (void)vd_kill(vpid, SIGKILL);
-            g_procs[best_idx].frozen = 0;
-            g_procs[best_idx].kill_sent = 1;
-            *last_kill_ms = now;
+            int live_adj = -1000;
+            if (!pid_in_container(vpid) || read_proc_oom_adj(vpid, &live_adj) != 0 || live_adj < 500) {
+                g_procs[best_idx].last_adj = live_adj;
+            } else {
+                g_procs[best_idx].last_adj = live_adj;
+                fprintf(stderr, "vdmemd: emergency kill pid=%d pkg=%s adj=%d avail=%dMB pgmaj+=%llu\n",
+                        (int)vpid, g_procs[best_idx].pkg, live_adj,
+                        cur_avail_mb, (unsigned long long)pgmaj_delta);
+                (void)vd_kill(vpid, SIGKILL);
+                g_procs[best_idx].frozen = 0;
+                g_procs[best_idx].kill_sent = 1;
+                *last_kill_ms = now;
+            }
         }
     }
 }

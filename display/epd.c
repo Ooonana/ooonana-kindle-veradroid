@@ -2849,6 +2849,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                     if (v == 0) {
                         if (bg_drawn) { if (launch_badged) bg_on = 0; bg_restore(); }
                         launch_end("LAUNCH 0");
+                        if (held_page >= 0 && held_why == 4) held_until = now_ms();
                     }
                     else { if (!launch_until) { launch_t0 = 0; launch_badged = 0; } launch_sent = now_ms(); launch_until = launch_sent + v; }
                 }

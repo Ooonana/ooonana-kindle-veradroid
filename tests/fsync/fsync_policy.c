@@ -44,7 +44,12 @@ int main(void)
     t("/data/media/0/Books/a.epub (deleted)", 0);
     t("/data/unknown/file", 0);
     t("", 0);
-    t("relative/path", 1);                                      /* not an absolute path: pipe / socket style */
+    t("relative/path", 0);                                      /* not an absolute path: pass through to real fsync */
+    t("/dev/block/mmcblk0p1", 0);
+    t("/dev/ashmem", 0);
+    t("pipe:[1234]", 0);
+    t("socket:[99]", 0);
+    t("anon_inode:[eventfd]", 0);
     /* may be no-op: caches, temp, logs, regenerable */
     t("/data/data/com.x/cache/img/a.jpg", 1);
     t("/data/user/0/com.x/code_cache/x.dex", 1);
@@ -52,6 +57,9 @@ int main(void)
     t("/data/data/com.x/app_x/temp/blob", 1);
     t("/data/media/0/Android/data/com.x/cache/a", 1);
     t("/data/dalvik-cache/arm/system_app_X.apk_classes.dex", 1);
+    t("/data/app/com.x-1/oat/arm/base.odex", 1);
+    t("/data/app/com.x-1/oat/arm/base.art", 1);
+    t("/data/app/com.x-1/oat/arm/base.vdex", 1);
     t("/data/local/tmp/x", 1);
     t("/data/anr/traces.txt", 1);
     t("/data/tombstones/tombstone_01", 1);
@@ -61,11 +69,7 @@ int main(void)
     t("/data/data/com.x/files/logs/run.log", 1);
     t("/cache/recovery/log", 1);
     t("/tmp/x", 1);
-    t("/dev/ashmem", 1);
     t("/memfd:ashmem-x (deleted)", 1);
-    t("pipe:[1234]", 1);
-    t("socket:[99]", 1);
-    t("anon_inode:[eventfd]", 1);
     CHECK(vd_fsync_lowvalue("/data/data/com.x/cache/a", "/data") == 1 && vd_fsync_lowvalue("/tmp/t/data/data/a/cache/b", "/tmp/t/data") == 1, "custom root accepted");
     CHECK(vd_fsync_lowvalue("/tmp/t/data/system/packages.xml", "/tmp/t/data") == 0, "custom root: system state real");
     printf("%s (%d failures)\n", fails ? "FAILED" : "PASSED", fails);
@@ -111,7 +115,7 @@ int main(int argc, char **argv)
         "/system/packages.xml", "/system/users/0/settings_system.xml", "/system_ce/0/accounts_ce.db", "/com.x/shared_prefs/p.xml",
         "/com.x/files/progress.json", "/media/0/Books/a.epub", "/com.x/cache/webview.db" };
     static const char *const lowv[] = { "/com.x/cache/a.jpg", "/com.x/code_cache/x.dex", "/local/tmp/x", "/dalvik-cache/arm/a.dex",
-        "/system/dropbox/crash.txt", "/anr/traces.txt", "/com.x/files/logs/run.log" };
+        "/app/com.x-1/oat/arm/base.odex", "/system/dropbox/crash.txt", "/anr/traces.txt", "/com.x/files/logs/run.log" };
     printf("== mode 1 (selective, default)\n");
     setmode(flag, "1");
     for (unsigned i = 0; i < sizeof real / sizeof *real; i++) run("sel", root, real[i], 2);
@@ -134,7 +138,7 @@ int main(int argc, char **argv)
     { int fd = file_at(root, "/com.x/cache/b"), c[3]; mock_reset(); CHECK(syncfs(fd) == 0, "sel: syncfs ok"); mock_get(c); CHECK(c[2] == 1, "sel: syncfs stays real (%d)", c[2]); close(fd); }
     setmode(flag, "2");
     { int fd = file_at(root, "/com.x/cache/b"), c[3]; mock_reset(); CHECK(syncfs(fd) == 0, "all: syncfs ok"); mock_get(c); CHECK(c[2] == 0, "all: syncfs no-op (%d)", c[2]); close(fd); }
-    { int p[2], c[3]; pipe(p); setmode(flag, "1"); mock_reset(); fsync(p[0]); mock_get(c); CHECK(c[0] == 0, "sel: fsync on a pipe is a no-op"); close(p[0]); close(p[1]); }
+    { int p[2], c[3]; pipe(p); setmode(flag, "1"); mock_reset(); fsync(p[0]); mock_get(c); CHECK(c[0] == 1, "sel: fsync on a pipe passes through"); close(p[0]); close(p[1]); }
     setmode(flag, NULL);
     printf("%s (%d failures)\n", fails ? "FAILED" : "PASSED", fails);
     return fails != 0;

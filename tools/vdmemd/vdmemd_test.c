@@ -785,6 +785,68 @@ int main(void)
         assert(proc_state_char(7002) == 0);
     }
 
+    /* 14. Touch-sprint emergency kill re-verifies live oom_score_adj and container membership */
+    {
+        char proc_em[256];
+        snprintf(proc_em, sizeof(proc_em), "%s/proc_emer", base);
+        mkdir_p(proc_em);
+        snprintf(path, sizeof(path), "%s/meminfo", proc_em);
+        write_str(path, "MemTotal:       524288 kB\nMemAvailable:   262144 kB\n");
+        snprintf(path, sizeof(path), "%s/vmstat", proc_em);
+        write_str(path, "pgmajfault 100\n");
+
+        reset_vdmemd_state(work_dir, ctl_dir, proc_em);
+        prev_pgmaj = 0; have_pgmaj = 0; last_kill_ms = 0;
+        setup_mock_proc(proc_em, 500, 0, "init", -1000, "pid:[4026532222]");
+        setup_mock_proc(proc_em, 8001, 10090, "com.example.reader", 0, "pid:[4026532222]");
+        setup_mock_proc(proc_em, 8002, 10091, "com.example.stale", 900, "pid:[4026532222]");
+        setup_mock_proc(proc_em, 8003, 10092, "com.example.recycled", 900, "pid:[4026532222]");
+        snprintf(path, sizeof(path), "%s/fg", ctl_dir);
+        write_str(path, "com.example.reader\n");
+
+        /* Normal tick populates g_procs with 8002 (adj=900) and 8003 (adj=900) */
+        vdmemd_tick(10000, 1, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
+        assert(count_sig(8002, SIGKILL) == 0);
+        assert(count_sig(8003, SIGKILL) == 0);
+
+        /* Now enter touch sprint (skip /proc scan), drop avail below emergency & spike pgmajfault,
+         * but 8002's live adj dropped to 100 and 8003's PID was recycled into host namespace. */
+        snprintf(path, sizeof(path), "%s/touch_ts", ctl_dir);
+        write_str(path, "10200\n");
+        snprintf(path, sizeof(path), "%s/meminfo", proc_em);
+        write_str(path, "MemTotal:       524288 kB\nMemAvailable:   20480 kB\n");
+        snprintf(path, sizeof(path), "%s/vmstat", proc_em);
+        write_str(path, "pgmajfault 500\n");
+        snprintf(path, sizeof(path), "%s/8002/oom_score_adj", proc_em);
+        write_str(path, "100\n");
+        snprintf(path, sizeof(path), "%s/8003/ns/pid", proc_em);
+        unlink(path);
+        symlink("pid:[4026531836]", path);
+
+        /* Tick 2: best_idx=8002 skipped (live_adj=100 < 500) */
+        vdmemd_tick(10300, 2, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
+        assert(count_sig(8002, SIGKILL) == 0);
+        assert(count_sig(8003, SIGKILL) == 0);
+
+        /* Tick 3: best_idx=8003 skipped (outside container pid ns) */
+        snprintf(path, sizeof(path), "%s/vmstat", proc_em);
+        write_str(path, "pgmajfault 900\n");
+        vdmemd_tick(10400, 3, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
+        assert(count_sig(8002, SIGKILL) == 0);
+        assert(count_sig(8003, SIGKILL) == 0);
+
+        /* Restore 8002 to adj=900 -> now emergency kill succeeds */
+        snprintf(path, sizeof(path), "%s/8002/oom_score_adj", proc_em);
+        write_str(path, "900\n");
+        snprintf(path, sizeof(path), "%s/touch_ts", ctl_dir);
+        write_str(path, "0\n");
+        vdmemd_tick(11000, 4, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
+        snprintf(path, sizeof(path), "%s/vmstat", proc_em);
+        write_str(path, "pgmajfault 1400\n");
+        vdmemd_tick(16000, 5, 512, &prev_pgmaj, &have_pgmaj, &last_kill_ms);
+        assert(count_sig(8002, SIGKILL) == 1);
+    }
+
     /* Cleanup temp dir */
     char cmd[320];
     snprintf(cmd, sizeof(cmd), "rm -rf %s", base);
