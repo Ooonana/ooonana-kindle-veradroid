@@ -39,8 +39,8 @@ final class BlocksSettings {
     static final String[] MODE_V = { "0", "1", "2", "3" };
     static final String[] ANIM_L = { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
     static final String[] ANIM_V = { "0", "1", "2", "3", "4", "5" };
-    static final String[] ROTATE_L = { "竖屏 0°", "倒置 180°", "横屏 90°", "横屏 270°" };
-    static final String[] ROTATE_V = { "0", "180", "90", "270" };
+    static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°", "倒竖 180°", "反横 270°", "自动" };
+    static final String[] ROTATE_V = { "0", "90", "180", "270", "auto" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };
     static final String[] HZ_V = { "30", "60" };
     static final String[] REAGL_L = { "三成", "翻页默认", "一半", "七成", "近整屏" };
@@ -66,7 +66,7 @@ final class BlocksSettings {
         }
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         String cfg = new java.util.TreeMap<String, String>(HostLink.kv(HostLink.KFB + "settings")).toString();
-        String em = UiMode.isExpert(a) ? "E|" : "S|";
+        String em = (UiMode.isExpert(a) ? "E" : "S") + (Blocks.simpleMode(a) ? "1|" : "0|");
         switch (key) {
         case BlocksHome.S_DISPLAY: {
             String ps = (pendingSmooth >= 0 && android.os.SystemClock.uptimeMillis() - pendingSmoothAt <= 3000L) ? "|ps=" + pendingSmooth : "";
@@ -151,6 +151,51 @@ final class BlocksSettings {
     private void host(String kv) { if (!HostLink.settings(kv + "\n")) VeraToast.show(a, "保存失败"); }
 
     private View toggle(boolean on, Icons.Toggle.Listener l) { return new Blocks.Switch(a, on, l); }
+
+    /** 简洁模式下将次要/工程项收纳进可展开的「进阶设置 ▸」容器，保持主设置页清爽。 */
+    private void addCollapsibleAdvanced(LinearLayout parent, final String title, final LinearLayout advBody) {
+        final boolean[] open = { false };
+        advBody.setVisibility(View.GONE);
+        final TextView hdr = Ui.text(a, title + " ▸", 15, true);
+        hdr.setPadding(dp(12), dp(12), dp(12), dp(12));
+        hdr.setBackground(Blocks.frame(a));
+        hdr.setClickable(true);
+        hdr.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                open[0] = !open[0];
+                hdr.setText(title + (open[0] ? " ▾" : " ▸"));
+                advBody.setVisibility(open[0] ? View.VISIBLE : View.GONE);
+                a.changed();
+            }
+        });
+        Blocks.fast(hdr);
+        parent.addView(hdr, Blocks.gap(a, 14));
+        parent.addView(advBody, Blocks.match());
+    }
+
+    static boolean isAutoRotate(android.content.Context c) {
+        try {
+            if (Store.prefs(c, "home").getBoolean("rot_auto", false)) return true;
+            return android.provider.Settings.System.getInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 0) == 1;
+        } catch (Throwable t) { return false; }
+    }
+
+    static void applyRotation(android.content.Context c, String val) {
+        android.content.SharedPreferences sp = Store.prefs(c, "home");
+        if ("auto".equals(val)) {
+            sp.edit().putBoolean("rot_auto", true).apply();
+            try { android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 1); } catch (Throwable ignored) { }
+            return;
+        }
+        sp.edit().putBoolean("rot_auto", false).apply();
+        int deg = 0;
+        try { deg = Integer.parseInt(val); } catch (Throwable ignored) { }
+        try {
+            android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
+            android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.USER_ROTATION, (deg / 90) & 3);
+        } catch (Throwable ignored) { }
+        HostLink.cmd("rotate " + deg);
+    }
 
     // ------------------------------------------------------------------ 显示与刷新
 
@@ -260,11 +305,15 @@ final class BlocksSettings {
             add(g, Blocks.row(a, "彩色显示", "Kaleido 3 原生 4096 色（纯看文字可切黑白提速）", new Blocks.Stepper(a, colorL, idx(colorV, cfg.get("KFB_COLOR"), 1), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_COLOR=" + colorV[i]); UiMode.guide(a, UiMode.keyEffect("KFB_COLOR", colorV[i], colorL[i])); } })));
         }
-        add(g, Blocks.row(a, "对比度", "让浅字更黑", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
+        final boolean simple = Blocks.simpleMode(a);
+        LinearLayout advDisp = simple ? new LinearLayout(a) : null;
+        if (advDisp != null) advDisp.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout gAdv = simple ? group(advDisp, "画质与刷新进阶") : g;
+        add(gAdv, Blocks.row(a, "对比度", "让浅字更黑", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_CONTRAST", CONTRAST_V[i], CONTRAST_L[i])); } })));
-        add(g, Blocks.row(a, "浅色过滤", "把浅灰底漂白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
+        add(gAdv, Blocks.row(a, "浅色过滤", "把浅灰底漂白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_LIGHTF", Panel.LIGHTF_V[i], Panel.LIGHTF_L[i])); } })));
-        add(g, Blocks.row(a, "深色加深", "把淡灰细字加黑", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
+        add(gAdv, Blocks.row(a, "深色加深", "把淡灰细字加黑", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_DARKEN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_DARKEN", on ? "1" : "0", on ? "开" : "关")); } })));
         add(g, Blocks.row(a, "反色（夜间）", "黑底白字显示", toggle("1".equals(cfg.get("KFB_INVERT")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_INVERT", on ? "1" : "0", on ? "开" : "关")); } })));
@@ -272,14 +321,14 @@ final class BlocksSettings {
             @Override public void onClick(View v) { HostLink.cmd("clear"); UiMode.guide(a, "已执行整屏刷新，残影已清除"); } })));
         if (!"0".equals(HostLink.status(a).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(a);
-            add(g, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、跟随手势或固定单手翻页方向", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
+            add(gAdv, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、跟随手势或固定单手翻页方向", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_ANIM_MODE=" + ANIM_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", ANIM_V[i], ANIM_L[i])); } })));
         }
         if (cfg.containsKey("KFB_IMG")) {
-            add(g, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
+            add(gAdv, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
                 @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_IMG", on ? "25" : "0", on ? "开" : "关")); } })));
         }
-        add(g, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
+        add(gAdv, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_NEWWIN", on ? "1" : "0", on ? "开" : "关")); } })));
         LinearLayout fg = group(c, "字体与单应用优化");
         float fs = AppFont.user(a);
@@ -289,68 +338,62 @@ final class BlocksSettings {
             @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); UiMode.guide(a, "应用字号已设为「" + FONT_L[i] + "」：重新打开应用即可看到新字号"); } })));
         add(fg, Blocks.navRow(a, "单应用优化", expert ? "给每个软件单独设刷新、缩放、弹窗黑边、取消惯性等 15 项" : "已内置常见阅读器推荐配置，点这里可单独微调某款软件", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
-        if (expert) {
-            LinearLayout hw = group(c, "屏幕方向与硬件");
-            final int[] curRot = { idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
-            final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
-            rotStep[0] = new Blocks.Stepper(a, ROTATE_L, curRot[0], new Blocks.Stepper.Listener() {
-                @Override public void onStep(final int i) {
-                    int curDeg = Integer.parseInt(ROTATE_V[curRot[0]]);
-                    int newDeg = Integer.parseInt(ROTATE_V[i]);
-                    if (newDeg % 180 != curDeg % 180) {
-                        android.app.Dialog dlg = new VeraDialog.Builder(a)
-                            .title("切换屏幕方向")
-                            .message("切换为「" + ROTATE_L[i] + "」将重启 Android，后台未保存的内容会丢失。确定继续吗？")
-                            .negative("取消", new Runnable() { @Override public void run() { rotStep[0].set(curRot[0]); } })
-                            .positive("确认切换", new Runnable() { @Override public void run() {
-                                curRot[0] = i;
-                                host("KFB_ROTATE=" + ROTATE_V[i]);
-                                UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[i], ROTATE_L[i]));
-                            } }).show();
-                        if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
-                            @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
-                        });
-                        else rotStep[0].set(curRot[0]);
-                    } else {
-                        curRot[0] = i;
-                        host("KFB_ROTATE=" + ROTATE_V[i]);
-                        UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[i], ROTATE_L[i]));
+        LinearLayout rotParent = simple ? advDisp : c;
+        LinearLayout hw = group(rotParent, expert ? "屏幕方向与硬件" : "屏幕方向");
+        final int[] curRot = { isAutoRotate(a) ? 4 : idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
+        final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
+        final Runnable[] doPickRot = new Runnable[1];
+        final int[] pendingRot = { 0 };
+        doPickRot[0] = new Runnable() {
+            @Override public void run() {
+                final int target = pendingRot[0];
+                String val = ROTATE_V[target];
+                if ("auto".equals(val)) {
+                    curRot[0] = target;
+                    applyRotation(a, "auto");
+                    UiMode.guide(a, "已开启自动旋转");
+                    return;
+                }
+                int curDeg = "auto".equals(ROTATE_V[curRot[0]]) ? HostLink.num(cfg, "KFB_ROTATE", 0) : Integer.parseInt(ROTATE_V[curRot[0]]);
+                int newDeg = Integer.parseInt(val);
+                if (newDeg % 180 != curDeg % 180) {
+                    android.app.Dialog dlg = new VeraDialog.Builder(a)
+                        .title("切换屏幕方向")
+                        .message("切换为「" + ROTATE_L[target] + "」将重启 Android，后台未保存的内容会丢失。确定继续吗？")
+                        .negative("取消", new Runnable() { @Override public void run() { rotStep[0].set(curRot[0]); } })
+                        .positive("确认切换", new Runnable() { @Override public void run() {
+                            curRot[0] = target;
+                            applyRotation(a, ROTATE_V[target]);
+                            UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[target], ROTATE_L[target]));
+                        } }).show();
+                    if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
+                    });
+                    else rotStep[0].set(curRot[0]);
+                } else {
+                    curRot[0] = target;
+                    applyRotation(a, val);
+                    UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", val, ROTATE_L[target]));
+                }
+            }
+        };
+        rotStep[0] = new Blocks.Stepper(a, ROTATE_L, curRot[0], new Blocks.Stepper.Listener() {
+            @Override public void onStep(final int i) { pendingRot[0] = i; doPickRot[0].run(); }
+        }).wrap();
+        rotStep[0].onValueTap(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new VeraDialog.Builder(a).title("屏幕旋转").items(ROTATE_L, new VeraDialog.OnPick() {
+                    @Override public void onPick(int which) {
+                        if (which == curRot[0]) return;
+                        rotStep[0].set(which);
+                        pendingRot[0] = which;
+                        doPickRot[0].run();
                     }
-                }
-            }).wrap();
-            rotStep[0].onValueTap(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    new VeraDialog.Builder(a).title("屏幕旋转").items(ROTATE_L, new VeraDialog.OnPick() {
-                        @Override public void onPick(int which) {
-                            if (which == curRot[0]) return;
-                            rotStep[0].set(which);
-                            int curDeg = Integer.parseInt(ROTATE_V[curRot[0]]);
-                            int newDeg = Integer.parseInt(ROTATE_V[which]);
-                            if (newDeg % 180 != curDeg % 180) {
-                                final int target = which;
-                                android.app.Dialog dlg = new VeraDialog.Builder(a)
-                                    .title("切换屏幕方向")
-                                    .message("切换为「" + ROTATE_L[target] + "」将重启 Android，后台未保存的内容会丢失。确定继续吗？")
-                                    .negative("取消", new Runnable() { @Override public void run() { rotStep[0].set(curRot[0]); } })
-                                    .positive("确认切换", new Runnable() { @Override public void run() {
-                                        curRot[0] = target;
-                                        host("KFB_ROTATE=" + ROTATE_V[target]);
-                                        UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[target], ROTATE_L[target]));
-                                    } }).show();
-                                if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
-                                    @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
-                                });
-                                else rotStep[0].set(curRot[0]);
-                            } else {
-                                curRot[0] = which;
-                                host("KFB_ROTATE=" + ROTATE_V[which]);
-                                UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[which], ROTATE_L[which]));
-                            }
-                        }
-                    }).selected(curRot[0]).negative("取消", null).show();
-                }
-            });
-            add(hw, Blocks.row(a, "屏幕旋转", "横竖互换会弹窗确认后重启安卓（点中间值可直选）", rotStep[0]));
+                }).selected(curRot[0]).negative("取消", null).show();
+            }
+        });
+        add(hw, Blocks.row(a, "屏幕旋转", "支持四向旋转与自动模式（点中间值可直选）", rotStep[0]));
+        if (expert) {
             add(hw, Blocks.row(a, "界面刷新节奏", "30 Hz 省电，60 Hz 更跟手（重启生效）", new Blocks.Stepper(a, HZ_L, idx(HZ_V, cfg.get("KFB_HZ"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_HZ=" + HZ_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_HZ", HZ_V[i], HZ_L[i])); } })));
             if ("1".equals(cfg.get("WEBVIEW_ALT_OK"))) {
@@ -358,6 +401,7 @@ final class BlocksSettings {
                     @Override public void onClick(View v) { HostSettingsActivity.open(a, "webview"); } }));
             }
         }
+        if (advDisp != null) addCollapsibleAdvanced(c, "进阶设置", advDisp);
         return shell(expert ? "System / display" : "Reading / display", expert ? "显示与刷新" : "阅读与显示", c);
     }
 
@@ -411,6 +455,10 @@ final class BlocksSettings {
         } });
         tools.addView(clean, Blocks.weight(1));
         add(g, tools);
+        final boolean simple = Blocks.simpleMode(a);
+        LinearLayout advPow = simple ? new LinearLayout(a) : null;
+        if (advPow != null) advPow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout gAdv = simple ? group(advPow, "后台、安全与维护") : g;
         if (expert) {
             LinearLayout bk = new LinearLayout(a);
             bk.setOrientation(LinearLayout.VERTICAL);
@@ -422,11 +470,11 @@ final class BlocksSettings {
             TextView bkHint = Ui.text(a, "长按应用设为「保持后台」的软件不受此上限影响。", 12, false);
             bkHint.setPadding(dp(12), 0, dp(12), dp(10));
             bk.addView(bkHint);
-            add(g, bk);
+            add(gAdv, bk);
         }
-        add(g, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
+        add(gAdv, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, LockSettingsActivity.class)); } }));
-        add(g, Blocks.navRow(a, "屏保", "休眠时显示的图片", new View.OnClickListener() {
+        add(gAdv, Blocks.navRow(a, "屏保", "休眠时显示的图片", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
 
         LinearLayout op = group(c, expert ? "输入与手势" : "输入法与系统更新");
@@ -439,21 +487,22 @@ final class BlocksSettings {
             c.addView(new TaskCards.Update(a, false), Blocks.gap(a, 10));
             add(op, Blocks.navRow(a, "检查系统更新", "有新版本优先下载增量补丁", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.fullUpdateDialog(); } }));
-            add(op, Blocks.navRow(a, "更新通道", "当前：" + SysUpdate.CH_L[SysUpdate.channelIndex()], new View.OnClickListener() {
+            LinearLayout opAdv = simple ? gAdv : op;
+            add(opAdv, Blocks.navRow(a, "更新通道", "当前：" + SysUpdate.CH_L[SysUpdate.channelIndex()], new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     SysUpdate.chooseChannel(a, new Runnable() {
                         @Override public void run() { if (h.current() == BlocksHome.S_POWER) { h.invalidate(BlocksHome.S_POWER); h.show(BlocksHome.S_POWER); a.changed(); } }
                     });
                 } }));
-            backupRows(op, BlocksHome.S_POWER);
-            add(op, Blocks.navRow(a, "阅读统计", "查看电量、阅读时长与多设备同步", new View.OnClickListener() {
+            backupRows(opAdv, BlocksHome.S_POWER);
+            add(opAdv, Blocks.navRow(a, "阅读统计", "查看电量、阅读时长与多设备同步", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); } }));
-            add(op, Blocks.navRow(a, "问题反馈", "遇到卡顿或报错可一键附日志反馈", new View.OnClickListener() {
+            add(opAdv, Blocks.navRow(a, "问题反馈", "遇到卡顿或报错可一键附日志反馈", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.feedbackDialog(); } }));
         }
 
         if (expert) {
-            LinearLayout t = group(c, "时间与日期");
+            LinearLayout t = group(simple ? advPow : c, "时间与日期");
             add(t, Blocks.row(a, "制式", "12 / 24 小时制", new Blocks.Stepper(a, TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) {
                     host("TIME_12_24=" + TIME_V[i]);
@@ -476,6 +525,7 @@ final class BlocksSettings {
             note.setPadding(dp(12), dp(6), dp(12), dp(10));
             add(t, note);
         }
+        if (advPow != null) addCollapsibleAdvanced(c, "进阶设置", advPow);
         return shell(expert ? "Power / interaction" : "System / update", expert ? "电源与交互" : "系统与更新", c);
     }
 
@@ -497,11 +547,15 @@ final class BlocksSettings {
             @Override public void onClick(View v) { WifiActivity.open(a); } }));
         if (BluetoothActivity.supported()) add(n, Blocks.navRow(a, "蓝牙翻页器", "扫描、配对、连接蓝牙翻页器", new View.OnClickListener() {
             @Override public void onClick(View v) { BluetoothActivity.open(a); } }));
+        final boolean simple = Blocks.simpleMode(a);
+        LinearLayout advNet = (simple && expert) ? new LinearLayout(a) : null;
+        if (advNet != null) advNet.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout gNetAdv = advNet != null ? group(advNet, "网络与调试进阶") : null;
         if (expert) {
             String curDns = cfg.get("DNS_MODE");
             if ("ali".equals(curDns)) curDns = "aliyun";
             else if ("dnspod".equals(curDns)) curDns = "tencent";
-            add(n, Blocks.row(a, "DNS 解析", "国内推荐自动或阿里 223", new Blocks.Stepper(a, DNS_L, idx(DNS_V, curDns, 0), new Blocks.Stepper.Listener() {
+            add(gNetAdv != null ? gNetAdv : n, Blocks.row(a, "DNS 解析", "国内推荐自动或阿里 223", new Blocks.Stepper(a, DNS_L, idx(DNS_V, curDns, 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) {
                     host("DNS_MODE=" + DNS_V[i]);
                     UiMode.guide(a, "DNS 已设为「" + DNS_L[i] + "」并立即生效");
@@ -533,7 +587,8 @@ final class BlocksSettings {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); } }));
         if (expert) {
             // 无线调试（adb）：仅资深模式显示
-            add(w, Blocks.row(a, "无线调试 (adb)", "仅给电脑 ADB 调试用（30 分钟自动关）", toggle(AdbWifi.on(), new Icons.Toggle.Listener() {
+            LinearLayout adbTarget = gNetAdv != null ? gNetAdv : w;
+            add(adbTarget, Blocks.row(a, "无线调试 (adb)", "仅给电脑 ADB 调试用（30 分钟自动关）", toggle(AdbWifi.on(), new Icons.Toggle.Listener() {
                 @Override public void onToggle(boolean on) {
                     AdbWifi.set(a, on, 30, new Runnable() { @Override public void run() {
                         if (h.current() == BlocksHome.S_STORAGE) { h.show(BlocksHome.S_STORAGE); a.changed(); }
@@ -542,9 +597,10 @@ final class BlocksSettings {
                 } })));
             TextView adbNote = Ui.text(a, AdbWifi.DESC, 13, false);
             adbNote.setPadding(dp(12), dp(4), dp(12), dp(10));
-            add(w, adbNote);
-            c.addView(new TaskCards.Net(a), Blocks.gap(a, 14));
+            add(adbTarget, adbNote);
+            (advNet != null ? advNet : c).addView(new TaskCards.Net(a), Blocks.gap(a, 14));
         }
+        if (advNet != null) addCollapsibleAdvanced(c, "进阶设置", advNet);
 
         LinearLayout g = group(c, "存储空间");
         LinearLayout use = new LinearLayout(a);
@@ -740,6 +796,18 @@ final class BlocksSettings {
             @Override public void onClick(View v) { BlocksCards.cityDialog(a, new Runnable() { @Override public void run() { refresh(); } }); } }));
 
         LinearLayout ui = group(c, "桌面外观与面板");
+        add(ui, Blocks.row(a, "简洁模式（精简桌面与设置）", "首页紧凑排布、隐藏菜单按钮，设置页折叠进阶项", toggle(Blocks.simpleMode(a), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) {
+                prefs.edit().putBoolean(Blocks.SIMPLE_KEY, on).commit();
+                h.invalidate(BlocksHome.HOME);
+                h.invalidate(BlocksHome.ME);
+                h.invalidate(BlocksHome.S_DISPLAY);
+                h.invalidate(BlocksHome.S_POWER);
+                h.invalidate(BlocksHome.S_STORAGE);
+                h.show(BlocksHome.S_CARDS);
+                a.changed();
+                UiMode.guide(a, on ? "已开启简洁模式" : "已关闭简洁模式");
+            } })));
         add(ui, Blocks.row(a, "界面风格", "经典简约或方块风格", new Blocks.Stepper(a, new String[] { "经典", "方块" }, 1, new Blocks.Stepper.Listener() {
             @Override public void onStep(final int i) { if (i == 0) a.setStyle("classic"); } }).wrap()));
         add(ui, Blocks.row(a, "桌面翻页动画", "切页时的水墨过渡效果", new Blocks.Stepper(a, Blocks.ANIM_L, Blocks.anim(a), new Blocks.Stepper.Listener() {

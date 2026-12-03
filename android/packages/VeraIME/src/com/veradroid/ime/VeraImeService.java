@@ -227,6 +227,9 @@ public class VeraImeService extends InputMethodService {
         bar.setListener(new CandidateBar.Listener() {
             @Override public void onPick(int index) { pick(index); }
         });
+        bar.setOnHide(new Runnable() {
+            @Override public void run() { requestHideSelf(0); }
+        });
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, candH));
 
         keyboard = new LinearLayout(this);

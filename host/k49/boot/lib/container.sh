@@ -787,6 +787,14 @@ run_in_ns() {
         # Kindle 自己的书库（documents）也绑进来，传书网页上传到“Kindle 书库”就直接出现在 Kindle 里。
         mkdir -p $R/data/media/0/Books $R/data/local/tmp
         chmod 777 $R/data/media $R/data/media/0 $R/data/media/0/Books $R/data/local/tmp 2>/dev/null
+        swgl="$R/data/local/tmp/vd_swgl.list"
+        if [ ! -f "$swgl" ] && [ -f "$R/system/etc/vd_swgl.list" ]; then cp "$R/system/etc/vd_swgl.list" "$swgl" 2>/dev/null || true; fi
+        if [ -f "$swgl" ]; then
+            for _pkg in com.jd.app.reader.pro com.jingdong.app.reader; do
+                grep -qx "$_pkg" "$swgl" 2>/dev/null || printf '%s\n' "$_pkg" >> "$swgl"
+            done
+            chmod 644 "$swgl" 2>/dev/null || true
+        fi
         upload_dir_fix 2>/dev/null     # 安装包暂存目录：Android 开机前就准备好（common.sh）
         # Kindle 的 documents 属于它自己的框架用户、权限 755：Android 应用（传书网页）写不进去，“传到 Kindle 书库”报 Permission denied。
         # 给其他用户加上写权限（FUSE 那一侧的 /mnt/us/documents 本来就是 777）。

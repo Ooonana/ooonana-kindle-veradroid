@@ -73,10 +73,22 @@ final class BlocksFiles {
         return false;
     }
 
+    private static final String KINDLE_DOCS = "/mnt/us/documents";
+
+    /** 优先返回 /mnt/us/documents（若存在且可读），否则回退到 Transfer.KINDLE。 */
+    private static String kindleDocsPath() {
+        File d = new File(KINDLE_DOCS);
+        if (d.isDirectory() && d.canRead()) return KINDLE_DOCS;
+        File k = new File(Transfer.KINDLE);
+        if (k.isDirectory()) return Transfer.KINDLE;
+        return null;
+    }
+
     /** 返回键：书籍里往上一级。 */
     boolean up() {
         if (seg != 1 || ROOT.equals(path)) return false;
         String p = path;
+        if (KINDLE_DOCS.equals(p)) { path = ROOT; page = 0; render(); return true; }
         for (String[] r : roots()) if (r[1].equals(p)) { path = ROOT; page = 0; render(); return true; }
         path = new File(p).getParent();
         if (path == null) path = ROOT;
@@ -103,6 +115,33 @@ final class BlocksFiles {
             @Override public void onPick(int i) { if (i != seg) endSelectQuiet(); seg = i; page = 0; render(); a.changed(); }
         });
         box.addView(segBar, Blocks.match());
+        // 置顶快捷入口芯片：「Kindle 书库」直达 /mnt/us/documents（存在时显示）
+        final String kdPath = kindleDocsPath();
+        if (kdPath != null) {
+            LinearLayout chipRow = new LinearLayout(a);
+            chipRow.setOrientation(LinearLayout.HORIZONTAL);
+            chipRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView kdChip = Blocks.chip(a, "Kindle 书库");
+            kdChip.setPadding(dp(12), dp(5), dp(12), dp(5));
+            kdChip.setClickable(true);
+            kdChip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    endSelectQuiet();
+                    query = "";
+                    seg = 1;
+                    path = kdPath;
+                    page = 0;
+                    if (segBar != null) segBar.select(1);
+                    render();
+                    a.changed();
+                }
+            });
+            Blocks.fast(kdChip);
+            chipRow.addView(kdChip);
+            TextView kdHint = Ui.text(a, "  一键直达原机书籍", 12, false);
+            chipRow.addView(kdHint);
+            box.addView(chipRow, Blocks.gap(a, 6));
+        }
         // 路径条：左边路径，右边条数
         LinearLayout pb = new LinearLayout(a);
         pb.setGravity(Gravity.CENTER_VERTICAL);
@@ -247,6 +286,7 @@ final class BlocksFiles {
     }
 
     private static String shortPath(String p) {
+        if (p.startsWith(KINDLE_DOCS)) return "/Kindle 书库" + p.substring(KINDLE_DOCS.length());
         if (p.startsWith(Transfer.KINDLE)) return "/Kindle 书库" + p.substring(Transfer.KINDLE.length());
         if (p.startsWith("/data/media/0")) return p.substring("/data/media/0".length());
         return p;

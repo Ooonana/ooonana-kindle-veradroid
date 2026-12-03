@@ -1974,6 +1974,7 @@ public class ReaderActivity extends Activity {
             tapMode = p.getInt("tapmode", 0);
             bgMode = Math.max(0, Math.min(BG_L.length - 1, p.getInt("bg", 0)));
             bgImg = p.getString("bgimg", null);
+            bgAlpha = Math.max(0, Math.min(100, p.getInt("reader_bg_alpha", 100)));
         } catch (Throwable ignored) { }
     }
 
@@ -1982,7 +1983,7 @@ public class ReaderActivity extends Activity {
             prefs().edit().putInt("size", textSize).putString("font", fontPath).putString("fontName", fontName)
                 .putFloat("line", lineSpacing).putInt("margin", marginDp).putInt("vmargin", vmarginDp).putInt("align", align)
                 .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putBoolean("bold", bold).putInt("tapmode", tapMode)
-                .putInt("bg", bgMode).putString("bgimg", bgImg).commit();
+                .putInt("bg", bgMode).putString("bgimg", bgImg).putInt("reader_bg_alpha", bgAlpha).commit();
             Store.prefs(this, "home").edit().putString("reader_font_path", fontPath)
                 .putString("reader_font_name", fontName).commit();
         } catch (Throwable ignored) { }
@@ -1991,9 +1992,12 @@ public class ReaderActivity extends Activity {
     // ------------------------------------------------------------------ 阅读背景：纯白 / 浅灰 / 纸张纹理 / 自己的图片
 
     static final String[] BG_L = { "纯白", "浅灰", "纸张", "图片" };
+    static final String[] BG_ALPHA_L = { "0%", "20%", "40%", "60%", "80%", "100%" };
+    static final int[] BG_ALPHA_V = { 0, 20, 40, 60, 80, 100 };
     /** 图片背景最深处的墨量（255 = 原图）：压到 22% 以内（网点最密 4 / 16），黑字的对比度不受影响，墨水屏上只是一层淡淡的底纹。 */
     private static final int BG_KEEP = 56;
     private int bgMode;
+    private int bgAlpha = 100;
     private String bgImg;
     private FrameLayout pageRoot;
     /** 处理好的背景图（屏幕大小的 8 位墨量图），几个阅读器窗口共用；换了图 / 屏幕大小才重做。 */
@@ -2098,15 +2102,19 @@ public class ReaderActivity extends Activity {
     }
 
     private static final class BgDrawable extends android.graphics.drawable.Drawable {
-        private final Bitmap ink; private final boolean tile;
+        private final Bitmap ink; private final boolean tile; private final int alphaPct;
         private final android.graphics.Paint p = new android.graphics.Paint();
         private int logged;
-        BgDrawable(Bitmap ink, boolean tile) { this.ink = ink; this.tile = tile; p.setColor(Color.BLACK); }
+        BgDrawable(Bitmap ink, boolean tile, int alphaPct) {
+            this.ink = ink; this.tile = tile; this.alphaPct = Math.max(0, Math.min(100, alphaPct));
+            p.setColor(Color.BLACK);
+            p.setAlpha(this.alphaPct * 255 / 100);
+        }
         @Override public void draw(android.graphics.Canvas c) {
             long t0 = logged < 3 ? System.nanoTime() : 0;
             android.graphics.Rect r = getBounds();
             c.drawColor(Color.WHITE);
-            if (ink.isRecycled() || r.width() <= 0 || r.height() <= 0) return;
+            if (alphaPct <= 0 || ink.isRecycled() || r.width() <= 0 || r.height() <= 0) return;
             Bitmap b = tile ? spread(ink, r.width(), r.height()) : ink;
             if (b == null || b.isRecycled()) return;
             if (r.width() == b.getWidth() && r.height() == b.getHeight()) c.drawBitmap(b, r.left, r.top, p);
@@ -2124,13 +2132,13 @@ public class ReaderActivity extends Activity {
         if (pageRoot == null) return;
         // 有背景图时整页都由 pageRoot 画（不透明），窗口自己的白底不用再涂一遍（每翻一页省一次整屏填充）
         getWindow().setBackgroundDrawable(bgMode == 0 ? new android.graphics.drawable.ColorDrawable(Color.WHITE) : null);
-        if (bgMode == 1) pageRoot.setBackground(new BgDrawable(greyTile(), true));
-        else if (bgMode == 2) pageRoot.setBackground(new BgDrawable(paperTile(), true));
+        if (bgMode == 1) pageRoot.setBackground(new BgDrawable(greyTile(), true, bgAlpha));
+        else if (bgMode == 2) pageRoot.setBackground(new BgDrawable(paperTile(), true, bgAlpha));
         else if (bgMode == 3) {
             Bitmap b = bgInk;
             File f = bgImg == null ? null : new File(bgImg);
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            if (b != null && !b.isRecycled() && f != null && bgKey(f, dm.widthPixels, dm.heightPixels).equals(bgInkKey)) { pageRoot.setBackground(new BgDrawable(b, false)); return; }
+            if (b != null && !b.isRecycled() && f != null && bgKey(f, dm.widthPixels, dm.heightPixels).equals(bgInkKey)) { pageRoot.setBackground(new BgDrawable(b, false, bgAlpha)); return; }
             pageRoot.setBackgroundColor(Color.WHITE);
             new Thread(new Runnable() { @Override public void run() {
                 final Bitmap nb = loadBgInk();
@@ -2138,10 +2146,16 @@ public class ReaderActivity extends Activity {
                     if (isDestroyed() || destroyed || bgMode != 3) return;
                     if (nb == null) { VeraToast.show(ReaderActivity.this, "背景图片打不开，先用白底"); return; }
                     if (nb.isRecycled()) return;
-                    pageRoot.setBackground(new BgDrawable(nb, false));
+                    pageRoot.setBackground(new BgDrawable(nb, false, bgAlpha));
                 } });
             } }, "reader-bg").start();
         } else pageRoot.setBackgroundColor(Color.WHITE);
+    }
+
+    private int bgAlphaIndex() {
+        int best = BG_ALPHA_V.length - 1;
+        for (int i = 0; i < BG_ALPHA_V.length; i++) if (Math.abs(BG_ALPHA_V[i] - bgAlpha) < Math.abs(BG_ALPHA_V[best] - bgAlpha)) best = i;
+        return best;
     }
 
     private void setBg(int mode) {
@@ -2419,6 +2433,20 @@ public class ReaderActivity extends Activity {
             }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
         box.addView(bgRow);
+
+        if (bgMode != 0) {
+            box.addView(Ui.text(this, "阅读背景透明度", 17, true));
+            LinearLayout baRow = new LinearLayout(this);
+            baRow.setOrientation(LinearLayout.HORIZONTAL);
+            int curAi = bgAlphaIndex();
+            for (int i = 0; i < BG_ALPHA_L.length; i++) {
+                final int v = BG_ALPHA_V[i];
+                baRow.addView(Ui.button(this, BG_ALPHA_L[i], 13, i == curAi, new View.OnClickListener() {
+                    @Override public void onClick(View view) { bgAlpha = v; saveStyle(); applyBackground(); d.dismiss(); }
+                }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            }
+            box.addView(baRow);
+        }
 
         View close = Ui.button(this, "关闭", 16, true, new View.OnClickListener() {
             @Override public void onClick(View v) { d.dismiss(); }
@@ -2858,7 +2886,9 @@ public class ReaderActivity extends Activity {
         sheetRow("极简全屏", "Minimal mode", new Blocks.Switch(this, minimal, new Icons.Toggle.Listener() { @Override public void onToggle(boolean on) {
             minimal = on; saveStyle(); if (footView != null) footView.setVisibility(on ? View.INVISIBLE : View.VISIBLE); } }));
         sheetRow("阅读背景", "Background", new Blocks.Stepper(this, BG_L, bgMode, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { setBg(i); } }));
+            @Override public void onStep(int i) { setBg(i); if (sheetOpen == 3) openSheet(3); } }));
+        if (bgMode != 0) sheetRow("阅读背景透明度", "Opacity", new Blocks.Stepper(this, BG_ALPHA_L, bgAlphaIndex(), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { bgAlpha = BG_ALPHA_V[i]; saveStyle(); applyBackground(); } }));
         if (bgMode == 3) sheetRow("背景图片", "Image", Blocks.button(this, "换一张", false, new View.OnClickListener() {
             @Override public void onClick(View v) { pickBgImage(); } }));
     }

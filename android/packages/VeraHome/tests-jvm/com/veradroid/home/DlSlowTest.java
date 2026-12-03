@@ -194,6 +194,56 @@ public class DlSlowTest {
         check(fbOut.length() == fbData.length && Arrays.equals(Files.readAllBytes(fbOut.toPath()), fbData), "200 fallback: complete and identical despite sibling IOException");
         check(fbMs < 8000, "200 fallback: sibling segments aborted promptly (" + fbMs + " ms)");
         fbSrv.stop(0); fbBackup.stop(0);
+        // Adaptive segment count: <1MB -> 1, 1-16MB -> 4, 16-64MB -> 6, >=64MB -> 8
+        check(Dl.segCount(512L << 10) == 1, "segCount(512KB) == 1");
+        check(Dl.segCount(1L << 20) == 4, "segCount(1MB) == 4");
+        check(Dl.segCount(15L << 20) == 4, "segCount(15MB) == 4");
+        check(Dl.segCount(16L << 20) == 6, "segCount(16MB) == 6");
+        check(Dl.segCount(63L << 20) == 6, "segCount(63MB) == 6");
+        check(Dl.segCount(64L << 20) == 8, "segCount(64MB) == 8");
+        check(Dl.segCount(128L << 20) == 8, "segCount(128MB) == 8");
+        // Single-segment mid-stream TCP drop recovery: 1 segment drops once mid-transfer and self-heals inline without failing fetchOnce.
+        final byte[] dropData = new byte[2 << 20];
+        new Random(303).nextBytes(dropData);
+        final java.util.concurrent.atomic.AtomicBoolean droppedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicInteger dropReqs = new java.util.concurrent.atomic.AtomicInteger(0);
+        HttpServer dropSrv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        dropSrv.createContext("/", (HttpExchange x) -> {
+            String r = x.getRequestHeaders().getFirst("Range");
+            long a = 0, b = dropData.length - 1;
+            if (r != null && r.startsWith("bytes=")) {
+                String[] p = r.substring(6).split("-", -1);
+                a = Long.parseLong(p[0]); if (!p[1].isEmpty()) b = Math.min(b, Long.parseLong(p[1]));
+                x.getResponseHeaders().set("Content-Range", "bytes " + a + "-" + b + "/" + dropData.length);
+                x.sendResponseHeaders(206, b - a + 1);
+            } else {
+                x.sendResponseHeaders(200, dropData.length);
+            }
+            boolean probe = a == 0 && b == 262143;
+            boolean shouldDrop = !probe && a > 0 && droppedOnce.compareAndSet(false, true);
+            if (!probe) dropReqs.incrementAndGet();
+            OutputStream o = x.getResponseBody();
+            try {
+                long limit = shouldDrop ? a + ((b - a + 1) / 3) : b + 1;
+                for (long i = a; i < limit; ) {
+                    int n = (int) Math.min(8192, limit - i);
+                    o.write(dropData, (int) i, n); i += n;
+                }
+                o.flush();
+                if (shouldDrop) {
+                    x.close();
+                    return;
+                }
+            } catch (Exception ignored) { }
+            try { o.close(); } catch (Exception ignored) { }
+        });
+        dropSrv.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
+        dropSrv.start();
+        File dropOut = new File(dir, "drop-recover.apk"); Dl.clear(dropOut);
+        Dl.fetchOnce(Arrays.asList("http://127.0.0.1:" + dropSrv.getAddress().getPort() + "/api/store/download/30"), dropOut, dropData.length, null, null);
+        check(droppedOnce.get() && dropReqs.get() >= 5, "single-segment mid-stream drop triggered inline retry (reqs=" + dropReqs.get() + ")");
+        check(dropOut.length() == dropData.length && Arrays.equals(Files.readAllBytes(dropOut.toPath()), dropData), "single-segment mid-stream drop: complete and identical in one fetchOnce");
+        dropSrv.stop(0);
         System.out.println(fails == 0 ? "DlSlowTest: ok" : "DlSlowTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

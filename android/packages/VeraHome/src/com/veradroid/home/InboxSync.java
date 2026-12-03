@@ -116,6 +116,46 @@ final class InboxSync {
         File part = new File(dir, "." + out.getName() + ".part");
         boolean ok = false;
         try {
+            if (size >= Dl.SEG_MIN) {
+                URL headUrl = new URL(url);
+                int headCode = -1;
+                for (int hop = 0; hop < 4; hop++) {
+                    if (!isAllowedUrl(headUrl)) throw new Exception("拒绝非受信任下载域名");
+                    HttpURLConnection hh = (HttpURLConnection) headUrl.openConnection();
+                    try {
+                        hh.setInstanceFollowRedirects(false);
+                        hh.setRequestMethod("HEAD");
+                        hh.setConnectTimeout(15000); hh.setReadTimeout(15000);
+                        hh.setRequestProperty("User-Agent", "VeraDroid/Inbox");
+                        headCode = hh.getResponseCode();
+                        if (headCode == 301 || headCode == 302 || headCode == 303 || headCode == 307 || headCode == 308) {
+                            String loc = hh.getHeaderField("Location");
+                            if (loc == null || loc.length() == 0) { headCode = -1; break; }
+                            headUrl = new URL(headUrl, loc);
+                            continue;
+                        }
+                        break;
+                    } catch (Exception ignored) {
+                        headCode = -1;
+                        break;
+                    } finally {
+                        hh.disconnect();
+                    }
+                }
+                if (headCode == 200 || headCode == 206) {
+                    if (!isAllowedUrl(headUrl)) throw new Exception("拒绝非受信任下载域名");
+                    Dl.clear(part);
+                    Dl.fetchOnce(java.util.Collections.singletonList(headUrl.toString()), part, size, null);
+                    if (dir.getUsableSpace() < 64L * 1024 * 1024) throw new Exception("存储空间不够（剩余不足 64 MB）");
+                    if (part.length() != size) throw new Exception("文件大小不对");
+                    if (!sha256File(part).equalsIgnoreCase(sha)) throw new Exception("SHA-256 校验失败");
+                    part.setReadable(true, false);
+                    if (!part.renameTo(out)) throw new Exception("保存收件文件失败");
+                    out.setReadable(true, false);
+                    ok = true;
+                    return;
+                }
+            }
             URL cur = new URL(url);
             int code = -1;
             for (int hop = 0; hop < 4; hop++) {
@@ -157,8 +197,20 @@ final class InboxSync {
             if (fo != null) try { fo.close(); } catch (Exception ignored) { }
             if (in != null) try { in.close(); } catch (Exception ignored) { }
             if (h != null) try { h.disconnect(); } catch (Exception ignored) { }
-            if (!ok) part.delete();
+            if (!ok) Dl.clear(part);
         }
+    }
+
+    private static String sha256File(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        InputStream fis = new BufferedInputStream(new java.io.FileInputStream(f), 65536);
+        try {
+            byte[] buf = new byte[65536]; int n;
+            while ((n = fis.read(buf)) > 0) md.update(buf, 0, n);
+        } finally {
+            fis.close();
+        }
+        return hex(md.digest());
     }
 
     private static boolean isSeen(Context c, int id) {

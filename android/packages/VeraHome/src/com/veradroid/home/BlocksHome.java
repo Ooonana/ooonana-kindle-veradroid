@@ -191,11 +191,11 @@ final class BlocksHome {
             Calendar c = Calendar.getInstance();
             return caps + "|" + Lib.version() + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + Stats.weekMs(a) / 60000 + "|" + Stats.bookmarkCount(a)
                 + "|" + prefs.getString("la_pkg", "") + "|" + prefs.getLong("la_time", 0) + "|" + prefs.getString("blk_readers", "") + "|" + prefs.getLong("wx_at", 0) + prefs.getString("wx_city", "") + "|" + c.get(Calendar.DAY_OF_YEAR)
-                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|d" + Blocks.density(a) + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + prefs.getString("name", "VeraDroid");
+                + "|" + a.appsVersion() + "|" + prefs.getString("blk_quick", "") + "|" + a.libOn() + "|d" + Blocks.density(a) + "|sm" + Blocks.simpleMode(a) + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + prefs.getString("name", "VeraDroid");
         }
         case FILES: return caps + "|" + files.sig();
         case APPS: return appsSig(caps, a.appsVersion());
-        case ME: return caps + "|" + UiMode.isExpert(a) + "|" + Stats.monthMs(a) / 60000 + "|" + Stats.bookmarkCount(a) + "|" + Lib.version() + "|" + prefs.getString("name", "VeraDroid");
+        case ME: return caps + "|" + UiMode.isExpert(a) + "|sm" + Blocks.simpleMode(a) + "|" + Stats.monthMs(a) / 60000 + "|" + Stats.bookmarkCount(a) + "|" + Lib.version() + "|" + prefs.getString("name", "VeraDroid");
         case S_LIBRARY: return caps + "|" + Lib.version() + "|" + libSort;
         default: return caps + "|" + settings.sig(key);
         }
@@ -261,6 +261,7 @@ final class BlocksHome {
     private String homeLayoutSig() {
         boolean wide = a.getResources().getDisplayMetrics().widthPixels > a.getResources().getDisplayMetrics().heightPixels;
         return Blocks.caps(a) + "/" + Fonts.weight(a) + "|" + prefs.getString(BlocksCards.KEY, BlocksCards.DEFAULT) + "|" + a.libOn()
+            + "|d" + Blocks.density(a) + "|sm" + Blocks.simpleMode(a)
             + "|" + prefs.getInt(Blocks.WALLCARD_KEY, 0) + "|" + prefs.getString("name", "VeraDroid") + "|" + wide + "|" + (a.libOn() ? Lib.all().size() : 0);
     }
 
@@ -330,7 +331,8 @@ final class BlocksHome {
         int n = a.libOn() ? Lib.all().size() : 0;
         String customName = prefs.getString("name", "VeraDroid");
         String headTitle = (customName.length() > 0 && !"VeraDroid".equals(customName)) ? customName : "首页";
-        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", headTitle, Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
+        boolean simple = Blocks.simpleMode(a);
+        LinearLayout head = Blocks.pageHead(a, "Library / " + n + " books", headTitle, simple ? null : Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() {
             @Override public void onClick(View v) { a.mainMenu(); }
         }));
         head.setBackground(new Blocks.Veil());   // 有壁纸时标题行也垫一层白（按“卡片遮盖”的浓淡）
@@ -1288,6 +1290,34 @@ final class BlocksHome {
         });
         modeBox.addView(modeSeg, Blocks.lp(dp(176), ViewGroup.LayoutParams.WRAP_CONTENT));
         content.addView(modeBox, Blocks.gap(a, 8));
+
+        // 简洁模式（精简桌面与设置）：1-tap 切换，首页隐藏菜单按钮+紧凑卡片，设置页折叠进阶工程项
+        final boolean simple = Blocks.simpleMode(a);
+        LinearLayout simpleBox = new LinearLayout(a);
+        simpleBox.setOrientation(LinearLayout.HORIZONTAL);
+        simpleBox.setGravity(Gravity.CENTER_VERTICAL);
+        simpleBox.setBackground(Blocks.frame(a));
+        simpleBox.setPadding(dp(12), dp(8), dp(10) + Blocks.shade(a), dp(8) + Blocks.shade(a));
+        LinearLayout simpleL = new LinearLayout(a);
+        simpleL.setOrientation(LinearLayout.VERTICAL);
+        simpleL.addView(Ui.text(a, "简洁模式（精简桌面与设置）", 15, true));
+        simpleL.addView(Ui.text(a, simple ? "已开启 · 紧凑卡片、隐藏冗余按钮、进阶设置折叠" : "关闭 · 显示完整菜单与全部设置项", 12, false));
+        simpleBox.addView(simpleL, Blocks.weight(1));
+        simpleBox.addView(new Blocks.Switch(a, simple, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) {
+                prefs.edit().putBoolean(Blocks.SIMPLE_KEY, on).commit();
+                invalidate(HOME);
+                invalidate(ME);
+                invalidate(S_DISPLAY);
+                invalidate(S_POWER);
+                invalidate(S_STORAGE);
+                invalidate(S_CARDS);
+                show(ME);
+                a.changed();
+                UiMode.guide(a, on ? "已开启简洁模式：首页紧凑排布，设置页已收起进阶项" : "已关闭简洁模式：恢复完整桌面与设置项");
+            }
+        }));
+        content.addView(simpleBox, Blocks.gap(a, 8));
 
         // 设置分类（按当前模式清晰分层，绝无重复项、绝不套娃，一屏全展示）
         LinearLayout sh = new LinearLayout(a);

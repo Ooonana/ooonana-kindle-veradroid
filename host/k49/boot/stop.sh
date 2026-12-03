@@ -172,6 +172,7 @@ loopdio_restore 2>/dev/null || true
 swapfile_off 2>/dev/null || true
 zram_restore
 wifi_ps_restore
+[ -z "$RS" ] && wifi_restore_iface
 rm -f $W/cmdline $W/power.fifo
 if [ -n "$RS" ]; then rm -f $W/restarting; elif [ -z "$SHUT" ]; then framework_start; fi
 rm -f $W/usb.switched

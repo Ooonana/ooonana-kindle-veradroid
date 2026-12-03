@@ -122,8 +122,8 @@ final class Panel {
 
     // 第一屏的圆形开关（设置里可以自己挑 3 到 6 个、排顺序，键 quick）：id -> 开关
     private final java.util.Map<String, Round> quick = new java.util.LinkedHashMap<String, Round>();
-    static final String[] QUICK_ID = { "wifi", "bt", "invert", "clear", "settings", "clean", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home" };
-    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "反色", "清残影", "全部设置", "清后台", "传书", "截图", "回 Kindle", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面" };
+    static final String[] QUICK_ID = { "wifi", "bt", "invert", "clear", "settings", "clean", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home", "rotate" };
+    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "反色", "清残影", "全部设置", "清后台", "传书", "截图", "回 Kindle", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面", "旋转" };
     /** 浅色过滤（宿主 KFB_LIGHTF）：比阈值浅的颜色变纯白（epd.c build_lut）；深色加深（KFB_DARKEN）：其余部分再压深一档 */
     static final String[] LIGHTF_L = { "关", "弱", "中", "强" };
     static final String[] LIGHTF_V = { "0", "1", "2", "3" };
@@ -586,6 +586,7 @@ final class Panel {
         if ("settings".equals(id)) return Icons.Kind.GEAR;
         if ("switch".equals(id)) return Icons.Kind.GRID;
         if ("restart".equals(id)) return Icons.Kind.REFRESH;
+        if ("rotate".equals(id)) return Icons.Kind.REFRESH;
         return Icons.Kind.POWER;
     }
 
@@ -593,6 +594,14 @@ final class Panel {
         if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; HostLink.cmd("wifi " + wifiOn); paintToggles(); }
         else if ("bt".equals(id)) toggleBt();
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintToggles(); }
+        else if ("rotate".equals(id)) {
+            String cur = BlocksSettings.isAutoRotate(ctx) ? "auto" : String.valueOf(HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0));
+            String[] order = BlocksSettings.ROTATE_V;
+            int idx = 0;
+            for (int i = 0; i < order.length; i++) if (order[i].equals(cur)) { idx = (i + 1) % order.length; break; }
+            BlocksSettings.applyRotation(ctx, order[idx]);
+            VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[idx]);
+        }
         else if ("clear".equals(id)) {
             // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
             finish();

@@ -77,11 +77,15 @@ final class BlocksPanel {
     private final java.util.Map<String, Tile> tiles = new java.util.LinkedHashMap<String, Tile>();
     private int wifiOn = 1, invertOn = 0, btOn = 0, animOn = 0, animLast = 1, lightfOn = 0, smoothMode = 2, globalSmoothMode = 2;
     private boolean appHasSmooth = false;
-    private LinearLayout refreshBox;
+    private LinearLayout refreshBox, rotBox;
     private TextView refreshHead;
     private final TextView[] refreshBtns = new TextView[4];
     private static final String[] REFRESH_LABELS = { "高清", "均衡", "快速", "极速" };
     private static final int[] REFRESH_VALS = { 3, 2, 1, 4 };
+    private final TextView[] rotBtns = new TextView[5];
+    private static final String[] ROT_LABELS = { "竖屏", "横屏", "倒竖", "反横", "自动" };
+    private static final String[] ROT_VALS = { "0", "90", "180", "270", "auto" };
+    private String rotMode = "0";
     private String panelName = "";
     private String seen;
 
@@ -263,6 +267,29 @@ final class BlocksPanel {
         refreshBox.addView(rrow, Blocks.match());
         paintRefresh();
         body.addView(refreshBox, Blocks.gap(ctx, 12));
+
+        // 屏幕旋转：一键四向旋转与自动旋转（竖屏 / 横屏 / 倒竖 / 反横 / 自动）
+        rotBox = group("屏幕旋转");
+        LinearLayout rotRow = new LinearLayout(ctx);
+        rotRow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        for (int i = 0; i < ROT_LABELS.length; i++) {
+            final int idx = i;
+            TextView b = Ui.text(ctx, ROT_LABELS[i], 14, true);
+            b.setGravity(Gravity.CENTER);
+            b.setMinimumHeight(dp(42));
+            b.setClickable(true);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { pickRotate(idx); }
+            });
+            Blocks.fast(b);
+            rotBtns[i] = b;
+            LinearLayout.LayoutParams rlp = Blocks.weight(1);
+            if (i > 0) rlp.leftMargin = dp(6);
+            rotRow.addView(b, rlp);
+        }
+        rotBox.addView(rotRow, Blocks.match());
+        paintRotate();
+        body.addView(rotBox, Blocks.gap(ctx, 12));
 
         // 屏幕光：一个分组，亮度一行（− 方块条 +），有暖光再一行，有光线传感器再加“自动”
         LinearLayout g = group("屏幕光");
@@ -566,6 +593,7 @@ final class BlocksPanel {
         if ("settings".equals(id)) return Icons.Kind.GEAR;
         if ("switch".equals(id)) return Icons.Kind.GRID;
         if ("restart".equals(id)) return Icons.Kind.REFRESH;
+        if ("rotate".equals(id)) return Icons.Kind.REFRESH;
         return Icons.Kind.POWER;
     }
 
@@ -602,6 +630,11 @@ final class BlocksPanel {
         }
         else if ("switch".equals(id)) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
         else if ("restart".equals(id)) { HostLink.cmd("restart"); finish(); }
+        else if ("rotate".equals(id)) {
+            int next = 0;
+            for (int i = 0; i < ROT_VALS.length; i++) if (ROT_VALS[i].equals(rotMode)) { next = (i + 1) % ROT_VALS.length; break; }
+            pickRotate(next);
+        }
         else if ("stop".equals(id)) HostLink.cmd("stop");
         else if ("clean".equals(id)) { String prev = Cleaner.foregroundApp(ctx); finish(); Panel.cleanNow(ctx, prev); }
     }
@@ -719,7 +752,39 @@ final class BlocksPanel {
                 paintRefresh();
             }
         }
+        rotMode = BlocksSettings.isAutoRotate(ctx) ? "auto" : String.valueOf(HostLink.num(cfg, "KFB_ROTATE", 0));
+        paintRotate();
         paintTiles();
+    }
+
+    private void pickRotate(int idx) {
+        String val = ROT_VALS[idx];
+        String prev = rotMode;
+        rotMode = val;
+        paintRotate();
+        BlocksSettings.applyRotation(ctx, val);
+        if ("auto".equals(val)) {
+            VeraToast.show(ctx, "已开启自动旋转");
+        } else {
+            int pDeg = "auto".equals(prev) ? HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0) : HostLink.num(java.util.Collections.singletonMap("r", prev), "r", 0);
+            int nDeg = Integer.parseInt(val);
+            if (nDeg % 180 != pDeg % 180) {
+                finish();
+                VeraToast.show(ctx, "正在切换为" + ROT_LABELS[idx] + "（约 20 秒）…");
+            } else {
+                VeraToast.show(ctx, "已切换为" + ROT_LABELS[idx]);
+            }
+        }
+    }
+
+    private void paintRotate() {
+        for (int i = 0; i < rotBtns.length; i++) {
+            TextView b = rotBtns[i];
+            if (b == null) continue;
+            boolean on = ROT_VALS[i].equals(rotMode);
+            b.setBackground(on ? Blocks.plainFilled(ctx) : Blocks.plain(ctx));
+            b.setTextColor(on ? Color.WHITE : Color.BLACK);
+        }
     }
 
     private void paintRefresh() {

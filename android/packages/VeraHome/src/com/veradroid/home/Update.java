@@ -87,65 +87,106 @@ final class Update {
         if (!dir.isDirectory() && !dir.mkdirs()) { android.util.Log.e("VeraUpdate", "no dir " + dir); return "无法创建下载目录"; }
         File out = new File(dir, "ota.apk");
         File part = new File(dir, "ota.apk.part");
-        part.delete();
+        Dl.clear(part);
         out.delete();   // a leftover from an older install can belong to another uid: it cannot be overwritten, only replaced
         long usable = dir.getUsableSpace();
         if (usable < 64L * 1024 * 1024 || (size > 0 && size > usable - 64L * 1024 * 1024)) {
             return "存储空间不够（剩余不足 64 MB）";
         }
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        HttpURLConnection h = (HttpURLConnection) new URL(apk).openConnection();
-        InputStream in = null;
-        FileOutputStream fo = null;
-        long done = 0, lastBeat = 0;
+        long done = 0;
         boolean dlOk = false;
-        try {
-            h.setConnectTimeout(20000); h.setReadTimeout(120000);
-            h.setRequestProperty("User-Agent", "VeraDroid/OTA");
-            int dlCode = h.getResponseCode();
-            if (dlCode == 401 || dlCode == 403) {
-                String ec = "", em = BindGate.OTA_REASON_TEXT;
-                try {
-                    InputStream es = h.getErrorStream();
-                    if (es != null) {
-                        java.io.ByteArrayOutputStream ebo = new java.io.ByteArrayOutputStream();
-                        byte[] eb = new byte[4096]; int en;
-                        while ((en = es.read(eb)) > 0) ebo.write(eb, 0, en);
-                        es.close();
-                        JSONObject ej = new JSONObject(ebo.toString("UTF-8"));
-                        ec = ej.optString("code", "");
-                        em = ej.optString("error", em);
+        if (size >= Dl.SEG_MIN) {
+            final long[] lastBeatArr = { 0L };
+            Dl.Progress prog = new Dl.Progress() {
+                @Override public void on(long d, long total, boolean mirror) {
+                    long tnow = System.currentTimeMillis();
+                    if (tnow - lastBeatArr[0] >= 15000) {
+                        lastBeatArr[0] = tnow;
+                        HostLink.cmd("poke");
                     }
-                } catch (Throwable ignored) { }
-                if ("sig_expired".equals(ec)) throw new Exception("更新链接已过期，请再点一次应用更新");
-                if ("ip_blocked".equals(ec)) throw new Exception(em);
-                if ("bind_required".equals(ec) || "token_invalid".equals(ec) || (dlCode == 401 && ec.length() == 0)) {
-                    Token.clear(c);
-                    throw new BindGate.BindRequiredException(em);
                 }
-                throw new Exception(em);
+            };
+            try {
+                Dl.fetchOnce(java.util.Collections.singletonList(apk), part, size, prog);
+                done = part.length();
+                InputStream fis = new BufferedInputStream(new FileInputStream(part), 65536);
+                try {
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = fis.read(buf)) > 0) md.update(buf, 0, n);
+                } finally {
+                    fis.close();
+                }
+                dlOk = true;
+            } catch (Dl.HttpError he) {
+                if (he.code == 401 || he.code == 403) {
+                    String ec = he.errCode != null ? he.errCode : "";
+                    String em = (he.getMessage() != null && he.getMessage().length() > 0) ? he.getMessage() : BindGate.OTA_REASON_TEXT;
+                    if ("sig_expired".equals(ec)) throw new Exception("更新链接已过期，请再点一次应用更新");
+                    if ("ip_blocked".equals(ec)) throw new Exception(em);
+                    if ("bind_required".equals(ec) || "token_invalid".equals(ec) || (he.code == 401 && ec.length() == 0)) {
+                        Token.clear(c);
+                        throw new BindGate.BindRequiredException(em);
+                    }
+                    throw new Exception(em);
+                }
+                throw new Exception("HTTP " + he.code);
+            } finally {
+                if (!dlOk) { Dl.clear(part); out.delete(); }
             }
-            if (dlCode >= 400) throw new Exception("HTTP " + dlCode);
-            in = new BufferedInputStream(h.getInputStream(), 65536);
-            fo = new FileOutputStream(part);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                fo.write(buf, 0, n);
-                md.update(buf, 0, n);
-                done += n;
-                long tnow = System.currentTimeMillis();
-                if (tnow - lastBeat >= 15000) { lastBeat = tnow; HostLink.cmd("poke"); }
+        } else {
+            HttpURLConnection h = (HttpURLConnection) new URL(apk).openConnection();
+            InputStream in = null;
+            FileOutputStream fo = null;
+            long lastBeat = 0;
+            try {
+                h.setConnectTimeout(20000); h.setReadTimeout(120000);
+                h.setRequestProperty("User-Agent", "VeraDroid/OTA");
+                int dlCode = h.getResponseCode();
+                if (dlCode == 401 || dlCode == 403) {
+                    String ec = "", em = BindGate.OTA_REASON_TEXT;
+                    try {
+                        InputStream es = h.getErrorStream();
+                        if (es != null) {
+                            java.io.ByteArrayOutputStream ebo = new java.io.ByteArrayOutputStream();
+                            byte[] eb = new byte[4096]; int en;
+                            while ((en = es.read(eb)) > 0) ebo.write(eb, 0, en);
+                            es.close();
+                            JSONObject ej = new JSONObject(ebo.toString("UTF-8"));
+                            ec = ej.optString("code", "");
+                            em = ej.optString("error", em);
+                        }
+                    } catch (Throwable ignored) { }
+                    if ("sig_expired".equals(ec)) throw new Exception("更新链接已过期，请再点一次应用更新");
+                    if ("ip_blocked".equals(ec)) throw new Exception(em);
+                    if ("bind_required".equals(ec) || "token_invalid".equals(ec) || (dlCode == 401 && ec.length() == 0)) {
+                        Token.clear(c);
+                        throw new BindGate.BindRequiredException(em);
+                    }
+                    throw new Exception(em);
+                }
+                if (dlCode >= 400) throw new Exception("HTTP " + dlCode);
+                in = new BufferedInputStream(h.getInputStream(), 65536);
+                fo = new FileOutputStream(part);
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    fo.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                    done += n;
+                    long tnow = System.currentTimeMillis();
+                    if (tnow - lastBeat >= 15000) { lastBeat = tnow; HostLink.cmd("poke"); }
+                }
+                dlOk = true;
+            } finally {
+                if (fo != null) try { fo.close(); } catch (Exception ignored) { }
+                if (in != null) try { in.close(); } catch (Exception ignored) { }
+                h.disconnect();
+                if (!dlOk) { part.delete(); out.delete(); }
             }
-            dlOk = true;
-        } finally {
-            if (fo != null) try { fo.close(); } catch (Exception ignored) { }
-            if (in != null) try { in.close(); } catch (Exception ignored) { }
-            h.disconnect();
-            if (!dlOk) { part.delete(); out.delete(); }
         }
         if ((size > 0 && done != size) || !hex(md.digest()).equalsIgnoreCase(sha) || !part.renameTo(out)) {
-            part.delete();
+            Dl.clear(part);
             out.delete();
             return "下载校验失败";
         }

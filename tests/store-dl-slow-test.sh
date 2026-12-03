@@ -8,8 +8,8 @@ S=$H/src/com/veradroid/home
 fail=0
 need()   { grep -qE "$2" "$1" || { echo "FAIL $(basename "$1"): $3"; fail=1; }; }
 need "$S/Dl.java" 'static final class Slow extends java\.io\.IOException' 'slow-source exception'
-need "$S/Dl.java" 'SEG_MIN = 2L << 20' 'apps from 2 MB use several connections'
-need "$S/StoreActivity.java" 'Dl\.fetchOnce\(cands, out, a\.size, p, slow\)' 'store passes the slow set'
+need "$S/Dl.java" 'SEG_MIN = 1L << 20' 'apps from 1 MB use several connections'
+need "$S/StoreActivity.java" 'Dl\.fetchOnce\(cands, out, a\.size, p, slow' 'store passes the slow set'
 need "$S/StoreActivity.java" 'catch \(Dl\.Slow e\)' 'store switches source on Slow without counting a failure'
 need "$S/FontStoreActivity.java" 'Dl\.fetchOnce\(cands, part, it\.size, p, slow\)' 'font store passes the slow set'
 need "$S/StoreActivity.java" 'StoreNet\.mb\(done\)' 'progress shows KB / 0.x MB instead of 0 / 4 MB'

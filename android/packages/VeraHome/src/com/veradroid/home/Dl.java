@@ -26,10 +26,20 @@ import java.util.List;
  */
 final class Dl {
     static final String[] DEF_MIRRORS = {"https://dl.wenjin.jp"};
-    static final int SEGS = 4;                 // dl.wenjin.jp allows 8 connections per IP; stay well under it
-    static final long SEG_MIN = 2L << 20;      // was 8 MB: a 4 MB app (EinkBro) went over one slow connection
+    static final int SEGS = 4;                 // legacy default; pick() returns MAX_SEGS and fetchFrom() adapts via segCount()
+    static final int MAX_SEGS = 8;
+    static final int SEG_RETRIES = 2;          // inline per-segment retries on transient IOException
+    static final long SEG_MIN = 1L << 20;      // >= 1 MB uses adaptive segmented download
     static volatile long SLOW_BPS = 40L << 10;  // under this (bytes/s, over WINDOW_MS) another source is tried
     static volatile long WARM_MS = 15000, WINDOW_MS = 12000;
+
+    /** Adaptive segment count based on file size: <1MB -> 1, 1-16MB -> 4, 16-64MB -> 6, >=64MB -> 8. */
+    static int segCount(long size) {
+        if (size < SEG_MIN) return 1;
+        if (size < (16L << 20)) return 4;
+        if (size < (64L << 20)) return 6;
+        return 8;
+    }
 
     /** This try was stopped because src was too slow while another source is left; resume with src in the slow set. */
     static final class Slow extends java.io.IOException {
@@ -136,7 +146,7 @@ final class Dl {
                 long sp = n * 1000000000L / Math.max(1, System.nanoTime() - t0);
                 android.util.Log.i("VeraStore", "probe " + host(u) + " HTTP " + code + " " + (sp >> 10) + " KB/s");
                 reachable++;
-                if (sp > bestSpeed) { bestSpeed = sp; best = u; segs = code == 206 ? SEGS : 1; }
+                if (sp > bestSpeed) { bestSpeed = sp; best = u; segs = code == 206 ? MAX_SEGS : 1; }
             } catch (Exception e) {
                 android.util.Log.i("VeraStore", "probe " + host(u) + " failed: " + e);
                 failed.add(u);
@@ -207,7 +217,7 @@ final class Dl {
             if (!valid) clear(out);
         }
         if (planned > 1 && segs == 1) { clear(out); planned = 0; }          // a probe answered without Range: start again whole. segs 0 = no probe answered (network blip): keep the pieces
-        int n = (size > 0 && planned > 1) ? planned : (segs > 1 && size >= SEG_MIN && !(out.isFile() && out.length() > 0)) ? segs : 1;
+        int n = (size > 0 && planned > 1) ? planned : (segs > 1 && size >= SEG_MIN && !(out.isFile() && out.length() > 0)) ? Math.min(segs, segCount(size)) : 1;
         if (n <= 1) { single(src, out, size, p, mirror, meter); return; }
 
         if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("无法创建下载目录");
@@ -224,35 +234,61 @@ final class Dl {
             if (f.length() > b - a + 1) f.delete();
             if (a + f.length() > b) continue;
             Thread t = new Thread(new Runnable() { @Override public void run() {
-                try {
-                    synchronized (err) {
-                        if (fallback200[0]) return;
-                        if (err[0] instanceof HttpError) {
-                            int c = ((HttpError) err[0]).code;
-                            if (c == 401 || c == 403 || c == 404 || c == 429) return;
+                int attempt = 0;
+                while (true) {
+                    try {
+                        synchronized (err) {
+                            if (fallback200[0]) return;
+                            if (err[0] instanceof HttpError) {
+                                int c = ((HttpError) err[0]).code;
+                                if (c == 401 || c == 403 || c == 404 || c == 429) return;
+                            }
                         }
-                    }
-                    range(src, f, a + f.length(), b, mirror, meter, activeConns, idx);
-                } catch (Exception e) {
-                    boolean abort = false;
-                    synchronized (err) {
-                        if (e instanceof HttpError) {
-                            HttpError he = (HttpError) e;
-                            if (he.code == 200) {
-                                fallback200[0] = true;
-                                abort = true;
-                                if (err[0] == null) err[0] = he;
-                            } else if (he.code == 401 || he.code == 403 || he.code == 404 || he.code == 429) {
-                                abort = true;
-                                if (!(err[0] instanceof HttpError)) err[0] = he;
+                        if (meter != null && meter.cancel) return;
+                        if (a + f.length() > b) return;
+                        range(src, f, a + f.length(), b, mirror, meter, activeConns, idx);
+                        return;
+                    } catch (Exception e) {
+                        boolean retryable = (e instanceof java.io.IOException)
+                            && !(e instanceof HttpError)
+                            && !(meter != null && meter.cancel)
+                            && !Thread.currentThread().isInterrupted()
+                            && attempt < SEG_RETRIES;
+                        if (retryable) {
+                            synchronized (err) {
+                                if (fallback200[0]) retryable = false;
+                                else if (err[0] instanceof HttpError) {
+                                    int c = ((HttpError) err[0]).code;
+                                    if (c == 401 || c == 403 || c == 404 || c == 429) retryable = false;
+                                }
+                            }
+                        }
+                        if (retryable) {
+                            attempt++;
+                            try { Thread.sleep(500); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
+                            continue;
+                        }
+                        boolean abort = false;
+                        synchronized (err) {
+                            if (e instanceof HttpError) {
+                                HttpError he = (HttpError) e;
+                                if (he.code == 200) {
+                                    fallback200[0] = true;
+                                    abort = true;
+                                    if (err[0] == null) err[0] = he;
+                                } else if (he.code == 401 || he.code == 403 || he.code == 404 || he.code == 429) {
+                                    abort = true;
+                                    if (!(err[0] instanceof HttpError)) err[0] = he;
+                                } else if (err[0] == null) {
+                                    err[0] = e;
+                                }
                             } else if (err[0] == null) {
                                 err[0] = e;
                             }
-                        } else if (err[0] == null) {
-                            err[0] = e;
                         }
+                        if (abort) abortActive(activeConns, ts);
+                        return;
                     }
-                    if (abort) abortActive(activeConns, ts);
                 }
             }}, "StoreSeg" + i);
             ts.add(t);
@@ -357,7 +393,7 @@ final class Dl {
             activeConns[idx] = h;
         }
         try {
-            h.setConnectTimeout(20000); h.setReadTimeout(60000);
+            h.setConnectTimeout(20000); h.setReadTimeout(30000);
             h.setRequestProperty("User-Agent", "VeraDroid/Store");
             h.setRequestProperty("Range", "bytes=" + from + "-" + to);
             int code = h.getResponseCode();

@@ -26,15 +26,21 @@ import java.util.Locale;
 final class Blocks {
     private Blocks() { }
 
-    static final String STYLE_KEY = "ui_style", CAPS_KEY = "ui_caps", DENSITY_KEY = "ui_density";
+    static final String STYLE_KEY = "ui_style", CAPS_KEY = "ui_caps", DENSITY_KEY = "ui_density", SIMPLE_KEY = "simple_mode";
+
+    /** 简洁模式（默认关）：精简首页与设置，首页卡片采用紧凑布局。 */
+    static boolean simpleMode(Context c) {
+        try { return Store.prefs(c, "home").getBoolean(SIMPLE_KEY, false); } catch (Throwable t) { return false; }
+    }
 
     /** 设置里选了“方块”风格（默认经典）。 */
     static boolean on(Context c) {
         try { return "blocks".equals(Store.prefs(c, "home").getString(STYLE_KEY, "blocks")); } catch (Throwable t) { return false; }
     }
 
-    /** 首页卡片大小：0 紧凑 / 1 标准（默认）/ 2 宽松，见 Density。 */
+    /** 首页卡片大小：0 紧凑 / 1 标准（默认）/ 2 宽松，见 Density。简洁模式下自动使用紧凑档。 */
     static int density(Context c) {
+        if (simpleMode(c)) return Density.COMPACT;
         try { return Density.clamp(Store.prefs(c, "home").getInt(DENSITY_KEY, Density.STANDARD)); } catch (Throwable t) { return Density.STANDARD; }
     }
 
