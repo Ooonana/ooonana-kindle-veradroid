@@ -233,10 +233,16 @@ final class BlocksFiles {
         pager.set(page + 1, pages);
     }
 
-    private boolean loading() { return (seg == 2 && findingImages) || (seg == 1 && !ROOT.equals(path) && path.startsWith(Transfer.KINDLE) && !dirCache.containsKey(path)); }
+    private static boolean isKindlePath(String p) {
+        if (p == null) return false;
+        return p.equals(Transfer.KINDLE) || p.startsWith(Transfer.KINDLE + "/")
+            || p.equals(KINDLE_DOCS) || p.startsWith(KINDLE_DOCS + "/");
+    }
+
+    private boolean loading() { return (seg == 2 && findingImages) || (seg == 1 && !ROOT.equals(path) && isKindlePath(path) && !dirCache.containsKey(path)); }
 
     private boolean klibSkippedHere() {
-        return seg == 1 && path != null && path.startsWith(Transfer.KINDLE)
+        return seg == 1 && isKindlePath(path)
             && "1".equals(HostLink.kv(HostLink.KFB + "ctl/status").get("klibskip"));
     }
 
@@ -382,9 +388,7 @@ final class BlocksFiles {
     }
 
     private static boolean inKindle(File f) {
-        if (f == null) return false;
-        String p = f.getAbsolutePath();
-        return p.equals(Transfer.KINDLE) || p.startsWith(Transfer.KINDLE + "/");
+        return f != null && isKindlePath(f.getAbsolutePath());
     }
 
     /** 统一拦截受保护路径、符号链接与只读目录（宿主脚本/SSH/KindleFonts 等）。 */
@@ -839,7 +843,7 @@ final class BlocksFiles {
     private File[] list(final String p) {
         File[] c = dirCache.get(p);
         if (c != null) return c;
-        if (!p.startsWith(Transfer.KINDLE)) { c = sorted(new File(p).listFiles()); dirCache.put(p, c); return c; }
+        if (!isKindlePath(p)) { c = sorted(new File(p).listFiles()); dirCache.put(p, c); return c; }
         new Thread(new Runnable() { @Override public void run() {
             Ui.lowPriority();
             final File[] fs = sorted(new File(p).listFiles());

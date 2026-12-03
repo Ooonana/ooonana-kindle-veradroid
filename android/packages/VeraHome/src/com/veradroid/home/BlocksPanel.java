@@ -82,9 +82,9 @@ final class BlocksPanel {
     private final TextView[] refreshBtns = new TextView[4];
     private static final String[] REFRESH_LABELS = { "高清", "均衡", "快速", "极速" };
     private static final int[] REFRESH_VALS = { 3, 2, 1, 4 };
-    private final TextView[] rotBtns = new TextView[5];
-    private static final String[] ROT_LABELS = { "竖屏", "横屏", "倒竖", "反横", "自动" };
-    private static final String[] ROT_VALS = { "0", "90", "180", "270", "auto" };
+    private final TextView[] rotBtns = new TextView[4];
+    private static final String[] ROT_LABELS = { "竖屏", "横屏", "倒竖", "反横" };
+    private static final String[] ROT_VALS = { "0", "90", "180", "270" };
     private String rotMode = "0";
     private String panelName = "";
     private String seen;
@@ -268,7 +268,7 @@ final class BlocksPanel {
         paintRefresh();
         body.addView(refreshBox, Blocks.gap(ctx, 12));
 
-        // 屏幕旋转：一键四向旋转与自动旋转（竖屏 / 横屏 / 倒竖 / 反横 / 自动）
+        // 屏幕旋转：一键四向旋转（竖屏 / 横屏 / 倒竖 / 反横）
         rotBox = group("屏幕旋转");
         LinearLayout rotRow = new LinearLayout(ctx);
         rotRow.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -715,8 +715,9 @@ final class BlocksPanel {
         boolean guarded = (nowMs - lastLightSetAt <= 1500L) || (nowMs - lastWarmSetAt <= 1500L)
             || (nowMs - lastBtSetAt <= 5000L) || (nowMs - lastRefreshSetAt <= 3000L);
         Transfer xfer = Transfer.get(ctx);
+        String curRot = String.valueOf(HostLink.num(cfg, "KFB_ROTATE", 0));
         String key = new java.util.TreeMap<String, String>(st).toString() + new java.util.TreeMap<String, String>(cfg).toString()
-            + "|" + xfer.running() + ":" + xfer.port() + ":" + xfer.pin() + "|" + (System.currentTimeMillis() / 60000L);
+            + "|" + xfer.running() + ":" + xfer.port() + ":" + xfer.pin() + "|r=" + curRot + "|" + (System.currentTimeMillis() / 60000L);
         if (!guarded && key.equals(seen)) return;
         seen = guarded ? null : key;
         set(clock, Ui.clock(ctx));
@@ -752,7 +753,7 @@ final class BlocksPanel {
                 paintRefresh();
             }
         }
-        rotMode = BlocksSettings.isAutoRotate(ctx) ? "auto" : String.valueOf(HostLink.num(cfg, "KFB_ROTATE", 0));
+        rotMode = curRot;
         paintRotate();
         paintTiles();
     }
@@ -761,19 +762,17 @@ final class BlocksPanel {
         String val = ROT_VALS[idx];
         String prev = rotMode;
         rotMode = val;
+        seen = null;
         paintRotate();
         BlocksSettings.applyRotation(ctx, val);
-        if ("auto".equals(val)) {
-            VeraToast.show(ctx, "已开启自动旋转");
+        int pDeg = 0;
+        try { pDeg = Integer.parseInt(prev); } catch (Throwable ignored) { }
+        int nDeg = Integer.parseInt(val);
+        if (nDeg % 180 != pDeg % 180) {
+            finish();
+            VeraToast.show(ctx, "正在切换为" + ROT_LABELS[idx] + "（约 20 秒）…");
         } else {
-            int pDeg = "auto".equals(prev) ? HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0) : HostLink.num(java.util.Collections.singletonMap("r", prev), "r", 0);
-            int nDeg = Integer.parseInt(val);
-            if (nDeg % 180 != pDeg % 180) {
-                finish();
-                VeraToast.show(ctx, "正在切换为" + ROT_LABELS[idx] + "（约 20 秒）…");
-            } else {
-                VeraToast.show(ctx, "已切换为" + ROT_LABELS[idx]);
-            }
+            VeraToast.show(ctx, "已切换为" + ROT_LABELS[idx]);
         }
     }
 

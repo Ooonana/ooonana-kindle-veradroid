@@ -39,8 +39,8 @@ final class BlocksSettings {
     static final String[] MODE_V = { "0", "1", "2", "3" };
     static final String[] ANIM_L = { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
     static final String[] ANIM_V = { "0", "1", "2", "3", "4", "5" };
-    static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°", "倒竖 180°", "反横 270°", "自动" };
-    static final String[] ROTATE_V = { "0", "90", "180", "270", "auto" };
+    static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°", "倒竖 180°", "反横 270°" };
+    static final String[] ROTATE_V = { "0", "90", "180", "270" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };
     static final String[] HZ_V = { "30", "60" };
     static final String[] REAGL_L = { "三成", "翻页默认", "一半", "七成", "近整屏" };
@@ -173,26 +173,13 @@ final class BlocksSettings {
         parent.addView(advBody, Blocks.match());
     }
 
-    static boolean isAutoRotate(android.content.Context c) {
-        try {
-            if (Store.prefs(c, "home").getBoolean("rot_auto", false)) return true;
-            return android.provider.Settings.System.getInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 0) == 1;
-        } catch (Throwable t) { return false; }
-    }
-
     static void applyRotation(android.content.Context c, String val) {
-        android.content.SharedPreferences sp = Store.prefs(c, "home");
-        if ("auto".equals(val)) {
-            sp.edit().putBoolean("rot_auto", true).apply();
-            try { android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 1); } catch (Throwable ignored) { }
-            return;
-        }
-        sp.edit().putBoolean("rot_auto", false).apply();
         int deg = 0;
         try { deg = Integer.parseInt(val); } catch (Throwable ignored) { }
+        if (deg != 0 && deg != 90 && deg != 180 && deg != 270) deg = 0;
         try {
             android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
-            android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.USER_ROTATION, (deg / 90) & 3);
+            android.provider.Settings.System.putInt(c.getContentResolver(), android.provider.Settings.System.USER_ROTATION, 0);
         } catch (Throwable ignored) { }
         HostLink.cmd("rotate " + deg);
     }
@@ -340,7 +327,7 @@ final class BlocksSettings {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
         LinearLayout rotParent = simple ? advDisp : c;
         LinearLayout hw = group(rotParent, expert ? "屏幕方向与硬件" : "屏幕方向");
-        final int[] curRot = { isAutoRotate(a) ? 4 : idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
+        final int[] curRot = { idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
         final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
         final Runnable[] doPickRot = new Runnable[1];
         final int[] pendingRot = { 0 };
@@ -348,13 +335,7 @@ final class BlocksSettings {
             @Override public void run() {
                 final int target = pendingRot[0];
                 String val = ROTATE_V[target];
-                if ("auto".equals(val)) {
-                    curRot[0] = target;
-                    applyRotation(a, "auto");
-                    UiMode.guide(a, "已开启自动旋转");
-                    return;
-                }
-                int curDeg = "auto".equals(ROTATE_V[curRot[0]]) ? HostLink.num(cfg, "KFB_ROTATE", 0) : Integer.parseInt(ROTATE_V[curRot[0]]);
+                int curDeg = Integer.parseInt(ROTATE_V[curRot[0]]);
                 int newDeg = Integer.parseInt(val);
                 if (newDeg % 180 != curDeg % 180) {
                     android.app.Dialog dlg = new VeraDialog.Builder(a)
@@ -392,7 +373,7 @@ final class BlocksSettings {
                 }).selected(curRot[0]).negative("取消", null).show();
             }
         });
-        add(hw, Blocks.row(a, "屏幕旋转", "支持四向旋转与自动模式（点中间值可直选）", rotStep[0]));
+        add(hw, Blocks.row(a, "屏幕旋转", "支持四向旋转（点中间值可直选）", rotStep[0]));
         if (expert) {
             add(hw, Blocks.row(a, "界面刷新节奏", "30 Hz 省电，60 Hz 更跟手（重启生效）", new Blocks.Stepper(a, HZ_L, idx(HZ_V, cfg.get("KFB_HZ"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_HZ=" + HZ_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_HZ", HZ_V[i], HZ_L[i])); } })));

@@ -595,12 +595,19 @@ final class Panel {
         else if ("bt".equals(id)) toggleBt();
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintToggles(); }
         else if ("rotate".equals(id)) {
-            String cur = BlocksSettings.isAutoRotate(ctx) ? "auto" : String.valueOf(HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0));
+            int curDeg = HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0);
+            String cur = String.valueOf(curDeg);
             String[] order = BlocksSettings.ROTATE_V;
             int idx = 0;
             for (int i = 0; i < order.length; i++) if (order[i].equals(cur)) { idx = (i + 1) % order.length; break; }
+            int newDeg = Integer.parseInt(order[idx]);
             BlocksSettings.applyRotation(ctx, order[idx]);
-            VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[idx]);
+            if (newDeg % 180 != curDeg % 180) {
+                finish();
+                VeraToast.show(ctx, "正在切换为" + BlocksSettings.ROTATE_L[idx] + "（约 20 秒）…");
+            } else {
+                VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[idx]);
+            }
         }
         else if ("clear".equals(id)) {
             // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
