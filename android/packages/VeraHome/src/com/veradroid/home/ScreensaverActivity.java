@@ -253,7 +253,7 @@ public class ScreensaverActivity extends Activity {
             Item it = new Item("vd/" + l[0], null, l[0] + "（USB）");
             String reason = l.length >= 3 ? l[2] : "size";
             if ("count".equals(reason)) {
-                it.why = "超出 60 张上限：当前最多显示 60 张 USB 屏保图";
+                it.why = "超出 200 张上限：当前最多显示 200 张 USB 屏保图";
             } else if ("total".equals(reason)) {
                 it.why = "超出预览总容量上限：请分批放入或先打开本页生成缓存后再加新图";
             } else {
@@ -274,7 +274,7 @@ public class ScreensaverActivity extends Activity {
         List<String[]> out = new ArrayList<String[]>();
         try {
             java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new FileInputStream(f), "UTF-8"));
-            try { String l; while ((l = r.readLine()) != null && out.size() < 200) if (l.length() > 0) out.add(l.split("\t")); } finally { r.close(); }
+            try { String l; while ((l = r.readLine()) != null && out.size() < 500) if (l.length() > 0) out.add(l.split("\t")); } finally { r.close(); }
         } catch (Exception e) { }
         return out;
     }

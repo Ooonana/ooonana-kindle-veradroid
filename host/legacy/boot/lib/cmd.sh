@@ -121,13 +121,19 @@ diag_upload() {
         rm -f "$X/home/feedback.txt" "$X/ctl/feedback.txt"
         [ -n "$note" ] || { diag_result ok=0 "error=no feedback text"; return 1; }
     fi
+    DIAG_LAST_DIR=
     diag_save
-    d=$(ls -dt "$SYS/data/media/0/Diagnostics"/* 2>/dev/null | head -1)
+    d=${DIAG_LAST_DIR:-}
+    if [ -z "$d" ] || [ ! -d "$d" ]; then
+        d=$(ls -dt "$SYS/data/media/0/Diagnostics"/*/ 2>/dev/null | head -1)
+        d=${d%/}
+    fi
     [ -n "$d" ] && [ -d "$d" ] || { rm -f "$note"; diag_result ok=0 "error=diagnostics not saved"; return 1; }
     [ -n "$note" ] && { mv -f "$note" "$d/feedback.txt" 2>/dev/null || { cp "$note" "$d/feedback.txt"; rm -f "$note"; }; }
     tgz="${d%/*}/.${d##*/}.tgz"          # 放在诊断目录旁边（不在 $d 里：tar 不该把自己正在写的归档也打进去；也不放 tmpfs，几十 MB）
-    tar -czf "$tgz" -C "$d" . 2>/dev/null || { rm -f "$tgz"; diag_result ok=0 "error=archive failed (disk full?)"; return 1; }
-    [ -s "$tgz" ] || { rm -f "$tgz"; diag_result ok=0 "error=empty archive (disk full?)"; return 1; }
+    rm -rf "$tgz" 2>/dev/null
+    tar -czf "$tgz" -C "$d" . 2>/dev/null || { rm -rf "$tgz"; diag_result ok=0 "error=archive failed (disk full?)"; return 1; }
+    [ -f "$tgz" ] && [ -s "$tgz" ] || { rm -rf "$tgz"; diag_result ok=0 "error=empty archive (disk full?)"; return 1; }
     id=$(cat "$SYS/device-id" 2>/dev/null | tr -cd '0-9A-Za-z' | cut -c1-40)
     [ -n "$id" ] || id=unknown
     hwmodel=$(cat "$SYS/model" 2>/dev/null | tr -cd '0-9A-Za-z_.-' | cut -c1-32)

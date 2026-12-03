@@ -86,7 +86,7 @@ saver_resolve() {  # 进屏保时这张图真正要画的文件（设 sdraw；�
 }
 # 给桌面看 veradroid/screensaver/ 里的图（Android 看不到 Kindle 的 veradroid 文件夹）：临时拷到 $X/saver/（tmpfs，Android 里 /dev/kfb/saver/），
 # 另拷一张 Kindle 自带的屏保图当“Kindle 自带”的预览。页面关掉时 saver done 删掉。拷贝保留修改时间（cp -p：桌面转图时要记原图的修改时间）。
-# 每张不超过 32 MB、合计不超过 96 MB（tmpfs 占的是内存）、最多 60 张；没拷的写进 .skipped（“文件名<TAB>字节数”），页面上说太大。
+# 每张不超过 32 MB、合计不超过 96 MB（tmpfs 占的是内存）、最多 200 张；没拷的写进 .skipped（“文件名<TAB>字节数”），页面上说太大。
 # 还写 .panel（屏保画在多大的屏上：fbink 看到的宽 高）和 .elsewhere（Kindle 盘上别的常见屏保文件夹里有几张图，那些地方 VeraDroid 不读）。
 SAVER_MAX1=33554432
 SAVER_MAXALL=100663296
@@ -103,7 +103,7 @@ saver_cmd() {
             saver_is_img "$f" || continue
             case "${f##*/}" in default.png|default.PNG) continue ;; esac
             sz=$(wc -c < "$f" | tr -d ' ')
-            if [ $n -ge 60 ]; then
+            if [ $n -ge 200 ]; then
                 printf '%s\t%s\tcount\n' "${f##*/}" "$sz" >> $X/saver.tmp/.skipped; continue
             fi
             if [ "$sz" -gt $SAVER_MAX1 ]; then

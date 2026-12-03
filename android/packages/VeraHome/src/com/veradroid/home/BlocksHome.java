@@ -337,7 +337,7 @@ final class BlocksHome {
         pg.addView(head);
         LinearLayout cards = new LinearLayout(a);
         cards.setOrientation(LinearLayout.VERTICAL);
-        cards.setPadding(dp(16), 0, dp(16), dp(8));
+        cards.setPadding(dp(16), 0, dp(16), dp(4));
         // 横屏：两栏，卡片轮流放左右（每栏从上往下排）；竖屏一栏
         boolean wide = a.getResources().getDisplayMetrics().widthPixels > a.getResources().getDisplayMetrics().heightPixels;
         LinearLayout colL = cards, colR = null;
@@ -513,7 +513,8 @@ final class BlocksHome {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Blocks.frameDouble(a));
         int ip = dp(Density.continuePadDp(Blocks.density(a)));
-        card.setPadding(ip, ip, ip + Blocks.shade(a), ip + Blocks.shade(a));
+        int vp = Math.max(dp(4), ip - dp(2));
+        card.setPadding(ip, vp, ip + Blocks.shade(a), vp + Blocks.shade(a));
         if (book == null && app == null) card.addView(emptyRow());
         else card.addView(appFirst ? appRow(app, laPkg, laTime) : bookRow(book));
         // 另一个来源也有：下面一行小字，点了直接去
@@ -542,26 +543,39 @@ final class BlocksHome {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(14), 0, 0, 0);
         TextView chip = Blocks.chip(a, "继续阅读");
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setIncludeFontPadding(false);
         col.addView(chip, Blocks.match());
         TextView t = Ui.text(a, title, 19, true);
         t.setMaxLines(2);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setPadding(0, dp(8), 0, 0);
+        t.setIncludeFontPadding(false);
+        t.setPadding(0, dp(4), 0, 0);
         col.addView(t);
-        if (l1 != null) col.addView(BlocksCards.line(a, l1, 15, true));
-        if (l2 != null) { TextView c2 = BlocksCards.line(a, l2, 14, false); c2.setPadding(0, dp(6), 0, 0); col.addView(c2); }
-        if (l3 != null) col.addView(BlocksCards.line(a, l3, 12, false));
+        if (l1 != null) { TextView c1 = BlocksCards.line(a, l1, 15, true); c1.setIncludeFontPadding(false); col.addView(c1); }
+        if (l2 != null) { TextView c2 = BlocksCards.line(a, l2, 14, false); c2.setIncludeFontPadding(false); c2.setPadding(0, dp(3), 0, 0); col.addView(c2); }
+        if (l3 != null) { TextView c3 = BlocksCards.line(a, l3, 12, false); c3.setIncludeFontPadding(false); col.addView(c3); }
         col.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
         LinearLayout foot = new LinearLayout(a);
-        foot.addView(Ui.text(a, pct + "%", 12, false), Blocks.weight(1));
-        foot.addView(Ui.text(a, when, 12, false));
+        TextView fpct = Ui.text(a, pct + "%", 12, false);
+        fpct.setSingleLine(true);
+        fpct.setEllipsize(TextUtils.TruncateAt.END);
+        fpct.setIncludeFontPadding(false);
+        TextView fwhen = Ui.text(a, when, 12, false);
+        fwhen.setSingleLine(true);
+        fwhen.setEllipsize(TextUtils.TruncateAt.END);
+        fwhen.setIncludeFontPadding(false);
+        foot.addView(fpct, Blocks.weight(1));
+        foot.addView(fwhen);
         col.addView(foot);
         LevelBar bar = new LevelBar(a);
         bar.setEnabled(false);
         bar.setMax(100);
         bar.setValue(pct);
         col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)));
-        row.addView(col, new LinearLayout.LayoutParams(0, ch + Blocks.shade(a), 1));
+        col.setMinimumHeight(ch + Blocks.shade(a));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         return row;
     }
 
@@ -579,12 +593,14 @@ final class BlocksHome {
     private View alsoRow(String s, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(a);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setPadding(0, dp(8), 0, 0);
+        r.setPadding(0, dp(5), 0, 0);
         r.addView(Blocks.hair(a));
         LinearLayout line = new LinearLayout(a);
         line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setPadding(0, dp(8), 0, 0);
-        line.addView(BlocksCards.line(a, s, 14, false), Blocks.weight(1));
+        line.setPadding(0, dp(5), 0, 0);
+        TextView lt = BlocksCards.line(a, s, 14, false);
+        lt.setIncludeFontPadding(false);
+        line.addView(lt, Blocks.weight(1));
         line.addView(new Icons.IconView(a, Icons.Kind.CHEV_R), Blocks.lp(dp(16), dp(16)));
         r.addView(line);
         r.setClickable(true);

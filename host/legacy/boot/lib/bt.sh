@@ -21,7 +21,9 @@ BTF=com.lab126.btfd
 
 bt_supported() {
     [ "$VD_BT_FORCE" = 1 ] && return 0
-    [ -x /usr/bin/btmanagerd ] || [ -x /usr/bin/acsbtfd ] || [ -x /usr/bin/btfd ]
+    [ -x /usr/bin/btmanagerd ] || [ -x /usr/bin/acsbtfd ] || [ -x /usr/bin/btfd ] \
+        || [ -x /usr/sbin/btmanagerd ] || [ -x /usr/sbin/btfd ] || [ -x /usr/bin/btd ] \
+        || [ -x /usr/bin/bsa_server ] || [ -n "$(lipc-get-prop "$BTF" BTstate 2>/dev/null)" ]
 }
 bt_mode() { case "${BT_BRIDGE:-auto}" in 0|off) echo 0 ;; 1|on) echo 1 ;; *) echo auto ;; esac; }
 
@@ -292,22 +294,32 @@ bt_scan() {
     t "bt: scan"
     bt_before=" $(bt_paired_macs | tr '\n' ' ') "
     bt_scan_ok=0
-    if lipc-set-prop -i $BTF triggerBTscan 1 2>/dev/null; then
+    bt_used_disc=0
+    if lipc-set-prop -i $BTF StartDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StartDiscovery 1 2>/dev/null; then
         bt_scan_ok=1
-    elif lipc-set-prop -i $BTF StartDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StartDiscovery 1 2>/dev/null; then
-        bt_scan_ok=1
-        t "bt: scan fallback via StartDiscovery"
+        bt_used_disc=1
+        t "bt: scan via StartDiscovery"
+        # 裸发现（不经过 BTCH 向导的设备白名单过滤，可发现通用 BLE/HID 翻页器）：先扫 12 秒，每 3 秒刷新列表
+        i=0; while [ $i -lt 4 ]; do
+            sleep 3; bt_list_write; i=$((i + 1))
+            bt_undo_autopair "$bt_before"
+        done
+    fi
+    # 5.20.2 真机：triggerBTscan 启动的是 Kindle 的“BTCH 向导”——最多 3 轮“发现 10 秒 + 自动配对它认可的设备”
+    # （BtDiscoveryFilter 只收 Kindle Remote 的 VID/PID、HID/音频 UUID 匹配的设备，其余 rejected，不进 ListDiscovered）。
+    # 若 StartDiscovery 不支持，或 12 秒内 ListDiscovered 仍为空，再补一轮 triggerBTscan 兼容仅支持 BTCH 的固件。
+    if [ "$bt_used_disc" = 0 ] || [ -z "$(bt_hash ListDiscovered)" ]; then
+        if lipc-set-prop -i $BTF triggerBTscan 1 2>/dev/null; then
+            bt_scan_ok=1
+            t "bt: scan via triggerBTscan"
+            i=0; while [ $i -lt 15 ]; do
+                sleep 3; bt_list_write; i=$((i + 1))
+                bt_undo_autopair "$bt_before"
+                [ $i -ge 6 ] && [ "$(lipc-get-prop $BTF isBtchRunning 2>/dev/null)" != 1 ] && break
+            done
+        fi
     fi
     [ "$bt_scan_ok" = 1 ] || { bt_result state=done op=scan ok=0 error=lipc; return 1; }
-    # Kindle 一次扫描大约 15 秒；中间每 3 秒把找到的写出来，桌面一边扫一边显示。
-    # 5.20.2 真机：triggerBTscan 启动的是 Kindle 的“BTCH 向导”——最多 3 轮“发现 10 秒 + 自动配对它认可的设备”
-    # （BtDiscoveryFilter 只收 Kindle Remote 的 VID/PID、HID/音频 UUID 匹配的设备，其余 rejected，不进 ListDiscovered），
-    # 向导还在跑（isBtchRunning=1）就接着等，最多 45 秒。
-    i=0; while [ $i -lt 15 ]; do
-        sleep 3; bt_list_write; i=$((i + 1))
-        bt_undo_autopair "$bt_before"
-        [ $i -ge 6 ] && [ "$(lipc-get-prop $BTF isBtchRunning 2>/dev/null)" != 1 ] && break
-    done
     bt_undo_autopair "$bt_before"; sleep 2; bt_list_write
     bt_result state=done op=scan ok=1 "count=$(wc -l < $X/ctl/bt.list 2>/dev/null | tr -d ' ')"
 }
@@ -396,9 +408,9 @@ bt_power() {  # 1|0：开关 Kindle 的蓝牙（和 Kindle 设置里的开关是
     # （一台 PW6 5.19.5 测试机实测：BTstate 1 -> 0）；开的时候先撤掉飞行模式再 BTenable 1。
     if [ "$1" = 1 ]; then
         lipc-set-prop -i $BTF BTflightMode 0 2>/dev/null
-        lipc-set-prop -s $BTF BTenable 1 2>/dev/null
+        lipc-set-prop -s $BTF BTenable 1 2>/dev/null || lipc-set-prop -i $BTF BTenable 1 2>/dev/null
     else
-        lipc-set-prop -s $BTF BTenable 0 2>/dev/null
+        lipc-set-prop -s $BTF BTenable 0 2>/dev/null || lipc-set-prop -i $BTF BTenable 0 2>/dev/null
         lipc-set-prop -i $BTF BTflightMode 1 2>/dev/null
     fi
     if [ "$1" = 1 ]; then bt_wait 15 bt_on; else bt_wait 15 eval '! bt_on'; fi

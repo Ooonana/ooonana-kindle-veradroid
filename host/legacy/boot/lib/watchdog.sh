@@ -4,6 +4,7 @@
 # 诊断日志：存进 Android 存储的 Diagnostics/<时间>/，不含书的文件
 diag_save() {
     d=$SYS/data/media/0/Diagnostics/$(date +%Y%m%d-%H%M%S)
+    DIAG_LAST_DIR=$d
     mkdir -p $d && chmod 777 $SYS/data/media/0/Diagnostics $d 2>/dev/null
     {
         echo "VeraDroid diagnostics"

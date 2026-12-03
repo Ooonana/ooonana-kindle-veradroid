@@ -906,11 +906,32 @@ static void two_finger_end(void)
    drops a touch-down outside the range. Unrotated events are clamped to the source range, rotated ones in rot_event. */
 static int sx_min = 0, sx_max = -1, sy_min = 0, sy_max = -1;
 
+static int x_needs_scale(void)
+{
+    return sx_max > sx_min && (sx_min != 0 || (sx_max != PW - 1 && sx_max != PW && sx_max != VW - 1 && sx_max != VW));
+}
+static int y_needs_scale(void)
+{
+    return sy_max > sy_min && (sy_min != 0 || (sy_max != PH - 1 && sy_max != PH));
+}
+static int scale_axis(int v, int smin, int smax, int dmax)
+{
+    if (v < smin) v = smin;
+    else if (v > smax) v = smax;
+    if (dmax <= 0) return 0;
+    long long num = (long long)(v - smin) * dmax;
+    long long den = (long long)(smax - smin);
+    int out = (int)((num + den / 2) / den);
+    if (out < 0) out = 0;
+    else if (out > dmax) out = dmax;
+    return out;
+}
+
 /* panel coordinates -> logical ones. A rotation by a multiple of 90 degrees maps each panel axis onto one logical axis,
    possibly flipped, so every event is rewritten on its own (code and value), no state is needed. */
-static void rot_event(struct input_event *e)
+static void rot_event(struct input_event *e, int from_hw)
 {
-    if (!ROT || e->type != EV_ABS) return;
+    if ((!ROT && !ROT_ON) || e->type != EV_ABS) return;
     int isx = e->code == ABS_MT_POSITION_X || e->code == ABS_X;
     int isy = e->code == ABS_MT_POSITION_Y || e->code == ABS_Y;
     if (!isx && !isy) return;
@@ -918,20 +939,26 @@ static void rot_event(struct input_event *e)
     int cx = mt ? ABS_MT_POSITION_X : ABS_X, cy = mt ? ABS_MT_POSITION_Y : ABS_Y;
     int v = e->value;
     if (!ROT_ON && ROT == 180) {
-        if (isx && sx_max > sx_min && (sx_min != 0 || (sx_max != PW - 1 && sx_max != PW && sx_max != VW - 1 && sx_max != VW))) {
+        if (from_hw && isx && x_needs_scale()) {
             e->value = sx_max + sx_min - v;
             if (e->value < sx_min) e->value = sx_min;
             else if (e->value > sx_max) e->value = sx_max;
             return;
         }
-        if (isy && sy_max > sy_min && (sy_min != 0 || (sy_max != PH - 1 && sy_max != PH))) {
+        if (from_hw && isy && y_needs_scale()) {
             e->value = sy_max + sy_min - v;
             if (e->value < sy_min) e->value = sy_min;
             else if (e->value > sy_max) e->value = sy_max;
             return;
         }
     }
+    if (ROT_ON && from_hw) {
+        /* virtual touch screen uses logical pixel ranges 0..W-1 / 0..H-1: normalize raw panel axes first */
+        if (isx && x_needs_scale()) v = scale_axis(v, sx_min, sx_max, VW - 1);
+        else if (isy && y_needs_scale()) v = scale_axis(v, sy_min, sy_max, PH - 1);
+    }
     switch (ROT) {
+    case 0:   e->value = v; break;
     case 90:  if (isx) { e->code = cy; e->value = VW - 1 - v; } else { e->code = cx; e->value = v; } break;
     case 180: if (isx) e->value = VW - 1 - v; else e->value = PH - 1 - v; break;
     case 270: if (isx) { e->code = cy; e->value = v; } else { e->code = cx; e->value = PH - 1 - v; } break;
@@ -951,11 +978,11 @@ static void clamp_event(struct input_event *e)
         if (e->value < sy_min) e->value = sy_min; else if (e->value > sy_max) e->value = sy_max;
     }
 }
-static void rot_frame(struct input_event *fr, int n)
+static void rot_frame(struct input_event *fr, int n, int from_hw)
 {
     if (md == IDLE) gconf_load();          /* a live 0 <-> 180 switch takes effect between touches (only stats the file) */
-    if (!ROT) { for (int i = 0; i < n; i++) clamp_event(&fr[i]); return; }
-    for (int i = 0; i < n; i++) rot_event(&fr[i]);
+    if (!ROT && !ROT_ON) { for (int i = 0; i < n; i++) clamp_event(&fr[i]); return; }
+    for (int i = 0; i < n; i++) rot_event(&fr[i], from_hw);
 }
 
 /* PENDING (one finger, inside the two-finger window): did it move more than PASS_PX (scaled to the panel width) from
@@ -1457,7 +1484,7 @@ static void inj_move(int x, int y)
     mkev(&fr[n++], EV_ABS, ABS_MT_POSITION_X, x);
     mkev(&fr[n++], EV_ABS, ABS_MT_POSITION_Y, y);
     mkev(&fr[n++], EV_SYN, SYN_REPORT, 0);
-    rot_frame(fr, n);
+    rot_frame(fr, n, 0);
     handle_frame(fr, n);
 }
 static void inj_frame(int tid, int x, int y)
@@ -1469,7 +1496,7 @@ static void inj_frame(int tid, int x, int y)
     if (tid >= 0) { mkev(&fr[n++], EV_ABS, ABS_MT_POSITION_X, x); mkev(&fr[n++], EV_ABS, ABS_MT_POSITION_Y, y); }
     mkev(&fr[n++], EV_KEY, BTN_TOUCH, tid >= 0 ? 1 : 0);
     mkev(&fr[n++], EV_SYN, SYN_REPORT, 0);
-    rot_frame(fr, n);
+    rot_frame(fr, n, 0);
     handle_frame(fr, n);
 }
 static void inject_cmd(int fd)
@@ -1774,12 +1801,12 @@ int main(int argc, char **argv)
                     for (int k = 0; k < nf; k++)
                         if (frame[k].type == EV_ABS && frame[k].code == ABS_MT_SLOT) hw_slot = frame[k].value;
                     if (new_touch_over_active(frame, nf)) resync_slots(0);
-                    rot_frame(frame, nf);
+                    rot_frame(frame, nf, 1);
                     handle_frame(frame, nf);
                 } else {
                     static struct input_event conv[MAXEV];
                     int nc = normalize_frame(frame, nf, conv, MAXEV);
-                    if (nc) { rot_frame(conv, nc); handle_frame(conv, nc); }
+                    if (nc) { rot_frame(conv, nc, 1); handle_frame(conv, nc); }
                 }
                 nf = 0;
             } else if (!dropping && nf < MAXEV - 1) frame[nf++] = e;
