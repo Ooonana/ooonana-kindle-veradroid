@@ -216,6 +216,39 @@ boot_data_check() {
     fi
     return 0
 }
+# Shizuku（moe.shizuku.privileged.api）：宿主本来就是 root，装了 Shizuku 就在开机完成后（和传书 / 商店装好它之后）
+# 替用户跑一次它自带的启动器 libshizuku.so，等于 root 模式启动，之后哪个应用能用 Shizuku 仍由用户在 Shizuku 里逐个授权。
+# SHIZUKU_AUTOSTART=off 关掉。
+shizuku_start() {
+    [ "${SHIZUKU_AUTOSTART:-on}" = off ] && return 0
+    pkg_installed moe.shizuku.privileged.api || return 0
+    local cp sd abi sl
+    cp=
+    if [ -f "$SYS/data/system/packages.xml" ] && [ ! -L "$SYS/data/system/packages.xml" ]; then
+        cp=$(grep '<package [^>]*name="moe\.shizuku\.privileged\.api"' "$SYS/data/system/packages.xml" 2>/dev/null | sed -n 's/.*codePath="\([^"]*\)".*/\1/p' | head -n 1)
+    fi
+    if [ -z "$cp" ]; then
+        cp=$(adb_sh 'dumpsys package moe.shizuku.privileged.api' 2>/dev/null | sed -n 's/^[[:space:]]*codePath=\([^[:space:]]*\).*/\1/p' | head -n 1 | tr -d '\r')
+    fi
+    case "$cp" in /data/app/moe.shizuku.privileged.api-*) ;; *) t "shizuku: invalid package codePath"; return 0 ;; esac
+    case "$cp" in *[!A-Za-z0-9._/-]*|*..*) t "shizuku: unsafe codePath"; return 0 ;; esac
+    case "${cp#/data/app/}" in */*) t "shizuku: unsafe codePath"; return 0 ;; esac
+    [ -d "$SYS/data/app" ] && [ ! -L "$SYS/data/app" ] || { t "shizuku: /data/app invalid"; return 0; }
+    sd=$SYS$cp
+    [ -d "$sd" ] && [ ! -L "$sd" ] || { t "shizuku: app dir invalid"; return 0; }
+    [ -d "$sd/lib" ] && [ ! -L "$sd/lib" ] || { t "shizuku: lib dir invalid"; return 0; }
+    sl=
+    for abi in arm armeabi-v7a armeabi; do
+        if [ -d "$sd/lib/$abi" ] && [ ! -L "$sd/lib/$abi" ] && [ -f "$sd/lib/$abi/libshizuku.so" ] && [ ! -L "$sd/lib/$abi/libshizuku.so" ]; then
+            sl=$cp/lib/$abi/libshizuku.so
+            break
+        fi
+    done
+    case "$sl" in /data/app/moe.shizuku.privileged.api-*/lib/*/libshizuku.so) ;; *) t "shizuku: starter not found"; return 0 ;; esac
+    case "$sl" in *[!A-Za-z0-9._/-]*|*..*) return 0 ;; esac
+    adb_sh 'pidof shizuku_server' >/dev/null 2>&1 && return 0
+    if adb_sh "$sl" >/dev/null 2>&1; then t "shizuku: server started (root)"; else t "shizuku: start failed"; fi
+}
 # /data/media/0 是 0777，任何应用都能在里面建软链；宿主 root 做 mkdir/chmod/chown 时严禁跟随符号链接。
 ab_safe_dir777() { # parent name...
     local p=$1 n d
@@ -500,6 +533,7 @@ RDME
     # 12 / 24 小时制跟 Kindle（tz.sh；值没变就不写）
     type time_format_apply >/dev/null 2>&1 && time_format_apply
     type tz_sync_live >/dev/null 2>&1 && tz_sync_live       # 开机前按偏移猜的时区，后台已经查到准确名字时换掉
+    shizuku_start
     type boot_block_apply >/dev/null 2>&1 && ! ab_stopping && ( boot_block_apply ) </dev/null >>$LOG 2>&1 &
     type appslim_all >/dev/null 2>&1 && ! ab_stopping && ( appslim_all boot ) </dev/null >>$LOG 2>&1 &
 }

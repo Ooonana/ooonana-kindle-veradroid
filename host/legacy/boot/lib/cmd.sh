@@ -611,7 +611,8 @@ cmd_listen() {
                   t "install: done $iname -> $ist"
                   # 装好了：后台低优先级预编译（compile.sh；packages.list 变了，扫描会找到新装的包）
                   type compile_release >/dev/null 2>&1 && compile_release
-                  case "$r" in *Success*) type compile_watch >/dev/null 2>&1 && compile_watch ;; esac
+                  case "$r" in *Success*) type compile_watch >/dev/null 2>&1 && compile_watch
+                      type shizuku_start >/dev/null 2>&1 && shizuku_start ;; esac
                   case "$r" in *Success*) type appslim_all >/dev/null 2>&1 && appslim_all install ;; esac ) 3>&- &
             fi ;;
         appslim) type appslim_cmd >/dev/null 2>&1 && ( appslim_cmd "$a" ) 3>&- & ;;   # appslim <包> | all | restore（appslim.sh，后台瘦身）

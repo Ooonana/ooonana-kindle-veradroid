@@ -287,7 +287,11 @@ public class StatusBarService extends Service {
                     case MotionEvent.ACTION_MOVE:
                         if (e.getRawY() - downY > dp(8)) dragging = true;
                         return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging = false;
+                        return true;
                     case MotionEvent.ACTION_UP:
+                        if (e.getRawX() < 0 || e.getRawY() < 0) { dragging = false; return true; }
                         if (dragging || e.getRawY() - downY > dp(8)) openPanel();
                         else openPanel();
                         return true;

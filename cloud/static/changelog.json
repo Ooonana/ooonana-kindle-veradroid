@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-03",
+    "version": "1.98",
+    "k49_version": "2.06",
+    "legacy_version": "0.8.107",
+    "title": "PW6 1.98 / 其他机型 2.06 / 老机型 0.8.107：修复状态栏下拉瞬关竞态、新增 5 款 Flutter/GLES 应用 SwiftShader 支持与老机型 Shizuku 自动拉起（VeraHome 1.95 / 184）",
+    "items": [
+      "修复开启状态栏后从顶边稍慢下拉面板瞬间被自动关闭的竞态（StatusBarService 忽略 vinput 负坐标取消事件）。",
+      "补齐商店 5 款 Flutter/GLES 2.0 应用（词悦、SimplyTranslate、Markdownr、Reeden、RedReader）至 PW6/K49 进程级 SwiftShader 白名单，解决启动黑屏/闪退。",
+      "为老机型补齐 shizuku_start 宿主自动拉起支持，修复老机型安装 Shizuku 后无法启动的问题。"
+    ]
+  },
+  {
+    "date": "2026-12-03",
     "version": "1.97",
     "k49_version": "2.05",
     "legacy_version": "0.8.106",
