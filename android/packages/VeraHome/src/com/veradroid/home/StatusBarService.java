@@ -42,6 +42,7 @@ public class StatusBarService extends Service {
     private View reserve;                       // 看不见的 TYPE_STATUS_BAR：只为让系统给应用留出顶部
     private static volatile boolean reserving;  // 占位窗口在：别的页面不用自己再让（Blocks.statusInset）
     private TextView clock, batt;
+    private BtIconView btIcon;
     private final Handler handler = new Handler();
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -55,6 +56,12 @@ public class StatusBarService extends Service {
         @Override public void onReceive(Context c, Intent i) { handler.removeCallbacks(tick); tick.run(); }
     };
     private boolean timeReceiverOn;
+    private final CtlWatch.Listener ctl = new CtlWatch.Listener() {
+        @Override public void onCtl(String name) {
+            if ("status".equals(name)) handler.post(new Runnable() { @Override public void run() { refreshNow(); } });
+        }
+    };
+    private boolean ctlOn;
 
     /** 时间只显示到分钟：在整分钟后一点点更新。以前固定每 2 分钟一次，时间最多慢 2 分钟（应用里看到 04:13，其实已经 04:14 多）。 */
     private static long toNextMinute() { return 60000 - System.currentTimeMillis() % 60000 + 300; }
@@ -131,6 +138,7 @@ public class StatusBarService extends Service {
             tf.addAction(Intent.ACTION_TIME_CHANGED); tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             try { registerReceiver(timeReceiver, tf); timeReceiverOn = true; } catch (Throwable ignored) { }
         }
+        if (!ctlOn) { CtlWatch.add(ctl); ctlOn = true; }
         return START_STICKY;
     }
 
@@ -153,6 +161,14 @@ public class StatusBarService extends Service {
             if (!cfg.optBoolean("clock", true)) now = "";
             String clockText = text.length() == 0 ? now : now.length() == 0 ? text : text + "   " + now;
             if (!clockText.equals(String.valueOf(clock.getText()))) clock.setText(clockText);
+        }
+        java.util.Map<String, String> hst = null;
+        try { hst = HostLink.status(this); } catch (Throwable ignored) { }
+        if (btIcon != null) {
+            boolean showBt = cfg.optBoolean("battery", true) && cfg.optBoolean("bluetooth", true)
+                && hst != null && "1".equals(hst.get("btsupported"));
+            btIcon.setVisibility(showBt ? View.VISIBLE : View.GONE);
+            if (showBt) btIcon.setState(MiniLogic.btState(hst.get("bton"), hst.get("btdev")));
         }
         if (batt != null) batt.setVisibility(cfg.optBoolean("battery", true) ? View.VISIBLE : View.GONE);
         if (batt != null) {
@@ -178,9 +194,8 @@ public class StatusBarService extends Service {
                     }
                 } catch (Throwable ignored) { }
             }
-            if (p < 0) {
+            if (p < 0 && hst != null) {
                 try {
-                    java.util.Map<String, String> hst = HostLink.status(this);
                     int hp = HostLink.num(hst, "battery", -1);
                     if (hp >= 0 && hp <= 100) p = hp;
                     if ("1".equals(hst.get("charging"))) charging = true;
@@ -229,6 +244,11 @@ public class StatusBarService extends Service {
             tv.getPaint().setSubpixelText(false);
         }
         row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        btIcon = new BtIconView(this, false);
+        btIcon.setVisibility(View.GONE);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        bp.rightMargin = dp(6);
+        row.addView(btIcon, bp);
         row.addView(batt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
         // 状态栏只有 20dp 高（现在是系统的 status_bar_height，24dp）。以前用 14dp 的线条箭头（﹀）：线只有 2 像素，墨水屏抖动后又淡又细，看起来像残缺的，
         // 还贴着屏幕右边。改成实心倒三角 ▼（14dp 宽、8dp 高），离右边 10dp；整行仍然都能点开面板。
@@ -358,7 +378,76 @@ public class StatusBarService extends Service {
     @Override public void onDestroy() {
         handler.removeCallbacks(tick);
         if (timeReceiverOn) { try { unregisterReceiver(timeReceiver); } catch (Throwable ignored) { } timeReceiverOn = false; }
+        if (ctlOn) { CtlWatch.remove(ctl); ctlOn = false; }
         hide();
         super.onDestroy();
+    }
+
+    /** 三态蓝牙图标：已连上=实线、开着未连=虚线、关闭=带斜杠（与角落 Wi-Fi 图标一致，纯黑白不抗锯齿）。 */
+    static final class BtIconView extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint();
+        private final android.graphics.Paint bg = new android.graphics.Paint();
+        private final android.graphics.Paint frame = new android.graphics.Paint();
+        private final android.graphics.Paint slash = new android.graphics.Paint();
+        private final android.graphics.Paint halo = new android.graphics.Paint();
+        private final android.graphics.DashPathEffect dash = new android.graphics.DashPathEffect(new float[] { 4, 4 }, 0);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final boolean boxed;
+        private int state = MiniLogic.BT_OFF;
+
+        BtIconView(Context c, boolean boxed) {
+            super(c);
+            this.boxed = boxed;
+            int sw = Math.max(2, Ui.dp(c, 2));
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setColor(Color.BLACK);
+            p.setStrokeWidth(sw);
+            p.setAntiAlias(false);
+            bg.setColor(Color.WHITE);
+            frame.setStyle(android.graphics.Paint.Style.STROKE);
+            frame.setColor(Color.BLACK);
+            frame.setStrokeWidth(Math.max(1, Ui.dp(c, 1)));
+            frame.setAntiAlias(false);
+            slash.setColor(Color.BLACK);
+            slash.setStrokeWidth(sw);
+            slash.setAntiAlias(false);
+            halo.setColor(Color.WHITE);
+            halo.setStrokeWidth(Math.max(4, Ui.dp(c, 4)));
+            halo.setAntiAlias(false);
+        }
+
+        void setState(int s) {
+            if (s != state) { state = s; invalidate(); }
+            else if (getWidth() == 0) invalidate();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (boxed) {
+                c.drawRect(0, 0, w, h, bg);
+                float s = frame.getStrokeWidth() / 2f;
+                c.drawRect(s, s, w - s, h - s, frame);
+            }
+            float cx = w * 0.50f, my = h * 0.50f;
+            float padY = h * (boxed ? 0.18f : 0.12f);
+            float top = padY, bot = h - padY;
+            float rx = cx + Math.min(w, h) * (boxed ? 0.22f : 0.28f);
+            float lx = cx - Math.min(w, h) * (boxed ? 0.20f : 0.25f);
+            float uy = top + (my - top) * 0.50f;
+            float ly = my + (bot - my) * 0.50f;
+            p.setPathEffect(state == MiniLogic.BT_ON ? dash : null);
+            path.reset();
+            path.moveTo(lx, uy);
+            path.lineTo(rx, ly);
+            path.lineTo(cx, bot);
+            path.lineTo(cx, top);
+            path.lineTo(rx, uy);
+            path.lineTo(lx, ly);
+            c.drawPath(path, p);
+            if (state == MiniLogic.BT_OFF) {
+                c.drawLine(w * 0.16f, h * 0.14f, w * 0.84f, h * 0.86f, halo);
+                c.drawLine(w * 0.16f, h * 0.14f, w * 0.84f, h * 0.86f, slash);
+            }
+        }
     }
 }

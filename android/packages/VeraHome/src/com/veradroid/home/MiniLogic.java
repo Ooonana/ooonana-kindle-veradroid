@@ -8,6 +8,7 @@ final class MiniLogic {
     private MiniLogic() { }
 
     static final int WIFI_OFF = 0, WIFI_NOLINK = 1, WIFI_LINK = 2;
+    static final int BT_OFF = 0, BT_ON = 1, BT_CONN = 2;
     static final int TOP_RIGHT = 0, TOP_LEFT = 1, BOTTOM_RIGHT = 2, BOTTOM_LEFT = 3;
     static final String[] POS_LABELS = { "右上角", "左上角", "右下角", "左下角" };
     static final int STEP = 5;
@@ -29,9 +30,19 @@ final class MiniLogic {
         return lanip != null && lanip.trim().length() > 0 ? WIFI_LINK : WIFI_NOLINK;
     }
 
+    /** 蓝牙：宿主 status 里 bton=1 开着，btdev 非空算已连上设备。 */
+    static int btState(String bton, String btdev) {
+        if (!"1".equals(bton)) return BT_OFF;
+        return btdev != null && btdev.trim().length() > 0 ? BT_CONN : BT_ON;
+    }
+
     /** 画面签名：不一样才重画。clockMin < 0 = 不显示时间。 */
     static String signature(int wifi, int pct, boolean charging, int clockMin, int pos) {
         return wifi + "|" + battStep(pct) + "|" + (charging ? 1 : 0) + "|" + clockMin + "|" + clampPos(pos);
+    }
+
+    static String signature(int wifi, int bt, boolean btSup, int pct, boolean charging, int clockMin, int pos) {
+        return signature(wifi, pct, charging, clockMin, pos) + "|" + (btSup ? bt : -1);
     }
 
     static boolean changed(String last, String now) { return last == null || !last.equals(now); }

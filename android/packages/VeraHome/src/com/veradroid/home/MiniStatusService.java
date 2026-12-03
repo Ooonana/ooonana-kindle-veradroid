@@ -41,10 +41,13 @@ public class MiniStatusService extends Service {
 
     private WindowManager wm;
     private WifiIcon icon;
+    private StatusBarService.BtIconView btIcon;
     private InfoView info;
     private boolean shown;
     private String lastSig;
     private int wifiNow = MiniLogic.WIFI_NOLINK;
+    private int btNow = MiniLogic.BT_OFF;
+    private boolean btSup;
     private int pctNow = -1;
     private boolean chargingNow;
     private boolean receivers;
@@ -98,6 +101,8 @@ public class MiniStatusService extends Service {
         try {
             Map<String, String> st = HostLink.status(this);
             wifiNow = MiniLogic.wifiState(st.get("wifi"), st.get("lanip"));
+            btSup = "1".equals(st.get("btsupported"));
+            btNow = MiniLogic.btState(st.get("bton"), st.get("btdev"));
         } catch (Throwable ignored) { }
     }
 
@@ -150,11 +155,13 @@ public class MiniStatusService extends Service {
         int pos = MiniLogic.clampPos(p.getInt(KEY_POS, MiniLogic.TOP_RIGHT));
         boolean clock = p.getBoolean(KEY_CLOCK, false);
         Calendar c = Calendar.getInstance();
-        String sig = MiniLogic.signature(wifiNow, pctNow, chargingNow, MiniLogic.clockMinute(clock, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE)), pos);
+        String sig = MiniLogic.signature(wifiNow, btNow, btSup, pctNow, chargingNow, MiniLogic.clockMinute(clock, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE)), pos);
         if (shown && !MiniLogic.changed(lastSig, sig)) return;   // 没变：什么都不做（不 invalidate，不让显示桥刷）
         lastSig = sig;
+        if (shown && btSup != (btIcon != null)) removeViews();
         if (!shown) addViews(pos);
         if (icon != null) icon.set(wifiNow);
+        if (btIcon != null) btIcon.setState(btNow);
         if (info != null) {
             String t = MiniLogic.battText(pctNow, chargingNow);
             if (clock) {
@@ -188,6 +195,12 @@ public class MiniStatusService extends Service {
             boolean withClock = Store.prefs(this, "home").getBoolean(KEY_CLOCK, false);
             WindowManager.LayoutParams tp = lp(dp(withClock ? 96 : 52), h, grav, edge + iconW, edge, true, "VeraMiniInfo");
             wm.addView(info, tp);
+            if (btSup) {
+                btIcon = new StatusBarService.BtIconView(this, true);
+                btIcon.setState(btNow);
+                int infoW = dp(withClock ? 96 : 52);
+                wm.addView(btIcon, lp(dp(22), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
+            }
             shown = true;
         } catch (Throwable t) {
             Log.w(TAG, "cannot add: " + t);
@@ -217,9 +230,10 @@ public class MiniStatusService extends Service {
     private void removeViews() {
         if (wm != null) {
             if (icon != null) try { wm.removeViewImmediate(icon); } catch (Throwable ignored) { }
+            if (btIcon != null) try { wm.removeViewImmediate(btIcon); } catch (Throwable ignored) { }
             if (info != null) try { wm.removeViewImmediate(info); } catch (Throwable ignored) { }
         }
-        icon = null; info = null; shown = false;
+        icon = null; btIcon = null; info = null; shown = false;
     }
 
     private void teardown() {

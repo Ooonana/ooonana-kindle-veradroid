@@ -183,19 +183,28 @@ appdata_owner_fix() {
     for ad_p in com.veradroid.home com.veradroid.ime; do
         ad_u=$(awk -v p="$ad_p" '$1 == p { print $2; exit }' $SYS/data/system/packages.list 2>/dev/null)
         case "$ad_u" in ''|*[!0-9]*) continue ;; esac
-        for ad_d in $SYS/data/data/$ad_p $SYS/data/user_de/0/$ad_p; do
+        for ad_d in $SYS/data/data/$ad_p $SYS/data/user/0/$ad_p $SYS/data/user_de/0/$ad_p; do
             [ ! -L "$ad_d" ] && [ -d "$ad_d" ] || continue
-            # installd（这版系统）要求目录、cache、code_cache 都是 uid:uid（模拟器 logcat：“Expected path … with owner 10006:10006 but found 10006:20006”）
+            # installd（这版系统）要求目录、cache、code_cache 都是 uid:uid，且 files/hostreq 与 shared_prefs 归该 uid 且可写
             ad_bad=
-            for ad_x in "$ad_d" "$ad_d/cache" "$ad_d/code_cache"; do
+            for ad_x in "$ad_d" "$ad_d/cache" "$ad_d/code_cache" "$ad_d/files" "$ad_d/files/hostreq" "$ad_d/shared_prefs"; do
                 [ ! -L "$ad_x" ] && [ -d "$ad_x" ] || continue
                 ad_o=$(stat -c '%u:%g' "$ad_x" 2>/dev/null)
                 [ "$ad_o" = "$ad_u:$ad_u" ] || ad_bad="$ad_bad $ad_x(${ad_o:-?})"
+                ad_m=$(stat -c '%a' "$ad_x" 2>/dev/null)
+                case "$ad_m" in 7??|[0-7]7??) ;; *) ad_bad="$ad_bad $ad_x(mode=${ad_m:-?})" ;; esac
             done
+            if [ "$ad_p" = com.veradroid.home ] && { [ -L "$ad_d/files/hostreq" ] || [ ! -d "$ad_d/files/hostreq" ]; }; then
+                ad_bad="$ad_bad $ad_d/files/hostreq(missing)"
+            fi
             [ -n "$ad_bad" ] || continue
+            [ "$ad_p" = com.veradroid.home ] && mkdir -p "$ad_d/files/hostreq" 2>/dev/null
             find "$ad_d" -exec chown -h "$ad_u:$ad_u" {} + 2>/dev/null
-            chmod 0700 "$ad_d" 2>/dev/null
-            t "app data: $ad_d had wrong owners:$ad_bad -> $ad_u:$ad_u"
+            chmod 0700 "$ad_d" "$ad_d/files" "$ad_d/files/hostreq" 2>/dev/null
+            for ad_x in "$ad_d/cache" "$ad_d/code_cache" "$ad_d/shared_prefs"; do
+                [ ! -L "$ad_x" ] && [ -d "$ad_x" ] && chmod u+rwx "$ad_x" 2>/dev/null
+            done
+            t "app data: $ad_d repaired:$ad_bad -> $ad_u:$ad_u"
         done
     done
     return 0

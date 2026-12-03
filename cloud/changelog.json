@@ -1,6 +1,20 @@
 [
   {
     "date": "2026-12-03",
+    "version": "1.97",
+    "k49_version": "2.05",
+    "legacy_version": "0.8.106",
+    "title": "PW6 1.97 / 其他机型 2.05 / 老机型 0.8.106：修复 VeraHome 数据目录不可用与绑定冲突、新增 Glider SwiftShader 支持、状态栏蓝牙三态图标与阅读器字体粗细开关（VeraHome 1.94 / 183）",
+    "items": [
+      "修复「VeraHome 数据目录不可用」重启后仍无法自愈的问题（appdata_owner_fix 全面覆盖 files/files/hostreq/shared_prefs 属主与 0700 权限修复，解除更新/下载/反馈阻塞）。",
+      "修复部分全新设备绑定仍提示「该设备已绑定到其他账号」的问题（Update.deviceId 优先读取独立回退 ID，未绑定设备遇到 409 冲突可一键「更换设备 ID 重试」）。",
+      "PW6/K49 进程级 SwiftShader GLES 2.0 白名单新增 Glider（nl.viter.glider），解决商店下载后打不开的问题。",
+      "状态栏与阅读迷你状态栏新增蓝牙三态小图标（已连=实线、开启未连=虚线、关闭=斜线）。",
+      "内置阅读器排版面板新增字体「粗细」（常规/加粗）开关。"
+    ]
+  },
+  {
+    "date": "2026-12-03",
     "version": "1.96",
     "k49_version": "2.04",
     "legacy_version": "0.8.105",

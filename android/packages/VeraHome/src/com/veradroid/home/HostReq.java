@@ -96,6 +96,7 @@ final class HostReq {
             dirBroken = true;
             return null;
         }
+        dirBroken = false;
         try { android.system.Os.chmod(dir.getPath(), 0700); } catch (Throwable ignored) { }
         // requests the host never picked up (it was not running): drop them after 10 minutes
         File[] old = dir.listFiles();

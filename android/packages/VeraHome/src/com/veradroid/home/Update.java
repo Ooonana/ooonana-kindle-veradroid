@@ -192,7 +192,19 @@ final class Update {
         return s.endsWith("000000");
     }
 
+    static String resetDeviceId(Context c) {
+        String id = "vd" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        try {
+            Store.prefs(c, "home").edit().putString("device_id_fallback", id).commit();
+        } catch (Throwable ignored) { }
+        return id;
+    }
+
     static String deviceId(Context c) {
+        try {
+            String fb = Store.prefs(c, "home").getString("device_id_fallback", "");
+            if (fb != null && fb.matches("[A-Za-z0-9_-]{6,64}")) return fb;
+        } catch (Throwable ignored) { }
         // Prefer the host-persisted id in /mnt/base-us/veradroid/device-id.
         // It survives a factory reset of /data; Android ID does not.
         String hostId = null;
@@ -211,21 +223,19 @@ final class Update {
         }
         if (hostId != null) {
             if (!isPlaceholderDeviceId(hostId)) return hostId;
-            // Host id is a degenerate zero-padded placeholder: if we already generated a unique fallback,
-            // keep using it; if the device is already bound with the legacy id, preserve that binding;
-            // otherwise (brand-new / unbound device) mint a persistent unique id so it never collides.
-            android.content.SharedPreferences p = Store.prefs(c, "home");
-            String fb = p.getString("device_id_fallback", "");
-            if (fb != null && fb.matches("[A-Za-z0-9_-]{6,64}")) return fb;
+            // Host id is a degenerate zero-padded placeholder: if the device is already bound with the legacy id,
+            // preserve that binding; otherwise (brand-new / unbound device) mint a persistent unique id so it never collides.
             String tok = Token.get(c);
             if (tok != null && tok.length() > 0) return hostId;
+            android.content.SharedPreferences p = Store.prefs(c, "home");
+            String fb;
             String aid = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID);
             if (aid != null && aid.matches("[A-Za-z0-9_-]{12,64}") && !isPlaceholderDeviceId(aid)) {
                 fb = aid;
             } else {
-                fb = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+                fb = "vd" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 14);
             }
-            p.edit().putString("device_id_fallback", fb).apply();
+            p.edit().putString("device_id_fallback", fb).commit();
             return fb;
         }
         String device = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID);

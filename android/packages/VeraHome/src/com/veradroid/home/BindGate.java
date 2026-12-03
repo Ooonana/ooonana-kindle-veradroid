@@ -48,6 +48,17 @@ final class BindGate {
         return a == null || a.isFinishing() || (android.os.Build.VERSION.SDK_INT >= 17 && a.isDestroyed());
     }
 
+    private static boolean isAlreadyBoundError(String err, String code, int httpStatus) {
+        if (httpStatus == 409) return true;
+        if (code != null && ("already_bound".equals(code) || "device_bound".equals(code))) return true;
+        return err != null && (err.contains("已绑定") || err.contains("409") || err.contains("already_bound"));
+    }
+
+    private static boolean isUnbound(Context c) {
+        String t = Token.get(c);
+        return t == null || t.length() == 0;
+    }
+
     /** 已绑定返回 true；未绑定弹出墨水屏友好引导框并返回 false，绑定成功后自动执行 onBound。 */
     static boolean ensureBound(final Activity a, final String itemName, final Runnable onBound) {
         return ensureBound(a, itemName, REASON_TEXT, onBound);
@@ -153,6 +164,22 @@ final class BindGate {
         final TextView qrStatus = Ui.text(a, "正在生成绑定二维码…", 13, false);
         qrStatus.setGravity(Gravity.CENTER);
         qrBox.addView(qrStatus);
+
+        final Dialog[] dlgRef = { null };
+        final View retryIdBtn = Ui.button(a, "更换设备 ID 重试", 14, false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (gone(a) || !isUnbound(a)) return;
+                alive.set(false);
+                Update.resetDeviceId(a);
+                if (dlgRef[0] != null) try { dlgRef[0].dismiss(); } catch (Throwable ignored) { }
+                VeraToast.show(a, "已更换设备 ID，正在重新获取二维码…");
+                showBindDialog(a, itemName, customReason, onBound);
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = Ui.dp(a, 8);
+        retryIdBtn.setVisibility(View.GONE);
+        qrBox.addView(retryIdBtn, rlp);
         box.addView(qrBox);
 
         // 方式二：6 位绑定码兜底
@@ -171,7 +198,6 @@ final class BindGate {
         codeInput.setPadding(Ui.dp(a, 10), Ui.dp(a, 8), Ui.dp(a, 10), Ui.dp(a, 8));
         box.addView(codeInput);
 
-        final Dialog[] dlgRef = { null };
         dlgRef[0] = new VeraDialog.Builder(a)
             .title("绑定账号后下载")
             .view(box)
@@ -197,6 +223,20 @@ final class BindGate {
                                     if (!boundGate.compareAndSet(true, false)) return;
                                     VeraToast.show(a, "绑定成功，正在继续下载…");
                                     if (onBound != null) onBound.run();
+                                } else if (isUnbound(a) && isAlreadyBoundError(msg, null, 0)) {
+                                    new VeraDialog.Builder(a)
+                                        .title("设备 ID 冲突")
+                                        .message(msg + "\n\n若这是新设备，可一键更换设备 ID 后重新绑定。")
+                                        .negative("暂不绑定", null)
+                                        .positive("更换设备 ID 重试", new Runnable() {
+                                            @Override public void run() {
+                                                if (gone(a) || !isUnbound(a)) return;
+                                                Update.resetDeviceId(a);
+                                                VeraToast.show(a, "已更换设备 ID，请重新扫码或输入绑定码");
+                                                showBindDialog(a, itemName, customReason, onBound);
+                                            }
+                                        })
+                                        .show();
                                 } else {
                                     VeraToast.show(a, "绑定失败：" + msg);
                                 }
@@ -233,9 +273,15 @@ final class BindGate {
                     JSONObject init = postJson(StoreNet.base() + "/api/device/qr-init", body.toString());
                     if (!init.optBoolean("ok", false)) {
                         final String em = init.optString("error", "无法生成二维码");
+                        final boolean canReset = isUnbound(a) && isAlreadyBoundError(em, init.optString("code", ""), init.optInt("_http", 0));
                         ui.post(new Runnable() { @Override public void run() {
                             if (!alive.get() || gone(a)) return;
-                            qrStatus.setText(em + "（可使用下方 6 位绑定码）");
+                            if (canReset) {
+                                qrStatus.setText(em + "\n若这是新设备，可点下方按钮更换设备 ID 重试");
+                                retryIdBtn.setVisibility(View.VISIBLE);
+                            } else {
+                                qrStatus.setText(em + "（可使用下方 6 位绑定码）");
+                            }
                         } });
                         return;
                     }
@@ -324,7 +370,9 @@ final class BindGate {
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
             byte[] b = new byte[4096]; int n;
             while (in != null && (n = in.read(b)) > 0) bo.write(b, 0, n);
-            return new JSONObject(bo.toString("UTF-8"));
+            JSONObject j = new JSONObject(bo.toString("UTF-8"));
+            j.put("_http", code);
+            return j;
         } finally {
             if (os != null) try { os.close(); } catch (Exception ignored) { }
             if (in != null) try { in.close(); } catch (Exception ignored) { }
