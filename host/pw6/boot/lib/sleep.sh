@@ -193,7 +193,7 @@ sleep_apply() {
         if [ "${sv:-0}" != 1 ] || { saver_trans_on && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; }; then
             screensaver_show
         fi
-        ( sync ) </dev/null >/dev/null 2>&1 &
+        ( sync ) </dev/null >/dev/null 2>&1 3>&- &
         date +%s > $W/saver.t0      # 墙上时间（深度休眠 /proc/uptime 停走；saver_exit_check 做范围保护防无 RTC/NTP 跳变误杀）
         if [ -f $W/saver_frozen ]; then t "screensaver on, android frozen"; sleep_plog "saver on (frozen)"; else t "screensaver on, android left running"; sleep_plog "saver on (running)"; fi ;;
     active)
@@ -207,7 +207,7 @@ sleep_apply() {
         fi
         rm -f $W/saver_frozen $W/saver_nofreeze $W/idlefz
         type lock_reset_check >/dev/null 2>&1 && { lock_reset_check; lock_request; }
-        ( usleep 500000; trust_unlock ) </dev/null >/dev/null 2>&1 &
+        ( usleep 500000; trust_unlock ) </dev/null >/dev/null 2>&1 3>&- &
         if [ -f $W/splash.on ]; then
             t "screensaver off during boot splash: keeping ctl/sleep until splash_end"
             return 0
@@ -215,13 +215,13 @@ sleep_apply() {
         rm -f $X/ctl/sleep
         if [ -x "$VD/bin/veradroid-epd" ] && ! alive $W/epd.pid; then
             t "screensaver off: display bridge was gone, restarting it"
-            display_start
+            display_start 3>&-
         fi
         epd_send FULL
         t "screensaver off, android thawed"
         sleep_plog "wake active (thawed, display restored)"
         # 休眠期间 Wi-Fi 断过、重连（可能换了地址 / DNS）：等 Kindle 连上后从 Android 里查一次，不通就修（network.sh）
-        type net_heal_kick >/dev/null 2>&1 && net_heal_kick resume ;;
+        type net_heal_kick >/dev/null 2>&1 && net_heal_kick resume 3>&- ;;
     esac
 }
 sleep_raw_state() { # powerd 原始状态；超时 / 调用失败时输出 __TIMEOUT__

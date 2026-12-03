@@ -591,10 +591,10 @@ public class HomeActivity extends Activity {
         shownStyle = styleName("blocks".equals(style));
         tab = -1;
         blocksReturn = -1;
-        if (standalone) { openSettingsEntry(); changed(); return; }
         if (wasInSettings) {
             if ("blocks".equals(style)) {
-                showBlocks(prevTab >= 0 ? BlocksHome.catKey(prevTab) : BlocksHome.ME);
+                int target = (prevTab == 3) ? BlocksHome.S_CARDS : (prevTab >= 0 ? BlocksHome.catKey(prevTab) : BlocksHome.ME);
+                showBlocks(target);
                 if (blocks != null) blocks.backTo = BlocksHome.ME;
             } else {
                 tab = prevTab;
@@ -603,6 +603,7 @@ public class HomeActivity extends Activity {
             changed();
             return;
         }
+        if (standalone) { openSettingsEntry(); changed(); return; }
         showMain(TAB_HOME);
         changed();
     }
