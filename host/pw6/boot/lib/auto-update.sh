@@ -237,7 +237,7 @@ while :; do
     # 安装时记录的实验机型：更新时沿用，否则 bootstrap 会拒绝（要求 VD_EXPERIMENTAL=1）
     # loop 镜像机型停机时系统盘已卸载，回退读镜像外的 $VD/model；4.9.* 内核一律置 VD_EXPERIMENTAL=1
     m=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat "$VD/model" 2>/dev/null)
-    case "$m" in ''|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
+    case "$m" in ''|pw6|cs|pw7|kt7|ks3|ksc) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
     case "$(uname -r)" in 4.9.*) export VD_EXPERIMENTAL=1 ;; esac
     [ -n "$new" ] || { sleep 3600; continue; }
     # 只往新版本更新：本地版本更新（比如用离线包装了新版）时绝不降级（KT6 模拟器实测 0.25 被拉回 0.24）

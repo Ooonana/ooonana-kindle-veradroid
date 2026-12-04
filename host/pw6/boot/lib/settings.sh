@@ -179,7 +179,7 @@ settings_load() {
     # First-install default only.  It must be applied before settings.conf:
     # otherwise every settings_apply() reset the user's animation choice to 0.
     case "$(cat "$SYS/model" 2>/dev/null)" in
-        kt5|kt6|pw6|cs) KFB_ANIM_MODE=0 ;;
+        kt5|kt6|pw6|cs|pw7|kt7|ks3|ksc) KFB_ANIM_MODE=0 ;;
     esac
     # Kindle 2024 / KT6（rossini）：硬件滑动关掉（KFB_SWIPE，见 settings_defaults）。用户反馈：切了界面风格再点亮度，面板没了、什么都点不动，只能强制重启
     # 2026-11-26（fix/input-display-1126）：KT6 用户反馈“翻页动画开着却没有动画”（1.12 有、1.13 起 KFB_SWIPE=0 全关）。改成 2：
@@ -196,8 +196,8 @@ settings_load() {
     if [ -n "$m" ] && [ -f "$VD/models/$m.conf" ]; then
         . "$VD/models/$m.conf"
     fi
-    # Colorsoft (Bellatrix4 32bpp CFA) installs the pw6 bundle and may have model=pw6: detect 32bpp panel and load cs.conf
-    if [ "$m" != cs ] && [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ] && [ -f "$VD/models/cs.conf" ]; then
+    # Colorsoft / Scribe Colorsoft (32bpp CFA) installs the pw6 bundle and may have model=pw6: detect 32bpp panel and load cs.conf unless cs/ksc already loaded
+    if [ "$m" != cs ] && [ "$m" != ksc ] && [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ] && [ -f "$VD/models/cs.conf" ]; then
         . "$VD/models/cs.conf"
     fi
     settings_migrate_saverexit

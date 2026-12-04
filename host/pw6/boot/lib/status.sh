@@ -48,7 +48,7 @@ status_write() {
         [ -n "$warm" ] && echo "haswarmth=1" || echo "haswarmth=0"
         [ -n "$slp" ] && echo "hassleeptime=1" || echo "hassleeptime=0"
         [ -n "$fl" ] && echo "haslight=1" || echo "haslight=0"
-        if [ "$(cat "$SYS/model" 2>/dev/null)" = cs ] || [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then echo "hascolor=1"; else echo "hascolor=0"; fi
+        if [ "$(cat "$SYS/model" 2>/dev/null)" = cs ] || [ "$(cat "$SYS/model" 2>/dev/null)" = ksc ] || [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then echo "hascolor=1"; else echo "hascolor=0"; fi
         # 自动亮度：powerd 有 flAuto，而且机器上真有光线传感器才显示这个开关。
         # 传感器的判断：iio 设备里有 in_illuminance*，或者输入设备 / sensors 类里有名字带 als / lux / light 的。
         # （PW6 普通版实测没有传感器：flAuto 属性在，但没有任何这类设备。签名版 / Scribe 没有真机验证过。）

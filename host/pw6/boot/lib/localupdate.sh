@@ -240,7 +240,7 @@ SRC=$STAGE/keep/$best
 lg "installing $bestver from $best with $(basename "$(dirname "$BS")")/bootstrap.sh"
 m=$(cat $SYS/model 2>/dev/null || cat $VD/model 2>/dev/null)
 case "$VAR" in k49) export VD_EXPERIMENTAL=1 ;; legacy) export VD_EXPERIMENTAL=1 VD_LEGACY_TEST=1 VD_EMUONLY_OK=1 ;; esac
-case "$m" in ''|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
+case "$m" in ''|pw6|cs|pw7|kt7|ks3|ksc) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac
 # 更新前备份（设置 → 设备与更新 → 更新前备份，UPDATE_BACKUP）：新安装器自己读这个设置；离线包里是老安装器时，
 # light / off 至少不备份书（老安装器认 VD_BACKUP_MB=0，不认 off，照样备份设置和阅读进度）
 LU_UB=

@@ -2011,12 +2011,25 @@ model_tree=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' ' ')
 case "$model_tree" in
     *sangria*) detected=pw6 ;;
     *seabreeze*) detected=cs ;;
+    *po8*|*prosecco*|*platpo8*) detected=kt7 ;;
+    *paloma*|*pa6*) detected=ks3 ;;
+    *calvados*|*cs8*) detected=ksc ;;
     *malbec*) detected=pw5 ;;
     *rossini*) detected=kt6 ;;
     *cava*) detected=kt5 ;;
     *barolo*) detected=ks ;;
     *pisco*) detected=ks2 ;;
     *) detected= ;;
+esac
+# KindleTool 序列号前缀（/proc/usid 或 idme 第 4-6 位）：识别 5.15 内核新机型（PW7 / KT7 / KS3 / KSC），
+# 也覆盖共享 Bellatrix4 设备树或通用设备树的情况。
+_sn3=$(cut -c4-6 /proc/usid 2>/dev/null || true)
+[ -n "$_sn3" ] || _sn3=$(idme -g serial 2>/dev/null | cut -c4-6 || true)
+case "$_sn3" in
+    6HQ|6HR|6HN|6HP|5W6|5W5|56T|56S|56U|56V) detected=kt7 ;;
+    5R0|5R1|5R2|5R3|5R4|5R5|65N|65P|65Q) detected=pw7 ;;
+    4PG|4PE|4PL|4F8|4FA|454) detected=ks3 ;;
+    4VX|4PF|4PH|4F9|4FB|46P) detected=ksc ;;
 esac
 # PW5/KT5/KT6（eink-emulator 实测）的设备树只有通用的 "mediatek,mt8110 mediatek,mt8512"，没有板名。
 # 这时按屏宽猜：1236/1248 -> pw5；1072 -> KT（vfat 用户分区 -> kt5，否则 kt6）。
@@ -2064,10 +2077,14 @@ if [ -n "$detected" ] && [ -n "${VD_MODEL:-}" ] && [ "$MODEL" != "$detected" ]; 
     exit 1
 fi
 [ -n "$MODEL" ] || MODEL=pw6
+case "$MODEL" in
+    pw6|cs|pw7|kt7|ks3|ksc) _pw6_fam=1 ;;
+    *) _pw6_fam=0 ;;
+esac
 # 自动更新从已有的实验机型安装过来时（auto-update.sh 读 $SYS/model 来设 VD_EXPERIMENTAL）：loop 机型（KT5/KT6/PW5）
 # Android 没在跑时系统盘没挂上，读不到 model，更新就被下面拒绝，设备永远卡在旧版本（KT5 0.78 -> 0.79 模拟器复现）。
 # 已经装过（程序目录 + 系统盘都在）就说明用户当初选了实验机型：沿用，并把机型也记在系统盘外面。
-if [ "$MODEL" != "pw6" ] && [ "$MODEL" != cs ] && [ "${VD_EXPERIMENTAL:-0}" != "1" ]; then
+if [ "$_pw6_fam" != 1 ] && [ "${VD_EXPERIMENTAL:-0}" != "1" ]; then
     prevm=$(cat /mnt/base-us/veradroid/model 2>/dev/null || true)   # set -e：文件不存在不能让脚本退出
     if [ "$prevm" = "$MODEL" ] || { [ -z "$prevm" ] && [ -d /mnt/base-us/veradroid/boot ] && [ -f /mnt/base-us/veradroid-sys.img ]; }; then
         echo "已安装的实验机型 $MODEL：继续更新"
@@ -2080,13 +2097,14 @@ case "$MODEL" in
     imx41) show "老机型：请改用官网“老机型安装”脚本，本机未改动"; exit 1 ;;
     legacy) [ "${VD_LEGACY_TEST:-0}" = 1 ] || { show "老机型：请改用官网“老机型安装”脚本，本机未改动"; exit 1; } ;;
 esac
-if [ "$MODEL" != "pw6" ] && [ "$MODEL" != cs ] && [ "${VD_EXPERIMENTAL:-0}" != "1" ]; then
+if [ "$_pw6_fam" != 1 ] && [ "${VD_EXPERIMENTAL:-0}" != "1" ]; then
     show "这台 Kindle 是 $MODEL（实验机型）：请改用“VeraDroid 安装（在线，实验机型）”（VeraDroid-Experimental.sh）（离线：VeraDroid-Offline-Experimental.zip）"
     echo "EN: This Kindle ($MODEL) needs VeraDroid-Experimental.sh or VeraDroid-Offline-Experimental.zip"   # 书库脚本拿去在屏幕上写英文（eips 没有中文字形）
     exit 1
 fi
 case "$MODEL" in
     pw6|cs) ok='1272,1696 1272,3392' ;;
+    pw7|kt7|ks3|ksc) ok="$res" ;;   # 5.15 内核新机型：接受帧缓冲实际分辨率，走 pw6 家族
     pw5) ok='1236,1648 1236,3296 1248,1648 1248,3296' ;;
     kt5|kt6) ok='1072,1448 1072,2896' ;;
     ks) ok='1860,2480 2480,1860 1860,4960 2480,3720 2480,4960 1872,2480 1872,4960' ;;
@@ -2105,7 +2123,7 @@ if [ "$valid" != "1" ]; then
     echo "这是实验性适配，未验证前不要安装。"
     exit 1
 fi
-if [ "$MODEL" != "pw6" ] && [ "$MODEL" != cs ]; then
+if [ "$_pw6_fam" != 1 ]; then
     echo "!! 实验机型 $MODEL：尚未实机验证，可能黑屏/触摸失效。继续。"
 fi
 # Package survey: the Android userspace needs firmware 5.18+.

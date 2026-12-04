@@ -1,6 +1,16 @@
 [
   {
     "date": "2026-12-04",
+    "version": "2.0.4",
+    "k49_version": "2.10.0",
+    "legacy_version": "0.9.3",
+    "title": "VeraDroid 2.0.4（PW6 2.0.4 / 其他机型 2.10.0 / 老机型 0.9.3）：新增 PW7 / 2026 青春版 / Scribe 3 / Scribe Colorsoft 适配",
+    "items": [
+      "新增 Kindle Paperwhite 7（pw7）、2026 款 Kindle 青春版（kt7）、Kindle Scribe 3（ks3）与 Scribe Colorsoft（ksc）机型识别与安装适配（归入 pw6 5.15 内核分支），并完成 2026 青春版实机仿真启动验证。"
+    ]
+  },
+  {
+    "date": "2026-12-04",
     "version": "2.0.3",
     "k49_version": "2.10.0",
     "legacy_version": "0.9.3",
