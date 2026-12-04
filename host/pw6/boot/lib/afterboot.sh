@@ -382,6 +382,7 @@ after_boot() {
             && t "low-ram: zero animation scales applied (first boot)" || true
     fi
     slim_after_boot
+    weread_xlog_tmpfs
     lmk_tune          # 运行时参数，不持久：每次开机都要做
     type boot_block_apply >/dev/null 2>&1 && ! ab_stopping && ( boot_block_apply ) </dev/null >>$LOG 2>&1 &      # 第三方应用的开机自启（memkeep.sh，BOOT_BLOCK）
     type appslim_all >/dev/null 2>&1 && ! ab_stopping && ( appslim_all boot ) </dev/null >>$LOG 2>&1 &          # 应用瘦身：清单里应用的后台组件（appslim.sh）
@@ -616,4 +617,59 @@ lmk_tune() {
     else
         t "lmk: lmkd socket missing, kernel minfree only"
     fi
+}
+
+# WeRead tmpfs xlog zero-eMMC-write: mount a tiny 8m tmpfs on files/xlog so WeRead's
+# continuous xlog writes stay in RAM and never stall slow Kindle eMMC.
+weread_xlog_tmpfs() {
+    _wx_host="$SYS/data/data/com.tencent.weread.eink"
+    [ -d "$_wx_host" ] && [ ! -L "$_wx_host" ] || return 0
+    _wx_ug=$(stat -c '%u:%g' "$_wx_host" 2>/dev/null)
+    _wx_u=${_wx_ug%%:*}
+    _wx_g=${_wx_ug#*:}
+    case "$_wx_u:$_wx_g" in
+        [0-9]*:[0-9]*)
+            case "$_wx_u$_wx_g" in *[!0-9]*) return 0 ;; esac ;;
+        *) return 0 ;;
+    esac
+    [ -L "$_wx_host/files" ] && return 0
+    if [ ! -d "$_wx_host/files" ]; then
+        mkdir -p "$_wx_host/files" 2>/dev/null || return 0
+        chown "$_wx_u:$_wx_g" "$_wx_host/files" 2>/dev/null || true
+        chmod 0700 "$_wx_host/files" 2>/dev/null || true
+    fi
+    [ -L "$_wx_host/files/xlog" ] && return 0
+    _wx_xlog="$_wx_host/files/xlog"
+    if [ ! -d "$_wx_xlog" ]; then
+        mkdir -p "$_wx_xlog" 2>/dev/null || return 0
+        chown "$_wx_u:$_wx_g" "$_wx_xlog" 2>/dev/null || true
+        chmod 0700 "$_wx_xlog" 2>/dev/null || true
+    fi
+    _wx_mp=/data/data/com.tencent.weread.eink/files/xlog
+    _wx_p=$(cat "$W/pid" 2>/dev/null)
+    if [ -n "$_wx_p" ] && kill -0 "$_wx_p" 2>/dev/null && [ -e "/proc/$_wx_p/ns/mnt" ] &&
+       [ "$(readlink /proc/1/ns/mnt 2>/dev/null)" != "$(readlink /proc/$_wx_p/ns/mnt 2>/dev/null)" ]; then
+        if [ -r "/proc/$_wx_p/mounts" ] && grep -q " $_wx_mp tmpfs " "/proc/$_wx_p/mounts" 2>/dev/null; then
+            return 0
+        fi
+        if command -v nsenter >/dev/null 2>&1 &&
+           nsenter -t "$_wx_p" -m -r -w -- /system/bin/mount -t tmpfs -o "size=8m,mode=0700,uid=$_wx_u,gid=$_wx_g" tmpfs "$_wx_mp" >/dev/null 2>&1; then
+            t "[weread-xlog] mounted 8m tmpfs on $_wx_mp (nsenter, uid=$_wx_u,gid=$_wx_g)"
+            return 0
+        fi
+        if adb_sh "mount -t tmpfs -o size=8m,mode=0700,uid=$_wx_u,gid=$_wx_g tmpfs $_wx_mp" >/dev/null 2>&1; then
+            t "[weread-xlog] mounted 8m tmpfs on $_wx_mp (adb_sh, uid=$_wx_u,gid=$_wx_g)"
+            return 0
+        fi
+        t "[weread-xlog] container-ns tmpfs mount failed on $_wx_mp, falling back to host mount"
+    fi
+    if grep -q " $_wx_xlog " /proc/mounts 2>/dev/null; then
+        return 0
+    fi
+    if mount -t tmpfs -o "size=8m,mode=0700,uid=$_wx_u,gid=$_wx_g" tmpfs "$_wx_xlog" >/dev/null 2>&1; then
+        t "[weread-xlog] mounted 8m tmpfs on $_wx_xlog (uid=$_wx_u,gid=$_wx_g)"
+    else
+        t "[weread-xlog] tmpfs mount skipped/failed on $_wx_xlog"
+    fi
+    return 0
 }

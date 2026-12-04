@@ -154,6 +154,10 @@ if [ "$(cat $W/mode 2>/dev/null)" = chroot ] || hostns; then
     done
     rm -f $W/mode
 fi
+# Unmount any WeRead/app tmpfs xlog mounts before unmounting $R/$SYS so umount never hits EBUSY
+awk '$3 == "tmpfs" && $2 ~ /\/files\/xlog$/ { print length($2), $2 }' /proc/mounts | sort -rn | while read -r _ m; do
+    umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
+done
 # 容器里的挂载随命名空间消失；外面只有 $R 自己的只读绑定
 # Drop host-ns binds under $R/$SYS (binder_repair) before storage_umount
 awk -v d="$SYS" 'index($2, d "/") == 1 {print length($2), $2}' /proc/mounts | sort -rn | while read _ m; do

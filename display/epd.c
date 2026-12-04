@@ -606,7 +606,7 @@ static int imx_swipe_draw(const uint8_t *gray_src, int x, int y, int w, int h, F
     sc.is_animated = false;
     sc.no_refresh = false;
     c->is_flashing = false;
-    c->is_animated = false;
+    c->is_animated = true;
 
     fprintf(stderr, "epd: imx-swipe mode=%d dir=%d strips=%d\n", anim_mode, dir, n);
 
@@ -1309,7 +1309,7 @@ static int img_box(const uint8_t *buf, int w, int h, int *bx0, int *by0, int *bx
 static unsigned long n_text_nodither = 0;
 static void text_no_dither(FBInkConfig *c, const uint8_t *buf, int w, int h)
 {
-    if (c->dithering_mode == HWD_PASSTHROUGH || g_color) return;
+    if (c->dithering_mode == HWD_PASSTHROUGH) return;
     int a, b, d, e;
     if (w >= 64 && h >= 64 && img_box(buf, w, h, &a, &b, &d, &e) > 0) return;
     c->dithering_mode = HWD_PASSTHROUGH;
@@ -1648,10 +1648,11 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     else if ((g_burst || g_scroll) && mode == M_AUTO && ui_mode != 2) aw = WFM_DU;   /* burst / touch scroll: DU now, 16-gray pass later */
     else if (img_gray_pct > 0 && mode == M_AUTO && ui_mode == 0 && aw == WFM_DU && w >= 48 && h >= 48 && !g_cleaning &&
              gray_share(buf, w, h) >= img_gray_pct) aw = WFM_GL16;         /* a picture: 16 grays instead of a 1-bit dot pattern */
+    if (color_active() && aw == WFM_DU && mode == M_AUTO && !g_scroll && ui_mode != 2) aw = WFM_GLRC16;
     set_wfm(&c, mode, aw);
     /* Compute img_box() once and reuse for both text_no_dither and qp_note */
     int ib_done = 0, ib_nt = 0, ib_x0 = 0, ib_y0 = 0, ib_x1 = 0, ib_y1 = 0;
-    if (c.dithering_mode != HWD_PASSTHROUGH && !g_color) {
+    if (c.dithering_mode != HWD_PASSTHROUGH) {
         if (w >= QP_TILE * 2 && h >= QP_TILE * 2) {
             ib_nt = img_box(buf, w, h, &ib_x0, &ib_y0, &ib_x1, &ib_y1);
             ib_done = 1;
@@ -2073,7 +2074,14 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     }
     long long t_now = now_ms();
     int is_big = flip_total * 100 >= (long)W * H * page_pct;
-    int burst_now = !g_scroll && burst_du_ms > 0 && mode == M_AUTO && is_big && t_now - last_big_ms < flip_gap_ms;
+    static int big_streak = 0;
+    if (is_big && mode == M_AUTO && !g_scroll) {
+        if (t_now - last_big_ms < flip_gap_ms) big_streak++;
+        else big_streak = 0;
+    } else if (mode == M_FULL || g_scroll) {
+        big_streak = 0;
+    }
+    int burst_now = !g_scroll && burst_du_ms > 0 && mode == M_AUTO && is_big && t_now - last_big_ms < flip_gap_ms && big_streak >= 2;
     if ((pace || ((g_scroll || burst_now) && waiter_on)) && may_pace && mode != M_FULL) {
         long ov = 0;
         for (int i = 0; i < nc; i++) ov += busy_overlap(cx0[i], cy0[i], cx1[i], cy1[i], t_now);
@@ -2136,7 +2144,8 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         anim_bbox_area = (long)(abx1 - abx0) * (aby1 - aby0);
     }
     if ((g_is_mtk || anim_mode > 0) && mode != M_FULL && !g_scroll &&
-        ((g_is_mtk && anim_next) || (anim_mode &&
+        ((g_is_mtk && anim_next) || (anim_mode && flip_count_on && t_now >= noflip_until &&
+                       page_like(vbx0, vby0, vbx1, vby1, vrows) &&
                        (flip_total > (long)W * H * anim_min_pct / 100 ||
                         (anim_bbox_area > (long)W * H * anim_min_pct / 100 &&
                          flip_total * 100 >= (long)W * H * 15))))) {
@@ -2174,13 +2183,13 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
             if (cy1[i] > cy1[0]) cy1[0] = cy1[i];
         }
         nc = 1;
-        if ((ui_mode == 1 || ui_mode == 3) && !g_burst && !g_scroll) mode = M_REAGL;
+        if ((ui_mode == 0 || ui_mode == 1 || ui_mode == 3) && !g_burst && !g_scroll) mode = M_REAGL;
         if (g_tlog)
             fprintf(stderr, "[%lld] epd: %s: %d strips -> one %dx%d refresh%s\n", now_ms(),
                     (g_scroll || g_burst) ? "scroll merge" : "page turn",
                     n0, cx1[0] - cx0[0], cy1[0] - cy0[0],
                     mode == M_REAGL ? " (REAGL)" : "");
-    } else if (mode == M_AUTO && !g_burst && !g_scroll && (ui_mode == 1 || ui_mode == 3) && nc == 1 && flip_total * 100 >= (long)W * H * page_pct) {
+    } else if (mode == M_AUTO && !g_burst && !g_scroll && (ui_mode == 0 || ui_mode == 1 || ui_mode == 3) && nc == 1 && flip_total * 100 >= (long)W * H * page_pct) {
         mode = M_REAGL;     /* one region already: still a page turn, same non-flashing waveform */
     }
     if (g_burst) {
@@ -2370,13 +2379,37 @@ static void bg_draw(void)
         }
     FBInkConfig c = cfg;
     c.dithering_mode = HWD_PASSTHROUGH;     /* already 1-bit */
-    c.ignore_alpha = true;
+    c.ignore_alpha = !g_color_bpp32;
     c.no_refresh = false;
     set_wfm(&c, M_DU, WFM_DU);
     long long t0 = now_ms();
-    if (g_cfa || g_rawmtk) c.no_refresh = true;
-    int rc = fbink_print_raw_data(fbfd, buf, w, h, (size_t)w * h, (short)x0, (short)y0, &c);
-    if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x0, y0, w, h, &c);
+    int rc;
+    if (g_color_bpp32) {
+        size_t npix = (size_t)w * h;
+        uint32_t *bg32 = malloc(npix * 4);
+        c.no_refresh = true;
+        if (bg32) {
+            for (size_t i = 0; i < npix; i++) {
+                uint32_t v = buf[i];
+                bg32[i] = v | (v << 8) | (v << 16) | 0xFF000000u;
+            }
+            rc = fbink_print_raw_data(fbfd, (const uint8_t *)bg32, w, h, npix * 4, (short)x0, (short)y0, &c);
+            free(bg32);
+        } else {
+            c.ignore_alpha = true;
+            rc = fbink_print_raw_data(fbfd, buf, w, h, npix, (short)x0, (short)y0, &c);
+        }
+        if (rc >= 0) {
+            int saved_cfa = g_cfa;
+            g_cfa = 1;
+            rc = refresh_cfa(x0, y0, w, h, &c);
+            g_cfa = saved_cfa;
+        }
+    } else {
+        if (g_cfa || g_rawmtk) c.no_refresh = true;
+        rc = fbink_print_raw_data(fbfd, buf, w, h, (size_t)w * h, (short)x0, (short)y0, &c);
+        if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x0, y0, w, h, &c);
+    }
     free(buf);
     fprintf(stderr, "[%lld] epd: badge %dx%d+%d+%d -> %d (%lld ms)\n", t0, w, h, x0, y0, rc, now_ms() - t0);
     if (rc < 0) return;

@@ -100,8 +100,15 @@ appprof_fg() {
     fi
     ap_old=$(cat $SYS/settings.app 2>/dev/null)
     if [ "$ap_new" = "$ap_old" ]; then
-        # 参数没变也算换了窗口：KFB_NEWWIN=1 时照样让新应用的第一屏闪刷一次；桌面 / 应用之间切换时数页开关（FLIPCOUNT）照样要换
-        ap_msg=; [ "$ap_pkg" = home ] && ap_msg="FLIPCOUNT 0" || ap_msg="FLIPCOUNT 1"
+        # 参数没变也算换了窗口：KFB_NEWWIN=1 时照样让新应用的第一屏闪刷一次；桌面 / 应用之间切换时数页开关（FLIPCOUNT）和翻页动画（ANIM）照样要换
+        if [ "$ap_pkg" = home ]; then
+            ap_msg="FLIPCOUNT 0
+ANIM 0"
+        else
+            settings_load 2>/dev/null || true
+            ap_msg="FLIPCOUNT 1
+ANIM ${KFB_ANIM_MODE:-0} ${KFB_ANIM_DIR:-0} ${KFB_ANIM_STEPS:-3} ${KFB_ANIM_MIN:-50}"
+        fi
         if grep -qx 'KFB_NEWWIN=1' $SYS/settings.app 2>/dev/null || { ! grep -q '^KFB_NEWWIN=' $SYS/settings.app 2>/dev/null && grep -qx 'KFB_NEWWIN=1' $SYS/settings.conf 2>/dev/null; }; then
             ap_msg="$ap_msg
 NEWWIN"
@@ -125,7 +132,7 @@ NEWWIN 0"
 appprof_send() {
     settings_load 2>/dev/null || true
     [ -p $X/epd.fifo ] && alive $W/epd.pid || return 0
-    ap_msg=$({ echo "ANIM $KFB_ANIM_MODE $KFB_ANIM_DIR $KFB_ANIM_STEPS $KFB_ANIM_MIN"
+    ap_msg=$({ if [ "$ap_pkg" = home ]; then echo "ANIM 0"; else echo "ANIM $KFB_ANIM_MODE $KFB_ANIM_DIR $KFB_ANIM_STEPS $KFB_ANIM_MIN"; fi
       echo "SET $KFB_CONTRAST $KFB_DITHER $KFB_FLASH $KFB_INVERT $KFB_MODE $KFB_SETTLE ${KFB_LIGHTF:-0} ${KFB_DARKEN:-0}"
       echo "COLOR ${KFB_COLOR:-1}"
       echo "HOLD ${KFB_HOLD:-70}"

@@ -165,7 +165,11 @@ sleep_apply() {
         type lock_request >/dev/null 2>&1 && lock_request
         usleep 300000
         # 先画屏保再冻结（对齐 legacy）：显示桥已被 ctl/sleep 挡住，0.3s 让在途帧落完，避免 android_freeze 耗时导致按电源键假死数秒
-        screensaver_show; sv=1
+        # 透明息屏（saver_trans_on）延后到冻结后只画一次，避免 pre/post 两次调用 screensaver_show 导致双闪和轮换跳过一张
+        sv=0
+        if ! saver_trans_on; then
+            screensaver_show; sv=1
+        fi
         rm -f $W/idlefz
         dl_busy=0
         if [ -f $W/dl.active ]; then
@@ -193,8 +197,8 @@ sleep_apply() {
             fi
         fi
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
-        if [ "${sv:-0}" != 1 ] || { saver_trans_on && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; }; then
-            screensaver_show
+        if [ "${sv:-0}" != 1 ] && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; then
+            screensaver_show; sv=1
         fi
         ( sync ) </dev/null >/dev/null 2>&1 3>&- &
         date +%s > $W/saver.t0      # 墙上时间（深度休眠 /proc/uptime 停走；saver_exit_check 做范围保护防无 RTC/NTP 跳变误杀）

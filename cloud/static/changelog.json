@@ -1,6 +1,21 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.11",
+    "k49_version": "2.10.7",
+    "legacy_version": "0.9.11",
+    "title": "VeraDroid 2.0.11（PW6 2.0.11 / 其他机型 2.10.7 / 老机型 0.9.11）：Mini 性能回流（微信读书 xlog 内存盘、分层虚拟运存、I/O 预读调度优化）与 6 项显示/息屏/USB 修复",
+    "items": [
+      "回流 VeraDroid Mini 实测提速栈：微信读书 files/xlog 挂载 8 MB tmpfs 内存盘（零 eMMC 日志写卡顿，停机干净卸载）、512 MB/≤350 MB 机型启用分层虚拟运存（zram0 prio=100 + vdswap.img 128/192 MB prio=10）、eMMC/loop 块设备切换 noop/none 调度器并提升预读至 256 KB、前台微信读书 oom_score_adj=-500 保护且自动瘦身跳过前台运行进程。",
+      "修复全局翻页动画在桌面误触发与残影（TODO-22）：桌面切入发送 ANIM 0，显示桥自动滑动动画受 FLIPCOUNT、noflip_until 与 page_like 共同约束，i.MX 分条动画保留 is_animated 标记以触发残影清理。",
+      "修复 Kindle Colorsoft 彩屏黑闪与花屏/隔行错乱（TODO-28）：32bpp CFA 彩色模式下常规刷新改用 WFM_GLRC16 避免 DU+CFA 错乱、纯文字刷新不再强制 HWD_ORDERED 抖动、角标绘制改走 32bpp 不透明灰阶 + SKIP_CFA。",
+      "修复默认均衡模式翻页变糊（TODO-05）：均衡模式整页翻页自动提升至无闪 REAGL 16 级灰阶，并收紧连续大帧 burst 判定避免阅读器两帧翻页（正文+页脚）误降级为 1-bit DU。",
+      "修复透明息屏双闪与壁纸跳过（TODO-24）：透明息屏延后至冻结后仅执行一次 screensaver_show，消除锁屏双闪。",
+      "修复 KO1 磁吸保护套充电误弹 USB 传输提示（TODO-29）：插线 600ms 稳定后检测纯充电器（USB_DCP/Mains/AC）或 UDC not attached/suspended 时自动静默。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.10",
     "k49_version": "2.10.6",
     "legacy_version": "0.9.10",

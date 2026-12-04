@@ -121,6 +121,20 @@ appslim_apply() {
     fi
     as_p=$1; as_why=${2:-}
     appslim_valid_pkg "$as_p" || return 0
+    # 自动瘦身跳过正在前台运行的应用进程（不打断阅读；用户显式 appset / cmd / restore 除外）
+    case "$as_why" in
+        appset|cmd|restore) ;;
+        *)
+            if [ "$as_p" = "$(cat $W/appprof.pkg 2>/dev/null)" ]; then
+                for _as_pid in $(pidof "$as_p" 2>/dev/null); do
+                    _as_adj=$(cat "/proc/$_as_pid/oom_score_adj" 2>/dev/null)
+                    if [ -n "$_as_adj" ] && [ "$_as_adj" -le 100 ] 2>/dev/null; then
+                        t "appslim: $as_p skipped (running in foreground)"
+                        return 0
+                    fi
+                done
+            fi ;;
+    esac
     mkdir -p "$APPSLIM_DIR" 2>/dev/null
     as_l="$APPSLIM_DIR/$as_p.list"
     # Android 没在跑（停止途中 / 冻结前）：什么都不做，记录原样留着（不能当成“恢复失败”丢掉）

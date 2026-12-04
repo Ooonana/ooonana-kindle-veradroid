@@ -443,6 +443,7 @@ watchdog() {
             [ -f $W/booted ] && type bgnice_tick >/dev/null 2>&1 && bgnice_tick     # 后台应用降优先级（bgnice.sh）
             [ -f $W/booted ] && type compile_watch >/dev/null 2>&1 && compile_watch
             [ -f $W/booted ] && type appslim_tick >/dev/null 2>&1 && appslim_tick
+            [ -f $W/booted ] && type weread_fg_protect >/dev/null 2>&1 && weread_fg_protect
         fi
         type bat_log >/dev/null 2>&1 && bat_log
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then BAT_POKE_T=0; else bat_poke_tick; fi

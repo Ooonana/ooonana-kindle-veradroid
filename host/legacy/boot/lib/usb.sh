@@ -26,6 +26,27 @@ usb_online() {
     [ -n "$uo_any" ] && return 1
     return 0
 }
+# 仅接了充电器（非电脑 USB 数据线）：power_supply 报 USB_DCP/Mains/AC 且无 USB/USB_SDP/USB_CDP 在线，
+# 或 UDC 状态为 not attached / suspended（如 KO1 磁吸保护套充电时不会枚举 USB 主机，避免误弹“切换到 USB 传输”）。
+usb_is_charger_only() {
+    _uc_chg=0; _uc_data=0
+    for _uc_d in ${VD_TEST_PSY:-/sys/class/power_supply}/*; do
+        [ -f "$_uc_d/online" ] || continue
+        [ "$(cat "$_uc_d/online" 2>/dev/null)" = 1 ] || continue
+        case "$(cat "$_uc_d/type" 2>/dev/null)" in
+            USB_DCP|Mains|AC) _uc_chg=1 ;;
+            USB|USB_SDP|USB_CDP) _uc_data=1 ;;
+        esac
+    done
+    [ "$_uc_chg" = 1 ] && [ "$_uc_data" = 0 ] && return 0
+    for _uc_s in ${VD_TEST_UDC:-/sys/class/udc}/*/state; do
+        [ -r "$_uc_s" ] || continue
+        case "$(cat "$_uc_s" 2>/dev/null)" in
+            'not attached'|suspended) return 0 ;;
+        esac
+    done
+    return 1
+}
 usb_android_front() { [ ! -f $W/frozen ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/idlefz ] && [ -f $W/booted ]; }
 # 让桌面问（HostService 看 ctl/usb.ask）。空闲冻结着就等它醒（最多 10 分钟），中途拔了线就不问了。
 usb_ask_cancel() {
@@ -48,6 +69,12 @@ usb_ask() {
     # 等过（屏保 / 空闲冻结）才看线还在不在：刚插上的那一刻充电芯片可能还没报 online（事件是 USB 控制器先发的），
     # 那时候查会误判成“已拔掉”。拔线本身另有 usbPlugOut（usb_gone 收起提示）。
     if [ $ua_i -gt 0 ] && ! usb_online; then t "usb: plugged in and out again before Android was in front: not asking"; [ "$(cat $W/usb.ask.pid 2>/dev/null)" = "$_up" ] && rm -f $W/usb.ask.pid; return 0; fi
+    usleep 600000 2>/dev/null || sleep 1
+    if usb_is_charger_only; then
+        t "usb: charger-only or UDC not attached/suspended, suppressing USB transfer prompt"
+        [ "$(cat $W/usb.ask.pid 2>/dev/null)" = "$_up" ] && rm -f $W/usb.ask.pid
+        return 0
+    fi
     mkdir -p $X/ctl 2>/dev/null
     echo "plug $(date +%s)" > "$X/ctl/usb.ask.tmp.$_up" 2>/dev/null && chmod 644 "$X/ctl/usb.ask.tmp.$_up" && mv -f "$X/ctl/usb.ask.tmp.$_up" $X/ctl/usb.ask
     [ "$(cat $W/usb.ask.pid 2>/dev/null)" = "$_up" ] && rm -f $W/usb.ask.pid

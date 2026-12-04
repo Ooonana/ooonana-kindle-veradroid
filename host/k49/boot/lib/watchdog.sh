@@ -430,6 +430,7 @@ watchdog() {
             helpers_supervise
             # 桌面 / 输入法不换出、后台应用定时停止（memkeep.sh）
             type mem_keep_tick >/dev/null 2>&1 && { mem_keep_tick; bg_stop_tick; wifi_idle_tick; }
+            type weread_fg_protect >/dev/null 2>&1 && weread_fg_protect
             # 清单里的应用装了 / 更新了（应用自己更新也算）：按新版本的清单再做一遍瘦身（appslim.sh）
             type appslim_tick >/dev/null 2>&1 && appslim_tick
             # system_server 重启（Watchdog 杀掉后软重启）以后 ActivityManager 会把 lmkd 的门槛写回原厂的大屏手机档，

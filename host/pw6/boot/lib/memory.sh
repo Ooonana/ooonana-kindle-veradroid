@@ -358,27 +358,76 @@ cpu_gov_restore() {
 # 到界面可见 8.5–9.2 s -> 5.9–6.3 s；Android 开机 15.8 s -> 12.9 s。128 和 256/512/1024 没有差别，取最小的。
 # 只调大、不调小；原值记在内存盘里，stop 时恢复。
 readahead_on() {
-    [ "${READAHEAD_KB:-128}" -gt 0 ] 2>/dev/null || return 0
+    [ "${READAHEAD_KB:-256}" -gt 0 ] 2>/dev/null || return 0
     : > $W/readahead.saved
-    for b in /sys/block/mmcblk0 /sys/block/loop[0-9]*; do
+    : > $W/iosched.saved
+    for b in /sys/block/mmcblk[0-9] /sys/block/loop[0-9]*; do
+        [ -d "$b" ] || continue
+        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue ;; esac
         f=$b/queue/read_ahead_kb
-        [ -w "$f" ] || continue
-        ra=${READAHEAD_KB:-128}
-        case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue; ra=${LOOP_READAHEAD_KB:-64} ;; esac
-        old=$(cat "$f" 2>/dev/null); [ -n "$old" ] || continue
-        case "$b" in
-            */loop*) [ "$old" = "$ra" ] && continue ;;
-            *) [ "$old" -lt "$ra" ] 2>/dev/null || continue ;;
-        esac
-        echo "$b $old" >> $W/readahead.saved
-        echo "$ra" > "$f" 2>/dev/null
+        if [ -w "$f" ]; then
+            ra=${READAHEAD_KB:-256}
+            case "$b" in */loop*) ra=${LOOP_READAHEAD_KB:-256} ;; esac
+            old=$(cat "$f" 2>/dev/null)
+            if [ -n "$old" ]; then
+                case "$b" in
+                    */loop*)
+                        if [ "$old" != "$ra" ]; then
+                            echo "$b $old" >> $W/readahead.saved
+                            echo "$ra" > "$f" 2>/dev/null || true
+                        fi ;;
+                    *)
+                        if [ "$old" -lt "$ra" ] 2>/dev/null; then
+                            echo "$b $old" >> $W/readahead.saved
+                            echo "$ra" > "$f" 2>/dev/null || true
+                        fi ;;
+                esac
+            fi
+        fi
+        sf=$b/queue/scheduler
+        if [ -w "$sf" ]; then
+            sraw=$(cat "$sf" 2>/dev/null)
+            scur=$(printf '%s' "$sraw" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+            for swant in noop none; do
+                case " $sraw " in
+                    *" $swant "*|*" [$swant] "*)
+                        if [ -n "$scur" ] && [ "$scur" != "$swant" ]; then
+                            if echo "$swant" > "$sf" 2>/dev/null; then
+                                echo "$b $scur" >> $W/iosched.saved
+                            fi
+                        fi
+                        break ;;
+                esac
+            done
+        fi
     done
     return 0
 }
 readahead_restore() {
-    [ -f $W/readahead.saved ] || return 0
-    while read b old; do [ -w "$b/queue/read_ahead_kb" ] && echo "$old" > "$b/queue/read_ahead_kb" 2>/dev/null; done < $W/readahead.saved
-    rm -f $W/readahead.saved
+    if [ -f $W/readahead.saved ]; then
+        while read b old; do [ -w "$b/queue/read_ahead_kb" ] && echo "$old" > "$b/queue/read_ahead_kb" 2>/dev/null; done < $W/readahead.saved
+        rm -f $W/readahead.saved
+    fi
+    if [ -f $W/iosched.saved ]; then
+        while read b old; do [ -w "$b/queue/scheduler" ] && echo "$old" > "$b/queue/scheduler" 2>/dev/null; done < $W/iosched.saved
+        rm -f $W/iosched.saved
+    fi
+    return 0
+}
+
+# 保护前台运行中的微信读书（com.tencent.weread.eink）：非阻塞写入 oom_score_adj=-500，降低 512MB 机型被杀风险
+weread_fg_protect() {
+    _wfp_pids=$(pidof com.tencent.weread.eink 2>/dev/null)
+    [ -n "$_wfp_pids" ] || return 0
+    for _wfp_id in $_wfp_pids; do
+        case "$_wfp_id" in ''|*[!0-9]*) continue ;; esac
+        [ -w "/proc/$_wfp_id/oom_score_adj" ] || continue
+        _wfp_cur=; read -r _wfp_cur < "/proc/$_wfp_id/oom_score_adj" 2>/dev/null || continue
+        case "$_wfp_cur" in ''|-500|*[!0-9-]*) continue ;; esac
+        if [ "$_wfp_cur" -le 100 ] 2>/dev/null; then
+            echo -500 > "/proc/$_wfp_id/oom_score_adj" 2>/dev/null || true
+        fi
+    done
     return 0
 }
 

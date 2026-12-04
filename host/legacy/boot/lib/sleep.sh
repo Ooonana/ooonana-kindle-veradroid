@@ -196,8 +196,12 @@ sleep_apply() { # saver | active
         # 在真机上要把 vfat 上镜像文件的脏页写完（刚装完应用 / 在编译 / 在换页时可以是几十秒），逐个进程发 SIGSTOP 也要
         # 扫一遍 /proc，这段时间屏幕一直停在原来的画面上。显示桥已经被 ctl/sleep 挡住（上面等的 0.3 秒让在途的那一帧
         # 落完），Android 的帧盖不到屏保上。
-        screensaver_show; sv=1
-        t "screensaver: drawn $(awk -v a=$sw0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.1f", b-a}') s after powerd went to screenSaver"
+        # 透明息屏（saver_trans_on）延后到冻结后只画一次，避免 pre/post 两次调用 screensaver_show 导致双闪和轮换跳过一张
+        sv=0
+        if ! saver_trans_on; then
+            screensaver_show; sv=1
+            t "screensaver: drawn $(awk -v a=$sw0 -v b=$(cut -d' ' -f1 /proc/uptime) 'BEGIN{printf "%.1f", b-a}') s after powerd went to screenSaver"
+        fi
         rm -f $W/idlefz
         dl_busy=0
         if [ -f $W/dl.active ]; then
@@ -234,8 +238,8 @@ sleep_apply() { # saver | active
             fi
         fi
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
-        if [ "${sv:-0}" != 1 ] || { saver_trans_on && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; }; then
-            screensaver_show
+        if [ "${sv:-0}" != 1 ] && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; then
+            screensaver_show; sv=1
         fi
         ( sync ) </dev/null >/dev/null 2>&1 3>&- &
         date +%s > $W/saver.t0      # 墙上时间（深度休眠 /proc/uptime 停走；saver_exit_check 做范围保护防无 RTC/NTP 跳变误杀）
