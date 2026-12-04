@@ -18,9 +18,42 @@ status_write() {
     p=com.lab126.powerd
     bat=$(lipc-get-prop $p battLevel 2>/dev/null)
     chg=$(lipc-get-prop $p isCharging 2>/dev/null)
-    fl=$(lipc-get-prop $p flIntensity 2>/dev/null)
-    flmax=$(lipc-get-prop $p flMaxIntensity 2>/dev/null)
-    warm=$(lipc-get-prop $p currentAmberLevel 2>/dev/null)
+    fl=$(vd_timeout 5 lipc-get-prop $p flIntensity 2>/dev/null)
+    flmax=$(vd_timeout 5 lipc-get-prop $p flMaxIntensity 2>/dev/null)
+    warm=$(vd_timeout 5 lipc-get-prop $p currentAmberLevel 2>/dev/null)
+    _has_fl=0
+    if [ -n "$fl" ]; then
+        _has_fl=1
+    elif [ -r /sys/class/backlight/fp9967-bl0/brightness ]; then
+        _has_fl=1
+        _fb=$(cat /sys/class/backlight/fp9967-bl0/brightness 2>/dev/null)
+        _fm=$(cat /sys/class/backlight/fp9967-bl0/max_brightness 2>/dev/null)
+        case "$_fb:$_fm" in [0-9]*:[1-9]*) fl=$(( (_fb * ${flmax:-24} + _fm / 2) / _fm )) ;; esac
+    else
+        case "$(cat "$SYS/model" 2>/dev/null)" in
+        ks3) ;;
+        *)
+            for _bld in /sys/class/backlight/*; do
+                [ -r "$_bld/brightness" ] || continue
+                _fb=$(cat "$_bld/brightness" 2>/dev/null)
+                case "$_fb" in [0-9]*)
+                    _has_fl=1
+                    _fm=$(cat "$_bld/max_brightness" 2>/dev/null)
+                    case "$_fm" in [1-9]*) fl=$(( (_fb * ${flmax:-24} + _fm / 2) / _fm )) ;; esac
+                    break ;;
+                esac
+            done ;;
+        esac
+    fi
+    _has_warm=0
+    if [ -n "$warm" ]; then
+        _has_warm=1
+    elif [ -r /sys/class/backlight/fp9967-bl1/brightness ]; then
+        _has_warm=1
+        _wb=$(cat /sys/class/backlight/fp9967-bl1/brightness 2>/dev/null)
+        _wm=$(cat /sys/class/backlight/fp9967-bl1/max_brightness 2>/dev/null)
+        case "$_wb:$_wm" in [0-9]*:[1-9]*) warm=$(( (_wb * 24 + _wm / 2) / _wm )) ;; esac
+    fi
     wifi=$(wifi_state)
     slp=$(lipc-get-prop $p screenSaverTimeout 2>/dev/null)
     lan=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
@@ -45,9 +78,9 @@ status_write() {
         case "$(cat $VD/autoupdate 2>/dev/null)" in 0) echo "autoupdate=0" ;; notify) echo "autoupdate=notify" ;; *) echo "autoupdate=1" ;; esac
         echo "update_available=$(sed -n 's/^version=//p' $VD/update.available 2>/dev/null | head -1 | tr -cd '0-9.')"
         echo "memtotal_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)"; echo "memavail_mb=$(awk '/^MemAvailable:/{print int($2/1024)}' /proc/meminfo)"
-        [ -n "$warm" ] && echo "haswarmth=1" || echo "haswarmth=0"
+        echo "haswarmth=$_has_warm"
         [ -n "$slp" ] && echo "hassleeptime=1" || echo "hassleeptime=0"
-        [ -n "$fl" ] && echo "haslight=1" || echo "haslight=0"
+        echo "haslight=$_has_fl"
         if [ "$(cat "$SYS/model" 2>/dev/null)" = cs ] || [ "$(cat "$SYS/model" 2>/dev/null)" = ksc ] || [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then echo "hascolor=1"; else echo "hascolor=0"; fi
         # 自动亮度：powerd 有 flAuto，而且机器上真有光线传感器才显示这个开关。
         # 传感器的判断：iio 设备里有 in_illuminance*，或者输入设备 / sensors 类里有名字带 als / lux / light 的。

@@ -27,23 +27,74 @@ status_patch() {
     sed "s/^$1=.*/$1=$2/" "$X/ctl/status" > "$X/ctl/status.tmp.$_sp" 2>/dev/null && mv -f "$X/ctl/status.tmp.$_sp" "$X/ctl/status"
 }
 # audit r108 #5: cmd_listen is one thread; a lipc call that hangs (powerd busy right after wake / long power press) used to stop every command for good, so each call is bounded (vd_timeout 5).
+# KS3 / KSC 双通道背光 sysfs 兜底：powerd lipc 不可用或回读不匹配时直接写 fp9967-bl*
+fl_fp9967_write() { # $1 = 档位(0..max), $2 = 最大档位(默认24), $3... = backlight 目录名
+    _fw_v=$1; _fw_top=${2:-24}; shift 2
+    [ "$_fw_top" -gt 0 ] 2>/dev/null || _fw_top=24
+    _fw_ok=0
+    for _fw_n in "$@"; do
+        _fw_d="/sys/class/backlight/$_fw_n"
+        [ -w "$_fw_d/brightness" ] || continue
+        _fw_m=$(cat "$_fw_d/max_brightness" 2>/dev/null)
+        case "$_fw_m" in ''|*[!0-9]*|0) _fw_m=255 ;; esac
+        if [ "$_fw_v" -le 0 ] 2>/dev/null; then
+            _fw_s=0
+        elif [ "$_fw_v" -ge "$_fw_top" ] 2>/dev/null; then
+            _fw_s=$_fw_m
+        else
+            _fw_s=$(( (_fw_v * _fw_m + _fw_top / 2) / _fw_top ))
+        fi
+        echo "$_fw_s" > "$_fw_d/brightness" 2>/dev/null && _fw_ok=1
+    done
+    [ "$_fw_ok" = 1 ]
+}
 light_set() {
-    ls_p=com.lab126.powerd; ls_a=
+    ls_p=com.lab126.powerd; ls_a=; ls_ok=1
     if [ -z "${W:-}" -o ! -f "$W/fl.auto_off" ] && [ "$(vd_timeout 5 lipc-get-prop $ls_p flAuto 2>/dev/null)" = 1 ]; then
         vd_timeout 5 lipc-set-prop -i $ls_p flAuto 0 2>/dev/null && ls_a=1 && t "light: auto brightness was on (powerd flAuto=1), turned it off for the manual level $1"
     fi
     [ -n "${W:-}" ] && touch "$W/fl.auto_off" 2>/dev/null || true
     if ! vd_timeout 5 lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1; then
         usleep 80000
-        vd_timeout 5 lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1 || t "light $1: lipc-set-prop flIntensity failed"
+        vd_timeout 5 lipc-set-prop -i $ls_p flIntensity "$1" >/dev/null 2>&1 || { ls_ok=0; t "light $1: lipc-set-prop flIntensity failed"; }
     fi
     ls_got=$(vd_timeout 5 lipc-get-prop $ls_p flIntensity 2>/dev/null)
-    if [ -n "$ls_got" ] && [ "$ls_got" != "$1" ]; then
-        ls_raw=$(vd_timeout 5 lipc-get-prop $ls_p flRawIntensity 2>/dev/null)
-        t "light $1: powerd reads back '$ls_got' (raw ${ls_raw:-?})"
+    if [ "$ls_ok" = 0 ] || [ -z "$ls_got" ] || [ "$ls_got" != "$1" ]; then
+        if [ -n "$ls_got" ] && [ "$ls_got" != "$1" ]; then
+            ls_raw=$(vd_timeout 5 lipc-get-prop $ls_p flRawIntensity 2>/dev/null)
+            t "light $1: powerd reads back '$ls_got' (raw ${ls_raw:-?})"
+        fi
+        case "${MODEL_ID:-$(cat "$SYS/model" 2>/dev/null)}" in
+        ks3|ksc)
+            ls_max=$(vd_timeout 5 lipc-get-prop $ls_p flMaxIntensity 2>/dev/null)
+            case "$ls_max" in ''|*[!0-9]*|0) ls_max=24 ;; esac
+            if fl_fp9967_write "$1" "$ls_max" fp9967-bl0 fp9967-bl3; then
+                ls_got=$1
+                t "light $1: applied via fp9967-bl0/bl3 sysfs fallback"
+            fi ;;
+        esac
     fi
     type status_patch >/dev/null 2>&1 && status_patch light "${ls_got:-$1}"
     [ -z "$ls_a" ] || status_write
+    return 0
+}
+warmth_set() {
+    ws_p=com.lab126.powerd; ws_ok=1
+    if ! vd_timeout 5 lipc-set-prop -i $ws_p currentAmberLevel "$1" >/dev/null 2>&1; then
+        usleep 80000
+        vd_timeout 5 lipc-set-prop -i $ws_p currentAmberLevel "$1" >/dev/null 2>&1 || { ws_ok=0; t "warmth $1: lipc-set-prop currentAmberLevel failed"; }
+    fi
+    ws_got=$(vd_timeout 5 lipc-get-prop $ws_p currentAmberLevel 2>/dev/null)
+    if [ "$ws_ok" = 0 ] || [ -z "$ws_got" ] || [ "$ws_got" != "$1" ]; then
+        case "${MODEL_ID:-$(cat "$SYS/model" 2>/dev/null)}" in
+        ks3|ksc)
+            if fl_fp9967_write "$1" 24 fp9967-bl1 fp9967-bl2; then
+                ws_got=$1
+                t "warmth $1: applied via fp9967-bl1/bl2 sysfs fallback"
+            fi ;;
+        esac
+    fi
+    type status_patch >/dev/null 2>&1 && status_patch warmth "${ws_got:-$1}"
     return 0
 }
 # 管理网页的请求（SSH、截屏、日志、占用、自动更新）：先校验来源再做，见 webadmin.sh
@@ -540,7 +591,7 @@ cmd_listen() {
             echo "KFB_INVERT=$n" > $X/ctl/settings.new; settings_apply ;;
         light)   numeric "$a" && light_set "$a" ;;
         lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; vd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
-        warmth)  numeric "$a" && { vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
+        warmth)  numeric "$a" && warmth_set "$a" ;;
         sleeptime) numeric "$a" && [ "$a" -ge 60 ] && vd_timeout 5 lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
         sleepnow) vd_timeout 5 lipc-set-prop -i com.lab126.powerd powerButton 1 >/dev/null 2>&1 || vd_timeout 5 powerd_test -p >/dev/null 2>&1 ;;
         # 命令 FIFO 是 666（Android 里任何应用都能写）：端口要限在 1024–65535，否则一个应用就能让 Kindle 的防火墙放行 22 等宿主自己的端口
@@ -711,7 +762,6 @@ cmd_listen() {
         wifilist)    ( wifi_list ) 3>&- & ;;
         wificonnect) ( wifi_connect "$a" ) 3>&- & ;;   # 参数在 wifi_connect 里校验（十六进制、没有控制字符）；新网络的密码另走管理请求 wifipsk
         wifiscan)    ( wifi_scan ) 3>&- & ;;
-        panel)   ( adb_sh_t 10 'am start -n com.veradroid.home/.PanelActivity' >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 3>&- & ;;
         dns)     case "$a" in ali) a=aliyun ;; dnspod) a=tencent ;; esac
                  case "$a" in
                      auto|aliyun|tencent|google)

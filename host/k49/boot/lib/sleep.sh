@@ -123,10 +123,13 @@ saver_draw() {
 # 锁屏超过 N 小时后自动退出 Android（SAVER_EXIT_H，默认 0 = 不退出）。不为此定时唤醒：只在醒来的那一刻看冻了多久
 # （进屏保时记下的墙上时间），够了就不解冻，直接停掉 Android、回到 Kindle 界面。正在装应用（没冻结）时不退。
 saver_exit_check() {
-    settings_load 2>/dev/null
-    h=${SAVER_EXIT_H:-0}
+    [ -f "$W/saver_frozen" ] || return 0
+    h=
+    [ -r "$X/settings" ] && h=$(sed -n 's/^SAVER_EXIT_H=\([0-9][0-9]*\)$/\1/p' "$X/settings" 2>/dev/null | tail -1)
+    [ -n "$h" ] || { [ -r "$SYS/settings.conf" ] && h=$(sed -n 's/^SAVER_EXIT_H=\([0-9][0-9]*\)$/\1/p' "$SYS/settings.conf" 2>/dev/null | tail -1); }
+    [ -n "$h" ] || h=${SAVER_EXIT_H:-0}
     case "$h" in ''|*[!0-9]*) return 0 ;; esac
-    [ "$h" -gt 0 ] && [ -f $W/saver_frozen ] || return 0
+    [ "$h" -gt 0 ] || return 0
     s0=$(cat $W/saver.t0 2>/dev/null); now=$(date +%s 2>/dev/null)
     case "$s0" in ''|*[!0-9]*) return 0 ;; esac
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
@@ -197,6 +200,7 @@ sleep_apply() {
         date +%s > $W/saver.t0      # 墙上时间（深度休眠 /proc/uptime 停走；saver_exit_check 做范围保护防无 RTC/NTP 跳变误杀）
         if [ -f $W/saver_frozen ]; then t "screensaver on, android frozen"; sleep_plog "saver on (frozen)"; else t "screensaver on, android left running"; sleep_plog "saver on (running)"; fi ;;
     active)
+        type cpu_gov_restore >/dev/null 2>&1 && cpu_gov_restore 2>/dev/null || true
         echo active > $W/sleep.cur
         if [ "$cur" != saver ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/saver_nofreeze ] && [ ! -f $X/ctl/sleep ] && [ "$(freezer_state)" = THAWED ]; then
             return 0
@@ -296,7 +300,8 @@ sleep_poll_saver() {
         case "$sp_raw" in
         active|charging)
             sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
-            sleep_reconcile ;;
+            sleep_apply active
+            return 0 ;;
         screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping)
             sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck ;;
         __TIMEOUT__)

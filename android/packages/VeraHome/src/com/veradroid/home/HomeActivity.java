@@ -59,7 +59,7 @@ public class HomeActivity extends Activity {
     static final String[] RESET_KEYS = { "KFB_SETTLE", "KFB_MODE", "KFB_FLASH", "KFB_CONTRAST", "KFB_DITHER", "KFB_INVERT", "KFB_LIGHTF", "KFB_DARKEN", "KFB_GESTURES",
         "RETURN_MODE", "KFB_ANIM_MODE", "KFB_ANIM_STEPS", "KFB_ANIM_DIR", "KFB_ANIM_MIN", "KFB_SMOOTH", "KFB_PACE", "KFB_HOLD", "KFB_CLEAN", "KFB_REAGL_MIN",
         "KFB_SCROLLDU", "KFB_SCROLLWFM", "KFB_IMG", "KFB_NEWWIN", "KFB_HZ", "KFB_COLOR", "KFB_SAVER_TRANS",
-        "IDLE_FREEZE", "SAVER_EXIT_H", "BG_FREEZE", "LOWMEM", "KINDLE_UI", "SINGLE_APP",
+        "IDLE_FREEZE", "SAVER_EXIT_H", "BG_FREEZE", "LOWMEM", "KINDLE_UI",
         "DNS_MODE", "WIFI_PS", "APP_COMPILE", "TIME_12_24", "TZ_OVERRIDE", "GESTURE_HINT", "G_EDGE_SENS", "USB_ASK",
         "G_TL", "G_TR", "G_BL", "G_BR", "G_EDGE_BACK", "G_EDGE_PANEL", "G_TWO_TAP", "G_TWO_LONG", "G_TWO_BACK", "G_TWO_SLIDE", "G_BACK_EXCLUDE",
         "G_EDGE_THIRDS", "G_EB_L", "G_EB_M", "G_EB_R", "G_EB_HOLD", "G_EB_HOLD_MS" };
@@ -200,39 +200,12 @@ public class HomeActivity extends Activity {
         });
     }
 
-    private String readSingleAppPkg() {
-        String pkg = HostLink.kv(HostLink.KFB + "settings").get("SINGLE_APP");
-        if (pkg == null) return null;
-        pkg = pkg.trim();
-        if (pkg.length() == 0 || "none".equals(pkg) || "default".equals(pkg) || getPackageName().equals(pkg)) return null;
-        if (!pkg.matches("[A-Za-z][A-Za-z0-9_.]*")) return null;
-        return pkg;
-    }
-
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         HostLink.init(this);
-        standalone = getClass() != HomeActivity.class;
-        if (!standalone && !getIntent().getBooleanExtra("force_desktop", false)
-                && !getIntent().getBooleanExtra("settings", false)) {
-            String singlePkg = readSingleAppPkg();
-            if (singlePkg != null) {
-                Intent launch = getPackageManager().getLaunchIntentForPackage(singlePkg);
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                    try {
-                        startActivity(launch);
-                        finish();
-                        overridePendingTransition(0, 0);
-                        return;
-                    } catch (Throwable t) {
-                        android.util.Log.w("VeraHome", "single-app launch failed for " + singlePkg + ": " + t);
-                    }
-                }
-            }
-        }
         builtDpi = getResources().getConfiguration().densityDpi;
         Stats.pruneAsync(this);   // 偏好文件里过期的每日统计和已删书的进度键（一天最多一次，后台）
+        standalone = getClass() != HomeActivity.class;
         // If VeraHome itself dies, queue a system diagnostic upload before the
         // process goes away. The host watchdog catches native crashes separately.
         installCrashHandler(getApplicationContext());

@@ -93,42 +93,7 @@ heap_fix() {
                 && t "heap limit raised to 256m/512m (was 128m)"
         fi
     fi
-    if type single_app_active >/dev/null 2>&1 && single_app_active; then
-        _prop ro.logd.size 16K
-        _prop debug.sf.nobootanimation 1
-        if [ "${mt:-0}" -gt 0 ] && [ "${mt:-0}" -lt 350000 ] 2>/dev/null; then
-            _prop dalvik.vm.heapstartsize 6m
-            _prop dalvik.vm.heapgrowthlimit 48m
-            _prop dalvik.vm.heapsize 96m
-            _prop ro.config.max_starting_bg 1
-            _prop ro.sys.fw.bg_apps_limit 1
-            t "single-app 256MB guardrail (${mt}kB): heap 6/48/96m"
-        fi
-    fi
     model_prop_fix "$f"
-}
-
-single_app_protect() {
-    type single_app_active >/dev/null 2>&1 && single_app_active || return 0
-    _sap_pids=$(pidof "$SINGLE_APP" 2>/dev/null)
-    [ -n "$_sap_pids" ] || return 0
-    _sap_cg=${MEMKEEP_CG:-/sys/fs/cgroup/memory/vdkeep}
-    _sap_r=${_sap_cg%/*}
-    if [ -f "$_sap_r/memory.swappiness" ] && [ ! -d "$_sap_cg" ]; then
-        mkdir "$_sap_cg" 2>/dev/null && {
-            echo 0 > "$_sap_cg/memory.swappiness" 2>/dev/null || true
-            echo 1 > "$_sap_cg/memory.move_charge_at_immigrate" 2>/dev/null || true
-        }
-    fi
-    for _sap_id in $_sap_pids; do
-        case "$_sap_id" in ''|*[!0-9]*) continue ;; esac
-        [ -d "$_sap_cg" ] && { grep -qx "$_sap_id" "$_sap_cg/cgroup.procs" 2>/dev/null || echo "$_sap_id" > "$_sap_cg/cgroup.procs" 2>/dev/null || true; }
-        if [ -w "/proc/$_sap_id/oom_score_adj" ]; then
-            _sap_cur=; read -r _sap_cur < "/proc/$_sap_id/oom_score_adj" 2>/dev/null || true
-            [ "$_sap_cur" = "-500" ] || echo -500 > "/proc/$_sap_id/oom_score_adj" 2>/dev/null || true
-        fi
-    done
-    return 0
 }
 
 # 将 build.prop 中通用的 VeraDroid 机型名替换为准确的 Kindle 机型名，避免微信读书等应用将设备识别为 "other"。
@@ -274,14 +239,7 @@ zram_on() {
         # 3.0 内核（zram 是我们加载的模块，Kindle 自己没开）：按内存定大小，压缩后满载约占三分之一
         # 4.1 内核（zram 编进内核了）同样按内存封顶：默认的 512 在 512 MB 机型上压满要占约 170 MB 实际内存
         case "$(uname -r)" in 3.*|4.1.*) mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
-            if [ "$mt" -lt 400000 ] 2>/dev/null; then
-                if type single_app_active >/dev/null 2>&1 && single_app_active; then
-                    [ "$ZRAM_MB" -gt 224 ] && ZRAM_MB=224
-                    [ "$ZRAM_MB" -lt 224 ] && ZRAM_MB=224
-                else
-                    [ "$ZRAM_MB" -gt 160 ] && ZRAM_MB=160
-                fi
-            else [ "$ZRAM_MB" -gt 256 ] && ZRAM_MB=256; fi ;; esac
+            if [ "$mt" -lt 400000 ] 2>/dev/null; then [ "$ZRAM_MB" -gt 160 ] && ZRAM_MB=160; else [ "$ZRAM_MB" -gt 256 ] && ZRAM_MB=256; fi ;; esac
         # 512 MB 机型上 Kindle 自己已经开了 128 MB 的 zram0，其中大半被 Kindle 的 Java 界面占着；系统一跑起来交换区就满，
         # 一直在回收内存（KT5 模拟器实测 SwapFree 0、kswapd 长期占 CPU），非常卡。Android 启动前内存还宽裕时把它扩到
         # 256 MB（压缩后满载约占 85 MB 实际内存）。swapoff 要把已经换出的页读回来：可用内存不够就不动。扩大后不改回去。
@@ -391,22 +349,9 @@ swapfile_mb() {
     case "${SWAPFILE_MB:-auto}" in
         auto)
             _sm_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
-            if type single_app_active >/dev/null 2>&1 && single_app_active; then
-                if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 350000 ] 2>/dev/null; then
-                    echo 192
-                elif [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 600000 ] 2>/dev/null; then
-                    echo 128
-                else
-                    echo 0
-                fi
-            elif [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then
-                echo 256
-            else
-                echo 0
-            fi ;;
+            if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then echo 256; else echo 0; fi ;;
         *[!0-9]*|'') echo 0 ;;
-        *)
-            if [ "$SWAPFILE_MB" -gt 256 ] 2>/dev/null; then echo 256; else echo "$SWAPFILE_MB"; fi ;;
+        *) echo "$SWAPFILE_MB" ;;
     esac
 }
 swapfile_on() {
@@ -537,10 +482,24 @@ tune_restore() {
 #   page   PAGE_DOWN / PAGE_UP（0.8.13 以前的默认）
 #   dpad   DPAD_RIGHT / DPAD_LEFT
 # 改了 PK_CHANGED=1。
+page_keys_name() {
+    [ -n "$PAGE_KEYS" ] || return 0
+    case "$PAGE_KEYS" in *[!A-Za-z0-9_.\|-]*) return 0 ;; esac
+    _pkm=$(awk -v pat="\"($PAGE_KEYS)\"" '/^N: Name=/ { if ($0 ~ pat) { s=$0; sub(/^N: Name="/, "", s); sub(/"$/, "", s); print s; exit } }' /proc/bus/input/devices 2>/dev/null)
+    case "$_pkm" in
+        ''|*[!A-Za-z0-9_.-]*)
+            case "$PAGE_KEYS" in
+                *\|*) printf '%s\n' "${PAGE_KEYS%%|*}" ;;
+                *)    printf '%s\n' "$PAGE_KEYS" ;;
+            esac ;;
+        *) printf '%s\n' "$_pkm" ;;
+    esac
+}
 page_keys_layout() {
     PK_CHANGED=
     [ -n "$PAGE_KEYS" ] && [ -d "$R/system/usr/keylayout" ] || return 0
-    case "$PAGE_KEYS" in *[!A-Za-z0-9_.-]*) return 0 ;; esac
+    _pkname=$(page_keys_name)
+    [ -n "$_pkname" ] || return 0
     case "$PAGE_KEYS_MAP" in
         page) up=PAGE_UP; dn=PAGE_DOWN ;;
         dpad) up=DPAD_LEFT; dn=DPAD_RIGHT ;;
@@ -549,11 +508,11 @@ page_keys_layout() {
     _sw=0; [ "$PAGE_KEYS_SWAP" = 1 ] && _sw=1
     _r180=0; type rot_deg >/dev/null 2>&1 && [ "$(rot_deg)" = 180 ] && _r180=1
     if [ "$_sw" != "$_r180" ]; then k104=$dn; k109=$up; else k104=$up; k109=$dn; fi
-    f=$R/system/usr/keylayout/$PAGE_KEYS.kl
+    f=$R/system/usr/keylayout/$_pkname.kl
     printf '# generated by VeraDroid (boot/lib/memory.sh page_keys_layout)\nkey 104   %s\nkey 109   %s\n' $k104 $k109 > $W/kl.new
     if ! cmp -s $W/kl.new "$f"; then
-        if cp $W/kl.new "$f" && chmod 644 "$f"; then PK_CHANGED=1; t "keys: $PAGE_KEYS.kl 104=$k104 109=$k109"
-        else t "keys: cannot write $PAGE_KEYS.kl (applies at the next Android start)"; fi
+        if cp $W/kl.new "$f" && chmod 644 "$f"; then PK_CHANGED=1; t "keys: $_pkname.kl 104=$k104 109=$k109"
+        else t "keys: cannot write $_pkname.kl (applies at the next Android start)"; fi
     fi
     rm -f $W/kl.new
     return 0
@@ -564,7 +523,7 @@ page_keys_layout() {
 page_keys_apply() {
     page_keys_layout
     [ -n "$PK_CHANGED" ] && [ -n "$PAGE_KEYS" ] && alive $W/pid || return 0
-    _pkn=$(awk -v pat="\"$PAGE_KEYS\"" '/^N: Name=/ { m = ($0 ~ pat) }
+    _pkn=$(awk -v pat="\"($PAGE_KEYS)\"" '/^N: Name=/ { m = ($0 ~ pat) }
         m && /^H: Handlers=/ { for (i = 1; i <= NF; i++) if (match($i, /event[0-9]+$/)) { print substr($i, RSTART); exit } }' /proc/bus/input/devices)
     _pkd=$(cat /sys/class/input/$_pkn/dev 2>/dev/null)
     case "$_pkd" in [0-9]*:[0-9]*) ;; *) t "keys: $PAGE_KEYS not found, new layout at the next Android start"; return 0 ;; esac

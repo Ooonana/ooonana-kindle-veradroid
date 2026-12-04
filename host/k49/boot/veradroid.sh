@@ -60,9 +60,6 @@ if [ -z "$VERADROID_DETACHED" ]; then
 fi
 echo "== $(date) start app=${1:-$SYSTEM_APP} up=$(cut -d' ' -f1 /proc/uptime)"
 APP=${1:-$SYSTEM_APP}
-if [ -z "$1" -o "$1" = home ] && [ -n "${SINGLE_APP:-}" ] && [ "$SINGLE_APP" != none ]; then
-    APP=$SINGLE_APP
-fi
 
 # Kindle 正在关机 / 重启（/etc/upstart/shutdown.conf 第一步写 /tmp/shutdown_in_progress）：这时不能再启动——会把系统盘重新挂到
 # /mnt/base-us 上，Kindle 卸不掉用户存储，关机卡住；而且关机钩子（vdshutwatch）一启动就看到这个标记，立刻用 --shutdown 把刚起来的
@@ -326,8 +323,6 @@ done
 sh $VD/boot/stop.sh --stale >/dev/null 2>&1
 rm -f $SYS/settings.app $W/appprof.pkg      # 上次运行时某个应用的显示参数：冷启动从桌面开始
 storage_mount || { vd_notice "VeraDroid：系统盘还被上次运行占用，没能启动。请长按电源键重启 Kindle 后再试" "VeraDroid: the system image is still in use by the last run. Restart the Kindle (hold power), then try again"; exit 1; }
-settings_load
-if [ "${APP:-home}" = "home" ] && [ -n "${SINGLE_APP:-}" ] && [ "$SINGLE_APP" != "none" ]; then APP=$SINGLE_APP; fi
 kmod_load
 [ -d $R ] && [ -e $R/init -o -f $R/.demo ] || { t "no system image at $R"; vd_notice "VeraDroid：找不到系统文件，请重新运行安装脚本" "VeraDroid: system files missing, run the installer again"; exit 1; }
 imgclass_check || { vd_notice "VeraDroid：系统镜像和这台 Kindle 的硬件不匹配，请重新安装" "VeraDroid: the system image does not match this Kindle, reinstall"; exit 1; }

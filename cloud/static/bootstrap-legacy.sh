@@ -2542,7 +2542,11 @@ if [ "$LOOP" = 1 ]; then
         case "${VD_IMGMB:-}" in ''|*[!0-9]*) ;; *) [ "$VD_IMGMB" -ge 300 ] && { IMGMB=$VD_IMGMB; IMGMIN=$VD_IMGMB; IMGSLACK=360; IMGKEEP=0
             [ -n "$free_mb" ] && [ "$free_mb" -lt $((IMGMB + IMGSLACK)) ] 2>/dev/null && IMGMB=; } ;; esac
         [ -n "$IMGMB" ] || die "Kindle 空间不够：至少需要约 $((IMGMIN + IMGSLACK + IMGKEEP)) MB，现在只有 ${free_mb} MB"
-        show "创建 $IMGFS 系统盘（$IMGMB MB）…"
+        if [ -n "$LOWPRI" ]; then
+            show "正在创建 $IMGMB MB 系统镜像（老机型写入较慢，约需 3–6 分钟，请勿断电或重启）…"
+        else
+            show "创建 $IMGFS 系统盘（$IMGMB MB）…"
+        fi
         VD_IMG_FRESH=1      # 到 mkfs 成功为止：中途被打断 / 失败（vd_cleanup）就把这个半截镜像删掉，不然它白占 1.5–2 GB 直到下次安装
         if [ -n "$LOWPRI" ]; then
             # 老机型（vfat 用户分区不支持稀疏文件，整盘全要真写）：一次写完会在 256 / 512 MB 内存里攒满脏页，

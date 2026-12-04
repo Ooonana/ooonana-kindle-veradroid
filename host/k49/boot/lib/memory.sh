@@ -102,42 +102,7 @@ heap_fix() {
         fi
         heap_va_fix "$f"
     fi
-    if type single_app_active >/dev/null 2>&1 && single_app_active; then
-        _prop ro.logd.size 16K
-        _prop debug.sf.nobootanimation 1
-        if [ "${mt:-0}" -gt 0 ] && [ "${mt:-0}" -lt 350000 ] 2>/dev/null; then
-            _prop dalvik.vm.heapstartsize 6m
-            _prop dalvik.vm.heapgrowthlimit 48m
-            _prop dalvik.vm.heapsize 96m
-            _prop ro.config.max_starting_bg 1
-            _prop ro.sys.fw.bg_apps_limit 1
-            t "single-app 256MB guardrail (${mt}kB): heap 6/48/96m"
-        fi
-    fi
     model_prop_fix "$f"
-}
-
-single_app_protect() {
-    type single_app_active >/dev/null 2>&1 && single_app_active || return 0
-    _sap_pids=$(pidof "$SINGLE_APP" 2>/dev/null)
-    [ -n "$_sap_pids" ] || return 0
-    _sap_cg=${MEMKEEP_CG:-/sys/fs/cgroup/memory/vdkeep}
-    _sap_r=${_sap_cg%/*}
-    if [ -f "$_sap_r/memory.swappiness" ] && [ ! -d "$_sap_cg" ]; then
-        mkdir "$_sap_cg" 2>/dev/null && {
-            echo 0 > "$_sap_cg/memory.swappiness" 2>/dev/null || true
-            echo 1 > "$_sap_cg/memory.move_charge_at_immigrate" 2>/dev/null || true
-        }
-    fi
-    for _sap_id in $_sap_pids; do
-        case "$_sap_id" in ''|*[!0-9]*) continue ;; esac
-        [ -d "$_sap_cg" ] && { grep -qx "$_sap_id" "$_sap_cg/cgroup.procs" 2>/dev/null || echo "$_sap_id" > "$_sap_cg/cgroup.procs" 2>/dev/null || true; }
-        if [ -w "/proc/$_sap_id/oom_score_adj" ]; then
-            _sap_cur=; read -r _sap_cur < "/proc/$_sap_id/oom_score_adj" 2>/dev/null || true
-            [ "$_sap_cur" = "-500" ] || echo -500 > "/proc/$_sap_id/oom_score_adj" 2>/dev/null || true
-        fi
-    done
-    return 0
 }
 
 # 将 build.prop 中通用的 VeraDroid 机型名替换为准确的 Kindle 机型名，避免微信读书等应用将设备识别为 "other"。
@@ -254,22 +219,9 @@ swapfile_mb() {
     case "${SWAPFILE_MB:-auto}" in
         auto)
             _sm_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
-            if type single_app_active >/dev/null 2>&1 && single_app_active; then
-                if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 350000 ] 2>/dev/null; then
-                    echo 192
-                elif [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 600000 ] 2>/dev/null; then
-                    echo 128
-                else
-                    echo 0
-                fi
-            elif [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then
-                echo 256
-            else
-                echo 0
-            fi ;;
+            if [ -n "$_sm_mt" ] && [ "$_sm_mt" -lt 400000 ] 2>/dev/null; then echo 256; else echo 0; fi ;;
         *[!0-9]*|'') echo 0 ;;
-        *)
-            if [ "$SWAPFILE_MB" -gt 256 ] 2>/dev/null; then echo 256; else echo "$SWAPFILE_MB"; fi ;;
+        *) echo "$SWAPFILE_MB" ;;
     esac
 }
 swapfile_on() {
@@ -361,12 +313,6 @@ zram_on() {
     ksm_on
     Z=/sys/block/zram0
     if [ "${ZRAM_MB:-0}" -gt 0 ] && [ -e $Z/disksize ]; then
-        if type single_app_active >/dev/null 2>&1 && single_app_active; then
-            _zr_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
-            if [ "${_zr_mt:-0}" -gt 0 ] && [ "${_zr_mt:-0}" -lt 350000 ] 2>/dev/null && [ "${ZRAM_MB:-0}" -lt 224 ]; then
-                ZRAM_MB=224
-            fi
-        fi
         # 512 MB 机型上 Kindle 自己已经开了 128 MB 的 zram0，其中大半被 Kindle 的 Java 界面占着；系统一跑起来交换区就满，
         # 一直在回收内存（KT5 模拟器实测 SwapFree 0、kswapd 长期占 CPU），非常卡。Android 启动前内存还宽裕时把它扩到
         # 256 MB（压缩后满载约占 85 MB 实际内存）。swapoff 要把已经换出的页读回来：可用内存不够就不动。扩大后不改回去。

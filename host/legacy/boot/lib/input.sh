@@ -11,7 +11,7 @@ input_sysname() {   # $1 = 设备名；打印它的 eventN
     done
 }
 input_find_accel() {
-    awk '/^N: Name=/ { n=tolower($0) } /^H: Handlers=/ { if (n ~ /(bma2x2|bma_interrupt|kx132|accel|accelerometer|lis2d|mc34|kxtj|kxcj|stk8|lsm6|bmi160|mma8|orientation)/ && n !~ /(touch|tablet|pen|button|key|gesture_tap|veradroid|power|hall|gpio|volume)/) { for (i=1;i<=NF;i++) if (match($i,/event[0-9]+$/)) { print "/dev/input/" substr($i,RSTART); exit } } }' /proc/bus/input/devices 2>/dev/null
+    awk '/^N: Name=/ { n=tolower($0) } /^H: Handlers=/ { if (n !~ /(touch|tablet|pen|button|key|gesture_tap|veradroid|power|hall|gpio|volume)/) { dev=""; for (i=1;i<=NF;i++) if (match($i,/event[0-9]+$/)) { dev="/dev/input/" substr($i,RSTART); break } if (dev != "") { if (!pref && n ~ /(bma_interrupt|orientation)/) pref=dev; else if (!fb && n ~ /(bma2x2|kx132|accel|accelerometer|lis2d|mc34|kxtj|kxcj|stk8|lsm6|bmi160|mma8)/) fb=dev } } } END { if (pref) print pref; else if (fb) print fb }' /proc/bus/input/devices 2>/dev/null
 }
 input_start() { input_touch_start || return 1; bt_start; return 0; }
 input_touch_start() {

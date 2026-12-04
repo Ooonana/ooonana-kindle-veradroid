@@ -74,11 +74,7 @@ run_action() {
             # 桌面进程被杀重启的那几秒里做了手势）touch 只改时间、桌面收不到事件，文件就一直留着，之后每次下划都是“没有响应”，
             # 直到重启 VeraDroid（用户诊断-20261120：开机时下划了一次，之后一整天应用里拉不出面板）。
             # 临时文件名以点开头：HostService 只认 act.*，不会把临时文件当手势吃掉；带 $$：连着两次手势不抢同一个临时文件
-            if [ "$1" = panel ] && [ -n "${SINGLE_APP:-}" ] && [ "$SINGLE_APP" != none ]; then
-                send panel
-            else
-                : > $X/ctl/.act.$1.$$ && mv -f $X/ctl/.act.$1.$$ $X/ctl/act.$1; watch_ctl act.$1
-            fi ;;
+            : > $X/ctl/.act.$1.$$ && mv -f $X/ctl/.act.$1.$$ $X/ctl/act.$1; watch_ctl act.$1 ;;
         kindle|return) hint kindle "KINDLE|回 Kindle"; exit_send ;;
         clear|refresh) hint clear "REFRESH|清残影"; _p=$(cat $W/epd.pid 2>/dev/null); [ -p $X/epd.fifo ] && [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && fifo_put FULL ;;
         invert) hint invert "INVERT|反色"; send invert ;;

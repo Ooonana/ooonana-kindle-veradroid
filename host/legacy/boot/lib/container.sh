@@ -10,7 +10,7 @@ input_find() {   # $1 = 设备名（正则）
 touch_setup() {
     KFB_KEYS=$(input_find '"kindle-input-pt"')
     # 老机型的实体翻页键（机型文件的 PAGE_KEYS：Voyage 的 PagePress = fsr_keypad，Oasis 2 / 3 = gpio-keys），键位表见 memory.sh
-    [ -z "$KFB_KEYS" ] && [ -n "$PAGE_KEYS" ] && KFB_KEYS=$(input_find "\"$PAGE_KEYS\"")
+    [ -z "$KFB_KEYS" ] && [ -n "$PAGE_KEYS" ] && KFB_KEYS=$(input_find "\"($PAGE_KEYS)\"")
     [ -n "$KFB_KEYS" ] && chmod 666 $KFB_KEYS
     export KFB_KEYS
     t "pt keys=${KFB_KEYS:-none}"

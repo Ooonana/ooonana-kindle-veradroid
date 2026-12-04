@@ -285,7 +285,7 @@ fi
 rm -f /mnt/base-us/veradroid-version /mnt/base-us/veradroid-model /mnt/base-us/veradroid-device-id /mnt/base-us/veradroid-fullupdate.log /mnt/base-us/veradroid-fullupdate.rc   # root-legacy: 很早的版本放在根目录的元数据
 # 书库里我们自己建的启动入口和 KUAL 菜单也拿掉：程序没了以后入口还留着，点了只会说“未安装”（用户报告：只剩一个入口而且打不开）。
 # 只按固定名字删我们自己建的东西；KUAL 目录要确认里面是我们那几份文件才删。别的 .sh 入口、别的扩展一律不动。
-for uL in "/mnt/us/documents/VeraDroid 启动.sh" "/mnt/base-us/documents/VeraDroid 启动.sh" "/mnt/us/documents/VeraDroid-WeRead.sh" "/mnt/base-us/documents/VeraDroid-WeRead.sh"; do
+for uL in "/mnt/us/documents/VeraDroid 启动.sh" "/mnt/base-us/documents/VeraDroid 启动.sh"; do
     if [ -f "$uL" ] && grep -q '/mnt/base-us/veradroid/boot/veradroid.sh' "$uL" 2>/dev/null; then
         rm -f "$uL"; [ -d "$uL.sdr" ] && [ ! -L "$uL.sdr" ] && rm -rf "$uL.sdr"
         t "uninstall: 已删除书库入口 $uL"

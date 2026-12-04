@@ -58,12 +58,11 @@ android_freeze() {
         [ -n "$_sp2" ] && kill -STOP $_sp2 2>/dev/null
         echo FROZEN > $FZ/state
         net_pause
-        cpu_gov_set powersave 2>/dev/null || true
+        [ "${FREEZE_POWERSAVE:-1}" != 0 ] && { cpu_gov_set powersave 2>/dev/null || true; }
         return 0
     fi
     wd_release 2>/dev/null
     echo FROZEN > $FZ/freezer.state
-    cpu_gov_set powersave 2>/dev/null || true
     i=0; while [ "$(freezer_state)" != FROZEN ] && [ $i -lt 50 ]; do usleep 100000; i=$((i + 1)); done
     # 5 秒还停在 FREEZING（有进程在不可中断的 IO 里，比如内存紧时换页的 dex2oat）：不能就这么留着。冻住的一半（netd 等）
     # 不回话，没冻住的 system_server 照常发命令，等 60 秒超时、再超时，最后 NativeDaemonTimeoutException 让 system_server
@@ -72,11 +71,11 @@ android_freeze() {
     fz_st=$(freezer_state)
     if [ "$fz_st" != FROZEN ]; then
         echo THAWED > $FZ/freezer.state 2>/dev/null
-        cpu_gov_restore 2>/dev/null || true
         t "freeze: still ${fz_st:-unknown} after 5 s, thawed again (android left running, not half frozen)"
         return 1
     fi
     net_pause
+    [ "${FREEZE_POWERSAVE:-1}" != 0 ] && { cpu_gov_set powersave 2>/dev/null || true; }
     return 0
 }
 android_thaw() {

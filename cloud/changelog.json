@@ -1,24 +1,15 @@
 [
   {
-    "date": "2026-12-04",
-    "version": "2.0.9",
-    "k49_version": "2.10.5",
-    "legacy_version": "0.9.9",
-    "title": "VeraDroid 2.0.9（PW6 2.0.9 / 其他机型 2.10.5 / 老机型 0.9.9）：方块设置页补齐单应用直达模式开关（VeraHome 2.0.9 / 209）",
+    "date": "2026-12-05",
+    "version": "2.0.10",
+    "k49_version": "2.10.6",
+    "legacy_version": "0.9.10",
+    "title": "VeraDroid 2.0.10（PW6 2.0.10 / 其他机型 2.10.6 / 老机型 0.9.10）：KPW4 休眠唤醒卡屏保修复、KO3/Oasis 自动旋转修复、KS3/KSC 前光兜底与 KO1 实体翻页键支持",
     "items": [
-      "方块设置页「电源与返回」补齐「单应用直达模式」开关（VeraHome 2.0.9），小白与资深模式均直接可见"
-    ]
-  },
-  {
-    "date": "2026-12-04",
-    "version": "2.0.8",
-    "k49_version": "2.10.4",
-    "legacy_version": "0.9.8",
-    "title": "VeraDroid 2.0.8（PW6 2.0.8 / 其他机型 2.10.4 / 老机型 0.9.8）：单应用直达模式、分层虚拟内存与 256 MB 极限护栏、冷启配置重载修复（VeraHome 2.0.8 / 208）",
-    "items": [
-      "单应用直达模式（老机型极速省内存）：在「设置 → 单应用直达模式」一键直达微信读书墨水屏版（自动生成书架独立入口 VeraDroid-WeRead.sh），启动后桌面常驻归零（0 MB）并停用非必要媒体/音频守护进程，VeraHome 2.0.8 顶部下拉面板支持一键无损切回完整桌面。",
-      "分层虚拟内存与 256 MB 极限护栏：低内存机型自动启用 zram0（prio=100）+ 磁盘 vdswap.img（prio=10）分级兜底（退出安全 swapoff 卸载），主阅读进程 vdkeep + oom_score_adj=-500 防杀保活，256 MB 机型自动收紧堆并释放 Kindle 原生界面内存。",
-      "修复冷启读取配置时机：veradroid.sh 挂载系统盘后立即重载 settings.conf，确保所有持久化配置在冷启动时 100% 生效。"
+      "修复 KPW4 / KT4 休眠唤醒卡在屏保与 50 秒延迟：唤醒第一时间恢复 CPU 调频策略、轻量化读取屏保自动退出配置、轮询到唤醒态直接执行唤醒；冻结确认后再切 powersave 并在单核 i.MX6SLL 上禁用冻结降频以防饿死 powerd。",
+      "修复 Oasis 1/2/3 自动旋转失效：重力感应节点匹配改为两级优先，优先选用 bma_interrupt / orientation 中断节点而非通用 bma2x2 节点。",
+      "Kindle Scribe 3（KS3 / KSC）前光与色温兜底：为 powerd 前光查询增加超时保护，lipc 不可用或回读不匹配时自动回退至 fp9967-bl0/bl3（冷光）与 fp9967-bl1/bl2（暖光）sysfs 控制，同时保留无前光 4PL 机型的自动识别。",
+      "Kindle Oasis 1（KO1）实体翻页键支持：新增 gpiokey|gpiokey_pgturn 候选匹配与键位翻转，自动按实际设备名生成 Android .kl 键位表；同时优化老机型安装二次确认提示。"
     ]
   },
   {

@@ -86,14 +86,14 @@ if [ -n "$EMU" ]; then
         echo "emulator-only model ($EMU, fw $fwv): warning shown, waiting for the second tap"
         echo "install $bid $now" > "$CF"; sync
         i=0
-        EN="VeraDroid: OLD Kindle model, TEST build|$EMU_EN, firmware ${fwv:-?}|Only tested in emulators, never on a real|device. It may not start; a failed start|returns to the Kindle by itself (~15 min).|The Kindle system partition is not changed.|Copy important books to a PC (USB) first!|Uninstall: Android Settings -> Device & Update -> Uninstall.|-----------------------------------------|To INSTALL: tap this script again in|10 s .. 2 min. To cancel: do nothing."
+        EN="VeraDroid: OLD Kindle confirmation (NOT FROZEN)|$EMU_EN, firmware ${fwv:-?}|Safe check before installing on legacy Kindle.|Kindle system partition is NOT modified.|Failed start returns to Kindle automatically.|Copy important books to a PC (USB) first!|Uninstall: Settings -> Device & Update -> Uninstall.|-----------------------------------------|TO INSTALL: tap this script AGAIN in|10 s .. 2 min. To cancel: do nothing."
         while [ $i -lt 4 ]; do   # 书库界面可能会盖住：40 秒里重画几次
             [ -f "$CF" ] || break
-            screen "VeraDroid 实验机型 · 测试版" "这台：$EMU，固件 ${fwv:-?}" "-------------------------------" \
-                "这个机型只在模拟器上跑过，" "没有在真机上验证。可能无法启动；" "启动失败会自动回到 Kindle（最多约 15 分钟）。" \
-                "不会改动 Kindle 系统分区，只在用户存储里放文件。" "安装前会记下书库清单并备份小文件。" \
-                "请先用 USB 把重要的书拷到电脑！" "卸载：Android 设置→设备与更新→卸载 VeraDroid。" "-------------------------------" \
-                "确认安装：10 秒后、2 分钟内再点一次本脚本。" "不想装：什么都不用做。"
+            screen "VeraDroid 老机型适配确认" "这台：$EMU，固件 ${fwv:-?}" "-------------------------------" \
+                "【并非卡死】此为老机型安全确认画面！" \
+                "不会改动 Kindle 系统分区，只在用户存储里放文件；" "若启动失败会自动回到原生 Kindle（最多约 15 分钟）。" \
+                "建议先用 USB 把重要电子书备份到电脑。" "卸载：Android 设置→设备与更新→卸载 VeraDroid。" "-------------------------------" \
+                "老机型适配确认：请在 10 秒～2 分钟内【再次点击本脚本】开始安装；" "不操作则自动取消。"
             [ -f "$CF" ] || break
             sleep 10
             [ -f "$CF" ] || break

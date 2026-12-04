@@ -3,9 +3,6 @@ package com.veradroid.home;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.FileObserver;
@@ -16,13 +13,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 以前只有宿主 / 传书网页才能改的设置，在设备上给一个入口。两页，Intent extra "page"：
@@ -389,7 +380,6 @@ public class HostSettingsActivity extends Activity {
             "LOWMEM", new String[] { "自动", "开", "关" }, new String[] { "auto", "on", "off" }, "auto", null);
         stepper("Android 运行时 Kindle 界面", "只暂停：回 Kindle 最快；冻结：再把 Kindle 的后台程序冻住；停掉：腾出最多内存，回 Kindle 约一分钟。自动：小内存模式用“停掉”，否则“冻结”。下次启动 Android 生效。",
             "KINDLE_UI", new String[] { "自动", "只暂停", "冻结", "停掉" }, new String[] { "auto", "keep", "freeze", "stop" }, "auto", null);
-        addSingleAppStepper();
         if (host.containsKey("KLIB_BIND") && "emulator-only".equals(HostLink.kv(HostLink.KFB + "ctl/status").get("tested"))) {
             section("Kindle 书库");
             stepper("挂载 Kindle 原机书库（实验机型）", "实验机型默认不挂载原机 documents 以保护书籍；选“只读挂载”可在 VeraHome 和 KOReader 里浏览和阅读原机书籍，且内核级只读绝不改动原文件。修改后重启 Android 生效。",
@@ -447,54 +437,6 @@ public class HostSettingsActivity extends Activity {
         if (webviewWatch != null) CtlWatch.remove(webviewWatch);
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
-    }
-
-    private void addSingleAppStepper() {
-        List<String> labels = new ArrayList<String>();
-        List<String> values = new ArrayList<String>();
-        labels.add("关闭（完整桌面）");
-        values.add("none");
-        labels.add("微信读书墨水屏版 (com.tencent.weread.eink)");
-        values.add("com.tencent.weread.eink");
-        Set<String> seen = new HashSet<String>();
-        seen.add(getPackageName());
-        seen.add("com.veradroid.ime");
-        seen.add("com.tencent.weread.eink");
-        try {
-            PackageManager pm = getPackageManager();
-            Intent q = new Intent(Intent.ACTION_MAIN);
-            q.addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> ris = pm.queryIntentActivities(q, 0);
-            List<String[]> extras = new ArrayList<String[]>();
-            if (ris != null) {
-                for (ResolveInfo ri : ris) {
-                    if (ri == null || ri.activityInfo == null) continue;
-                    String pkg = ri.activityInfo.packageName;
-                    if (pkg == null || seen.contains(pkg)) continue;
-                    ApplicationInfo ai = ri.activityInfo.applicationInfo;
-                    if (ai == null || (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
-                    seen.add(pkg);
-                    CharSequence cs = ri.loadLabel(pm);
-                    String name = (cs != null && cs.length() > 0) ? cs.toString() : pkg;
-                    extras.add(new String[] { name + " (" + pkg + ")", pkg });
-                }
-            }
-            Collections.sort(extras, new Comparator<String[]>() {
-                @Override public int compare(String[] a, String[] b) {
-                    return a[0].compareToIgnoreCase(b[0]);
-                }
-            });
-            for (String[] item : extras) {
-                labels.add(item[0]);
-                values.add(item[1]);
-            }
-        } catch (Throwable ignored) { }
-        stepper("单应用直达模式（极速省内存）",
-            "跳过桌面直达应用，老机型可多省约 45 MB 内存；顶部下拉面板仍可随时打开设置（重启 Android 后生效）。",
-            "SINGLE_APP",
-            labels.toArray(new String[labels.size()]),
-            values.toArray(new String[values.size()]),
-            "none", null);
     }
 
     private String appName(String pkg) {
