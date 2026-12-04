@@ -3,6 +3,16 @@
     "date": "2026-12-04",
     "version": "2.0.5",
     "k49_version": "2.10.1",
+    "legacy_version": "0.9.5",
+    "title": "VeraDroid 老机型 0.9.5（PW6 2.0.5 / 其他机型 2.10.1）：修复 3.0.35 老内核 MMKV 共享内存名称丢失问题",
+    "items": [
+      "修复 3.0.35 老内核机型（KPW2 / KPW3 / Voyage / Oasis 1）上 libvdshim.so 的 /dev/vdshm ASHMEM_SET_NAME / ASHMEM_GET_NAME 名称丢失问题，解决微信读书等应用内嵌 MMKV 跨进程共享内存校验失败隐患。"
+    ]
+  },
+  {
+    "date": "2026-12-04",
+    "version": "2.0.5",
+    "k49_version": "2.10.1",
     "legacy_version": "0.9.4",
     "title": "VeraDroid 2.0.5（PW6 2.0.5 / 其他机型 2.10.1 / 老机型 0.9.4）：全系列自动重力翻转、Oasis 翻页键自动对调与 i.MX 老机型分条翻页动画（VeraHome 2.0.4 / 204）",
     "items": [

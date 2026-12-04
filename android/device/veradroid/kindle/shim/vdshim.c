@@ -263,11 +263,38 @@ static int set_name(int fd, const char *name)
     struct stat st;
     if (!name) return 0;
     fd_link(fd, l, sizeof(l));
-    if (strncmp(l, "/memfd:", 7)) return 0;                       /* /dev/vdshm fallback: no names */
+    int is_memfd = !strncmp(l, "/memfd:", 7);
+    int is_vdshm = !is_memfd && !strncmp(l, "/dev/vdshm/", 11);
+    if (!is_memfd && !is_vdshm) return 0;
     if (fstat(fd, &st) < 0 || st.st_size != 0) return 0;         /* real ashmem: EINVAL once mapped; keep data */
     int cur_prot = get_prot(fd);
-    snprintf(nm, sizeof(nm), "ashmem-%.200s", name);
-    int n = (int)syscall(__NR_memfd_create, nm, VD_MFD_CLOEXEC);
+    int n;
+    if (is_memfd) {
+        snprintf(nm, sizeof(nm), "ashmem-%.200s", name);
+        n = (int)syscall(__NR_memfd_create, nm, VD_MFD_CLOEXEC);
+    } else {
+        static unsigned int nseq;
+        char path[272];
+        int plen = snprintf(path, sizeof(path), "/dev/vdshm/a%d-%u-", (int)getpid(), __sync_fetch_and_add(&nseq, 1));
+        size_t limit = 11 + 239;                                 /* filename < 240 bytes (well within NAME_MAX=255) */
+        if (plen < 0 || (size_t)plen >= limit) return 0;
+        size_t pos = (size_t)plen;
+        for (const char *s = name; *s; s++) {
+            if (*s == '%' || *s == '/') {
+                if (pos + 3 > limit) break;
+                path[pos++] = '%';
+                path[pos++] = '2';
+                path[pos++] = (*s == '/') ? 'F' : '5';
+            } else {
+                if (pos + 1 > limit) break;
+                path[pos++] = *s;
+            }
+        }
+        path[pos] = 0;
+        n = (int)syscall(__NR_openat, AT_FDCWD, path,
+                         O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW | VD_O_LARGEFILE, 0600);
+        if (n >= 0) syscall(__NR_unlinkat, AT_FDCWD, path, 0);
+    }
     if (n < 0) return 0;
     int fl = (int)syscall(__NR_fcntl, fd, F_GETFD);
     int replaced = (fl >= 0 && (int)syscall(__NR_dup3, n, fd, (fl & FD_CLOEXEC) ? O_CLOEXEC : 0) >= 0);
@@ -279,7 +306,8 @@ static int set_name(int fd, const char *name)
     return 0;
 }
 
-/* ASHMEM_GET_NAME: name from /proc (memfd "ashmem-<name>"); unnamed regions read "dev/ashmem" like the real driver */
+/* ASHMEM_GET_NAME: name from /proc (memfd "ashmem-<name>" or /dev/vdshm/a<pid>-<seq>-<escaped>);
+ * unnamed regions read "dev/ashmem" like the real driver */
 static void get_name(int fd, char *out)
 {
     char l[300];
@@ -289,6 +317,24 @@ static void get_name(int fd, char *out)
     if (!strncmp(l, MEMFD_PFX "-", sizeof(MEMFD_PFX)) && l[sizeof(MEMFD_PFX)]) {
         snprintf(out, 256, "%s", l + sizeof(MEMFD_PFX));
         return;
+    }
+    if (!strncmp(l, "/dev/vdshm/a", 12)) {
+        const char *p = strchr(l + 12, '-');
+        if (p) p = strchr(p + 1, '-');
+        if (p && p[1]) {
+            p++;
+            size_t o = 0;
+            while (*p && o < 255) {
+                if (p[0] == '%' && p[1] == '2' && (p[2] == 'F' || p[2] == '5')) {
+                    out[o++] = (p[2] == 'F') ? '/' : '%';
+                    p += 3;
+                } else {
+                    out[o++] = *p++;
+                }
+            }
+            out[o] = 0;
+            return;
+        }
     }
     strcpy(out, "dev/ashmem");
 }
