@@ -416,6 +416,45 @@ final class BlocksSettings {
                 host("RETURN_MODE=" + RETURN_V[i]);
                 UiMode.guide(a, UiMode.keyEffect("RETURN_MODE", RETURN_V[i], RETURN_L[i]));
             } })));
+        {
+            final java.util.List<String> saLabels = new java.util.ArrayList<String>();
+            final java.util.List<String> saValues = new java.util.ArrayList<String>();
+            saLabels.add("关闭（完整桌面）"); saValues.add("none");
+            saLabels.add("微信读书墨水屏版"); saValues.add("com.tencent.weread.eink");
+            try {
+                android.content.pm.PackageManager pm = a.getPackageManager();
+                Intent qi = new Intent(Intent.ACTION_MAIN); qi.addCategory(Intent.CATEGORY_LAUNCHER);
+                java.util.List<android.content.pm.ResolveInfo> ris = pm.queryIntentActivities(qi, 0);
+                java.util.List<String[]> extras = new java.util.ArrayList<String[]>();
+                java.util.Set<String> seen = new java.util.HashSet<String>();
+                seen.add("com.tencent.weread.eink"); seen.add(a.getPackageName());
+                if (ris != null) {
+                    for (android.content.pm.ResolveInfo ri : ris) {
+                        if (ri.activityInfo == null) continue;
+                        String pkg = ri.activityInfo.packageName;
+                        if (pkg == null || seen.contains(pkg) || pkg.startsWith("com.android.") || pkg.startsWith("com.veradroid.")) continue;
+                        seen.add(pkg);
+                        CharSequence lb = ri.loadLabel(pm);
+                        String nm = (lb != null && lb.length() > 0) ? lb.toString() : pkg;
+                        extras.add(new String[] { nm, pkg });
+                    }
+                }
+                java.util.Collections.sort(extras, new java.util.Comparator<String[]>() {
+                    @Override public int compare(String[] x, String[] y) { return x[0].compareToIgnoreCase(y[0]); }
+                });
+                for (String[] item : extras) { saLabels.add(item[0]); saValues.add(item[1]); }
+            } catch (Throwable ignored) { }
+            final String[] saL = saLabels.toArray(new String[saLabels.size()]);
+            final String[] saV = saValues.toArray(new String[saValues.size()]);
+            String curSa = cfg.get("SINGLE_APP");
+            if (curSa == null || curSa.length() == 0) curSa = "none";
+            add(g, Blocks.row(a, "单应用直达模式", "跳过桌面直达应用（老机型多省 ~45 MB 内存，重启 Android 生效；顶部下拉面板可切回）", new Blocks.Stepper(a, saL, idx(saV, curSa, 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    String v = saV[i];
+                    host("SINGLE_APP=" + ("none".equals(v) ? "" : v));
+                    UiMode.guide(a, "none".equals(v) ? "已关闭单应用直达，重启后恢复完整桌面" : "已设为直达「" + saL[i] + "」，重启 Android 后生效");
+                } })));
+        }
         LinearLayout btns = new LinearLayout(a);
         btns.setPadding(dp(10), dp(10), dp(10), dp(10));
         btns.addView(Blocks.button(a, "回 Kindle", false, new View.OnClickListener() { @Override public void onClick(View v) { HostLink.cmd("exit"); } }), Blocks.weight(1));
