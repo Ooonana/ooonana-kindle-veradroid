@@ -788,11 +788,10 @@ public class ReaderActivity extends Activity {
         if (lastX < 0 || w <= 0) { next(); return; }
         // 全屏下一页：无论经典还是方块风格，仅顶部条带唤出工具栏，其余区域一律下一页
         if (tapMode == 1) { if (lastY < h * 0.14f) toggleChrome(); else next(); return; }
-        // 方块风格：点屏幕中间一块叫出工具栏（顶上一条也算）
-        if (blk && lastX > w / 3f && lastX < w * 2 / 3f && lastY > h / 4f && lastY < h * 3 / 4f) { toggleChrome(); return; }
         // 三栏：左三分之一上一页、中间一栏叫出 / 收起工具栏、右三分之一下一页
         if (tapMode == 2) { if (lastX < w / 3f) prev(); else if (lastX > w * 2 / 3f) next(); else toggleChrome(); return; }
-        if (lastY < h * 0.14f) toggleChrome();
+        // 默认模式（tapMode == 0，经典与方块风格统一）：顶部条带或屏幕中间区域叫出工具栏，左边四分之一上一页，其余下一页
+        if (lastY < h * 0.14f || (lastX > w / 3f && lastX < w * 2 / 3f && lastY > h / 4f && lastY < h * 3 / 4f)) toggleChrome();
         else if (lastX < w / 4f) prev();
         else next();
     }

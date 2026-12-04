@@ -584,6 +584,9 @@ run_in_ns() {
             for _pkg in com.jd.app.reader.pro com.jingdong.app.reader; do
                 grep -qx "$_pkg" "$swgl" 2>/dev/null || printf '%s\n' "$_pkg" >> "$swgl"
             done
+            if grep -qx "app.reeden.eink" "$swgl" 2>/dev/null; then
+                sed -i '/^app\.reeden\.eink$/d' "$swgl" 2>/dev/null || true
+            fi
             chmod 644 "$swgl" 2>/dev/null || true
         fi
         upload_dir_fix 2>/dev/null     # 安装包暂存目录：Android 开机前就准备好（common.sh）

@@ -371,6 +371,7 @@ compile_idle_s() {
     d=$(( $(date +%s) - l )); [ $d -lt 0 ] && d=0; echo $d
 }
 compile_user_active() { [ "$(compile_idle_s)" -lt "${COMPILE_IDLE_S:-300}" ]; }
+compile_single_core() { [ "${CPU_CORES:-2}" -le 1 ] 2>/dev/null; }
 compile_charging() { [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ]; }
 # 开始编之前要有的可用内存（MB）：dex2oat 编一个大应用（微信读书 ~25 MB dex）要 150–250 MB。
 # 用户正在用：要求高得多（编译不能把前台应用挤进 zram），512 MB 机型按比例减半
@@ -448,6 +449,10 @@ compile_babysit() { # cmd 的 pid [包]
         # 用户在用、内存紧：停掉，等空闲再编
         if [ -n "$2" ] && [ -z "$killed" ] && compile_user_active && [ "$(mem_avail_mb)" -lt "$(compile_active_abort_mb)" ]; then
             compile_babysit_stop busy "$2" "compile: device in use and only $(mem_avail_mb) MB available, stopping dexopt of $2 (will retry when idle)"
+        fi
+        # 单核老机型（KT4 / PW3 / PW4 等）：编译中途用户开始活跃触屏时主动让出唯一核心，等空闲再续编（原有 odex 由 compile_keep_* 保着）
+        if [ -n "$2" ] && [ -z "$killed" ] && compile_single_core && [ "$(compile_idle_s)" -lt "${COMPILE_SINGLE_ACTIVE_S:-30}" ]; then
+            compile_babysit_stop busy "$2" "compile: single-core device in active use, pausing dexopt of $2 (will retry when idle)"
         fi
         # 自己的超时（dex2oat 自带的 9.5 分钟看门狗已用 --no-watch-dog 关掉）：默认 540 秒，必须小于 PackageManager 的 10 分钟看门狗。
         # 一次编译期间 PackageManager 一直拿着安装锁（mInstallLock）；这时它自己的线程上任何要这把锁的事（Android 里的安装 / 卸载 /
@@ -756,6 +761,10 @@ compile_worker() {
         tot=$(cat $W/compile.total 2>/dev/null)
         # 上次因为“在用 + 内存紧”停过：等用户不用了（COMPILE_IDLE_S 秒没摸屏）再开始，免得开了又停
         if [ -f $W/compile.needidle ] && compile_user_active; then
+            compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
+        fi
+        # 单核老机型（KT4 / PW3 / PW4 等）：用户在活跃触屏时暂缓启动 dex2oat，避免抢占唯一核心导致界面卡顿
+        if compile_single_core && [ "$(compile_idle_s)" -lt "${COMPILE_SINGLE_IDLE_S:-120}" ]; then
             compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
         fi
         # 桌面 / 输入法的 speed 编译（afterboot.sh 的 home_aot）在跑：一次只编一个，等它做完

@@ -109,7 +109,10 @@ rotate_apply() {
 # $1 = note：把桌面写好的 $X/ctl/feedback.txt 放进归档（feedback.txt）。内容只当数据拷贝，绝不解释；
 # 最多 4000 字节；是符号链接就不要（ctl 目录别的应用也能写，不能让它借此把 root 才读得到的文件带出去）。
 DIAG_URL=https://veradroid.wenjin.jp/api/diag/upload
-diag_result() { printf '%s\n' "$@" > $X/ctl/diag.upload.tmp && mv -f $X/ctl/diag.upload.tmp $X/ctl/diag.upload.result; touch $X/ctl/diag.upload.done; }
+diag_result() {
+    printf '%s\n' "$@" > $X/ctl/diag.upload.tmp && chmod 644 $X/ctl/diag.upload.tmp 2>/dev/null && mv -f $X/ctl/diag.upload.tmp $X/ctl/diag.upload.result
+    touch $X/ctl/diag.upload.done; chmod 644 $X/ctl/diag.upload.done 2>/dev/null
+}
 diag_upload() {
     rm -f $X/ctl/diag.upload.result
     fb=$X/home/feedback.txt
@@ -134,20 +137,49 @@ diag_upload() {
     rm -rf "$tgz" 2>/dev/null
     tar -czf "$tgz" -C "$d" . 2>/dev/null || { rm -rf "$tgz"; diag_result ok=0 "error=archive failed (disk full?)"; return 1; }
     [ -f "$tgz" ] && [ -s "$tgz" ] || { rm -rf "$tgz"; diag_result ok=0 "error=empty archive (disk full?)"; return 1; }
+    sz=$(stat -c %s "$tgz" 2>/dev/null || echo 0)
     id=$(cat "$SYS/device-id" 2>/dev/null | tr -cd '0-9A-Za-z' | cut -c1-40)
     [ -n "$id" ] || id=unknown
     hwmodel=$(cat "$SYS/model" 2>/dev/null | tr -cd '0-9A-Za-z_.-' | cut -c1-32)
     ver=$(cat "$SYS/version" 2>/dev/null | tr -cd '0-9A-Za-z_.-' | cut -c1-32)
-    r=$(curl -sS --max-time 120 -H "Expect:" -w '\nhttp=%{http_code}' -F "device_id=$id" -F "model=$hwmodel" -F "version=$ver" -F "file=@$tgz" "$DIAG_URL" 2>&1)
+    _co=; _dp=; _di=; _dd=
+    _nc=/mnt/base-us/veradroid/network.conf
+    if [ -f "$_nc" ] && [ ! -L "$_nc" ]; then
+        while IFS= read -r _l || [ -n "$_l" ]; do
+            _l=$(printf '%s' "$_l" | tr -d '\r')
+            case "$_l" in
+                VD_PROXY=*) _v=$(printf '%s' "${_l#VD_PROXY=}" | sed 's/^[" ]*//; s/[" ]*$//'); case "$_v" in ''|*[!A-Za-z0-9._:/@-]*) ;; *) _dp=$_v ;; esac ;;
+                VD_IP=*)    _v=$(printf '%s' "${_l#VD_IP=}"    | sed 's/^[" ]*//; s/[" ]*$//'); case "$_v" in ''|*[!0-9.]*) ;; *) _di=$_v ;; esac ;;
+                VD_DNS=*)   _v=$(printf '%s' "${_l#VD_DNS=}"   | sed 's/^[" ]*//; s/[" ]*$//'); case "$_v" in ''|*[!0-9.,]*) ;; *) _dd=$_v ;; esac ;;
+            esac
+        done < "$_nc"
+    fi
+    [ -n "$_dp" ] && _co="$_co -x $_dp"
+    [ -n "$_di" ] && _co="$_co --resolve veradroid.wenjin.jp:443:$_di --resolve veradroid.wenjin.jp:80:$_di"
+    [ -n "$_dd" ] && _co="$_co --dns-servers $_dd"
+    rc=0; r=; file=; _try=0; _insec=
+    while [ $_try -lt 2 ]; do
+        _try=$((_try + 1))
+        rc=0
+        r=$(curl $_co $_insec -sS --connect-timeout 20 --max-time 180 -H "Expect:" -w '\nhttp=%{http_code}' -F "device_id=$id" -F "model=$hwmodel" -F "version=$ver" -F "file=@$tgz" "$DIAG_URL" 2>&1) || rc=$?
+        file=$(printf '%s' "$r" | sed -n 's/.*"file" *: *"\([A-Za-z0-9._-]\{1,80\}\)".*/\1/p' | head -1)
+        [ -n "$file" ] && break
+        if { [ "$rc" = 60 ] || [ "$rc" = 77 ]; } && [ -z "$_insec" ]; then
+            t "diag upload: TLS CA verify failed (rc=$rc), retrying with -k"
+            _insec=-k
+            continue
+        fi
+        [ $_try -lt 2 ] && sleep 3
+    done
     rm -f "$tgz"
     echo "$r" > "$d/upload-result.txt"
-    file=$(printf '%s' "$r" | sed -n 's/.*"file" *: *"\([A-Za-z0-9._-]\{1,80\}\)".*/\1/p' | head -1)
     if [ -n "$file" ]; then
-        diag_result ok=1 "id=$file"; t "diag upload ok: $file"
+        diag_result ok=1 "id=$file"; t "diag upload ok: $file (${sz}B${_insec:+, tls-fallback})"
     else
         # 原因只留普通字符（会显示在桌面上），最多 120 个
         e=$(printf '%s' "$r" | tr '\n' ' ' | tr -cd 'A-Za-z0-9 .:=,_/()-' | cut -c1-120)
-        diag_result ok=0 "error=${e:-upload failed}"; t "diag upload failed: $e"
+        [ -n "$e" ] || e="curl rc=$rc"
+        diag_result ok=0 "error=$e"; t "diag upload failed (rc=$rc, ${sz}B): $e"
     fi
 }
 

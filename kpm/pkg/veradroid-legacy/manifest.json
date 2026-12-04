@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "id": "veradroid-legacy",
+  "name": "VeraDroid Legacy (PW4/KT4/KO3/PW3)",
+  "author": "VeraDroid",
+  "description": "VeraDroid for legacy Kindle models (PW4 / KT4 / Oasis 2 / Oasis 3 / PW3 / Voyage / PW2; Linux 3.0 & 4.1).",
+  "version": "0.1.0",
+  "dependencies": [],
+  "supported_platforms": [
+    "kindlehf",
+    "kindlepw2"
+  ]
+}
