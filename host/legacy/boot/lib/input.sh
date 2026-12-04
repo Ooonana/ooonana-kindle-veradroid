@@ -10,6 +10,9 @@ input_sysname() {   # $1 = 设备名；打印它的 eventN
         [ "$(cat $d/name 2>/dev/null)" = "$1" ] && { ls $d | grep '^event'; return; }
     done
 }
+input_find_accel() {
+    awk '/^N: Name=/ { n=tolower($0) } /^H: Handlers=/ { if (n ~ /(bma2x2|bma_interrupt|kx132|accel|accelerometer|lis2d|mc34|kxtj|kxcj|stk8|lsm6|bmi160|mma8|orientation)/ && n !~ /(touch|tablet|pen|button|key|gesture_tap|veradroid|power|hall|gpio|volume)/) { for (i=1;i<=NF;i++) if (match($i,/event[0-9]+$/)) { print "/dev/input/" substr($i,RSTART); exit } } }' /proc/bus/input/devices 2>/dev/null
+}
 input_start() { input_touch_start || return 1; bt_start; return 0; }
 input_touch_start() {
     # Firmware 5.19.5 renamed some PW6 touch nodes. Match common FocalTech/Elan/
@@ -58,10 +61,14 @@ input_touch_start() {
     # 改设置后下一次触摸就生效，所以这里总是打开
     cm=2000
     gestures_write
+    ACCELDEV=$(input_find_accel)
+    [ -n "$ACCELDEV" ] && t "input: accel device $ACCELDEV (mode ${ACCEL_MODE:-modern})"
+    if [ -n "$ACCELDEV" ] || [ "${HAS_ACCEL:-0}" = 1 ]; then ACCEL_HW=1; else ACCEL_HW=0; fi
+    export ACCEL_HW
     # 边缘手势条的宽度（像素）：120 是按 300 ppi 定的（约 10 mm）；PW2 212 ppi 用 85 才是同样的 10 mm（机型文件 TOUCH_EDGE_PX）。
     # 长按 / 滑动的判定距离按同一比例（120 时就是以前的 60 / 80）
     ge=${TOUCH_EDGE_PX:-120}; case "$ge" in ''|*[!0-9]*) ge=120 ;; esac
-    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge $ge --window ${G_WINDOW:-40} --edge-hold 100 --edge-swipe $((ge * 2 / 3)) --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg --touch-stamp $X/lasttouch --rt ${INPUT_RT:-5} $(input_cpufreq_arg) $(rot_args) >$W/input.err 2>&1 &
+    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge $ge --window ${G_WINDOW:-40} --edge-hold 100 --edge-swipe $((ge * 2 / 3)) --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg --touch-stamp $X/lasttouch ${ACCELDEV:+--accel $ACCELDEV --accel-mode ${ACCEL_MODE:-modern}} --rt ${INPUT_RT:-5} $(input_cpufreq_arg) $(rot_args) >$W/input.err 2>&1 &
     echo $! > $W/input.pid
     i=0; while [ $i -lt 20 ]; do
         vt=$(input_sysname veradroid-touch); vk=$(input_sysname veradroid-keys)

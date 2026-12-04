@@ -146,6 +146,8 @@ case "$1" in
     br) POS=br; run_action "${G_BR:-none}" ;;
     eb) POS=b; run_action "$2" ;;                               # 底边分三段（veradroid-input 传来的是动作名，run_action 只认白名单）
     hint)   case "$2" in back) POS=b; hint back "BACK|返回" ;; esac ;;   # 底边上滑 / 双指左右滑：返回键已经由 veradroid-input 发出
+    auto-rotate-0|auto-rotate-90|auto-rotate-180|auto-rotate-270)
+            send "rotate ${1#auto-rotate-}" ;;
     poke)   touch $W/lastinput 2>/dev/null   # 最近一次触摸（后台预编译据此判断“有人在用”，compile.sh）
             lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
 esac

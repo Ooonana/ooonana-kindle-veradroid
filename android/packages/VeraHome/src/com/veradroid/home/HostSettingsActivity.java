@@ -219,6 +219,10 @@ public class HostSettingsActivity extends Activity {
         stepper("屏幕旋转", "画面顺时针转。同向翻转（0°↔180° / 90°↔270°）立即生效；横竖互换会弹窗确认后重启 Android（约 20 秒）。",
             "KFB_ROTATE", new String[] { "竖屏（0°）", "倒过来（180°）", "横屏（90°，会重启）", "横屏（270°，会重启）" },
             new String[] { "0", "180", "90", "270" }, "0", null);
+        if ("1".equals(host.get("ACCEL_HW"))) {
+            stepper("重力自动翻转（0°↔180°）", "左右手翻转自动倒屏，实体翻页键同步对调",
+                "KFB_AUTO_ROTATE", new String[] { "关", "开" }, new String[] { "0", "1" }, "1", null);
+        }
         section("刷新模式（与单应用优化统一，全部自带去残影）");
         stepper("全局刷新模式", "高清：最锐利 · 均衡：推荐 · 快速：快刷+停手补刷 · 极速：A2 最跟手+自动全清残影。选“自定义”才展开下方细项。",
             "KFB_SMOOTH", new String[] { "自定义", "快速（DU）", "均衡（推荐）", "高清（画质）", "极速（A2）" }, new String[] { "0", "1", "2", "3", "4" }, "2",

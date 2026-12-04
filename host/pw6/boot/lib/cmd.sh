@@ -100,6 +100,7 @@ rotate_apply() {
         gestures_write
         epd_send ROT $rnew
         echo $rnew > $W/rotate
+        [ -n "$PAGE_KEYS" ] && type page_keys_apply >/dev/null 2>&1 && page_keys_apply
         t "rotate $rold -> $rnew (live)"
     else
         t "rotate $rold -> $rnew: restarting Android with the new size"

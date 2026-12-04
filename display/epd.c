@@ -565,6 +565,81 @@ static int maybe_animate(FBInkConfig *c, int w, int h, int flash)
     return 1;
 }
 
+/* Software strip-wipe page-turn animation for i.MX EPDC panels (!g_is_mtk).
+   Splits (x, y, w, h) into N = clamp(anim_steps / 2, 4, 8) non-overlapping strips along the
+   rotated sweep axis and pushes each strip with is_flashing = false (no wait_for_complete
+   between strips, 18 ms pacing) so i.MX's 16 hardware LUTs are never exhausted and strips
+   never collide. Returns: 1 = animated (drawn), 0 = not triggered, <0 = fbink error. */
+static int imx_swipe_draw(const uint8_t *gray_src, int x, int y, int w, int h, FBInkConfig *c, int flash)
+{
+    if (g_is_mtk || flash || anim_mode <= 0) return 0;
+    if ((long)w * h <= (long)W * H * anim_min_pct / 100) return 0;
+    int n = anim_steps / 2;
+    if (n < 4) n = 4;
+    if (n > 8) n = 8;
+    int dir = anim_dir;
+    switch (anim_mode) {
+    case 2: dir = 2; break;   /* left */
+    case 3: dir = 3; break;   /* right */
+    case 4: dir = 1; break;   /* up */
+    case 5: dir = 0; break;   /* down */
+    default: break;           /* 1: follow DIR from the touch daemon */
+    }
+    dir = rot_dir(dir);
+    int horiz = (dir == 2 || dir == 3);
+    int axis_len = horiz ? w : h;
+    if (axis_len < n * 8) return 0;
+
+    int b[9];
+    b[0] = 0;
+    b[n] = axis_len;
+    for (int i = 1; i < n; i++) {
+        int cut = (axis_len * i) / n;
+        if (horiz) cut &= ~7;
+        if (cut <= b[i - 1]) cut = b[i - 1] + (horiz ? 8 : 1);
+        if (cut >= axis_len) cut = axis_len - 1;
+        b[i] = cut;
+    }
+
+    FBInkConfig sc = *c;
+    sc.is_flashing = false;
+    sc.is_animated = false;
+    sc.no_refresh = false;
+    c->is_flashing = false;
+    c->is_animated = false;
+
+    fprintf(stderr, "epd: imx-swipe mode=%d dir=%d strips=%d\n", anim_mode, dir, n);
+
+    static uint8_t *strip_buf = NULL;
+    static size_t strip_cap = 0;
+    int rc = 0;
+    int rev = (dir == 2 || dir == 1); /* left: right-to-left; up: bottom-to-top */
+
+    for (int s = 0; s < n; s++) {
+        int idx = rev ? (n - 1 - s) : s;
+        if (horiz) {
+            int sx = b[idx], sw = b[idx + 1] - b[idx];
+            if (sw <= 0) continue;
+            size_t need = (size_t)sw * h;
+            if (need > strip_cap) {
+                uint8_t *nb = realloc(strip_buf, need);
+                if (!nb) return -1;
+                strip_buf = nb; strip_cap = need;
+            }
+            for (int j = 0; j < h; j++)
+                memcpy(strip_buf + (size_t)j * sw, gray_src + (size_t)j * w + sx, (size_t)sw);
+            rc = fbink_print_raw_data(fbfd, strip_buf, sw, h, need, (short)(x + sx), (short)y, &sc);
+        } else {
+            int sy = b[idx], sh = b[idx + 1] - b[idx];
+            if (sh <= 0) continue;
+            rc = fbink_print_raw_data(fbfd, gray_src + (size_t)sy * w, w, sh, (size_t)w * sh, (short)x, (short)(y + sy), &sc);
+        }
+        if (rc < 0) return rc;
+        if (s + 1 < n) usleep(18000);
+    }
+    return 1;
+}
+
 static void on_sig(int s) { (void)s; quit = 1; }
 
 /* 浅色过滤 thresholds, on the source luma (before the contrast curve, so a level means the same background colours at
@@ -1290,11 +1365,21 @@ static int push(const uint8_t *rgba, int x, int y, int w, int h, int mode)
     text_no_dither(&c, buf, w, h);
     int anim = maybe_animate(&c, w, h, flash);
     long long t0 = now_ms();
+    int rc = 0;
+    if (!g_is_mtk && !use_color && anim_mode > 0) {
+        int imx_rc = imx_swipe_draw(buf, x, y, w, h, &c, flash);
+        if (imx_rc != 0) {
+            anim = imx_rc > 0 ? 1 : 0;
+            rc = imx_rc < 0 ? imx_rc : 0;
+            goto push_done;
+        }
+    }
     if (g_cfa || g_rawmtk) c.no_refresh = true;
-    int rc = use_color
+    rc = use_color
         ? fbink_print_raw_data(fbfd, rbuf, w, h, (size_t)w * h * 4, (short)x, (short)y, &c)
         : fbink_print_raw_data(fbfd, buf, w, h, (size_t)w * h, (short)x, (short)y, &c);
     if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x, y, w, h, &c);
+push_done:;
     fprintf(stderr, "epd: %dx%d+%d+%d mode=%d wfm=%d full=%d anim=%d -> %d (%lld ms)\n", w, h, x, y, mode, c.wfm_mode, c.is_flashing, anim, rc, now_ms() - t0);
     if (rc >= 0) {
         busy_add(x, y, w, h, t0, c.is_animated);
@@ -1596,6 +1681,14 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     }
     const uint8_t *gray_src = mono ? mono : buf;
     int rc;
+    if (!g_is_mtk && !g_cleaning && !g_scroll && !g_noanim && !use_color && !g_color_bpp32 && anim_mode > 0) {
+        int imx_rc = imx_swipe_draw(gray_src, x, y, w, h, &c, flash);
+        if (imx_rc != 0) {
+            anim = imx_rc > 0 ? 1 : 0;
+            rc = imx_rc < 0 ? imx_rc : 0;
+            goto after_draw;
+        }
+    }
     if (use_color) {
         rc = fbink_print_raw_data(fbfd, rgba_buf, w, h, (size_t)w * h * 4, (short)x, (short)y, &c);
     } else if (g_color_bpp32) {
@@ -1624,6 +1717,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
         rc = fbink_print_raw_data(fbfd, gray_src, w, h, (size_t)w * h, (short)x, (short)y, &c);
     }
     if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x, y, w, h, &c);
+after_draw:;
     /* flash=1 only for the GC16 / GCC16 full refresh that really flashes (REAGL / GLRC16 is also sent FULL but does not flash) */
     int fl = c.is_flashing && (c.wfm_mode == WFM_GC16 || c.wfm_mode == WFM_GCC16);
     if (fl && rc >= 0) n_flash++;
@@ -2040,13 +2134,13 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         }
         anim_bbox_area = (long)(abx1 - abx0) * (aby1 - aby0);
     }
-    if (g_is_mtk && mode != M_FULL && !g_scroll &&
-        (anim_next || (anim_mode &&
+    if ((g_is_mtk || anim_mode > 0) && mode != M_FULL && !g_scroll &&
+        ((g_is_mtk && anim_next) || (anim_mode &&
                        (flip_total > (long)W * H * anim_min_pct / 100 ||
                         (anim_bbox_area > (long)W * H * anim_min_pct / 100 &&
                          flip_total * 100 >= (long)W * H * 15))))) {
-        /* 整页变化交给硬件滑动动画；到 KFB_FLASH 页数时上面已经改成停下来以后整屏闪刷 */
-        anim_next = 1;
+        /* 整页变化交给滑动动画（MTK 硬件 / i.MX 分条渐进）；到 KFB_FLASH 页数时上面已经改成停下来以后整屏闪刷 */
+        if (g_is_mtk) anim_next = 1;
         push_region_src(y8_zerocopy ? fby8map : cur_y8, 0, 0, W, H, M_AUTO);
         fr_valid = 0; bg_dirty = 0;
         return 0;

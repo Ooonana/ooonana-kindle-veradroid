@@ -10,6 +10,9 @@ input_sysname() {   # $1 = 设备名；打印它的 eventN
         [ "$(cat $d/name 2>/dev/null)" = "$1" ] && { ls $d | grep '^event'; return; }
     done
 }
+input_find_accel() {
+    awk '/^N: Name=/ { n=tolower($0) } /^H: Handlers=/ { if (n ~ /(bma2x2|bma_interrupt|kx132|accel|accelerometer|lis2d|mc34|kxtj|kxcj|stk8|lsm6|bmi160|mma8|orientation)/ && n !~ /(touch|tablet|pen|button|key|gesture_tap|veradroid|power|hall|gpio|volume)/) { for (i=1;i<=NF;i++) if (match($i,/event[0-9]+$/)) { print "/dev/input/" substr($i,RSTART); exit } } }' /proc/bus/input/devices 2>/dev/null
+}
 input_start() { input_touch_start || return 1; bt_start; return 0; }
 input_touch_start() {
     # Firmware 5.19.5 renamed some PW6 touch nodes. Match common FocalTech/Elan/
@@ -46,8 +49,12 @@ input_touch_start() {
     # gesture_tap 上的按键（只在 devcap 允许的机器上跑）。有这个设备就交给 veradroid-input，Android 在前台时变成翻页键。
     TAPDEV=$(input_find '"gesture_tap"')
     [ -n "$TAPDEV" ] && t "input: bezel tap device $TAPDEV"
+    ACCELDEV=$(input_find_accel)
+    [ -n "$ACCELDEV" ] && t "input: accel device $ACCELDEV (mode ${ACCEL_MODE:-modern})"
+    if [ -n "$ACCELDEV" ] || [ "${HAS_ACCEL:-0}" = 1 ]; then ACCEL_HW=1; else ACCEL_HW=0; fi
+    export ACCEL_HW
     : > $W/input.err   # 追加方式打开（同 epd.log：watchdog 的 log_cap 会截短它）
-    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge 120 --window ${G_WINDOW:-40} --edge-hold 100 --edge-swipe 80 --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg ${TAPDEV:+--tapdev $TAPDEV} --rt ${INPUT_RT:-0} $(input_cpufreq_arg) $(type idle_vinput_args >/dev/null 2>&1 && idle_vinput_args) $(rot_args) >>$W/input.err 2>&1 &
+    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge 120 --window ${G_WINDOW:-40} --edge-hold 100 --edge-swipe 80 --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg ${TAPDEV:+--tapdev $TAPDEV} ${ACCELDEV:+--accel $ACCELDEV --accel-mode ${ACCEL_MODE:-modern}} --rt ${INPUT_RT:-0} $(input_cpufreq_arg) $(type idle_vinput_args >/dev/null 2>&1 && idle_vinput_args) $(rot_args) >>$W/input.err 2>&1 &
     echo $! > $W/input.pid
     # 每 50 毫秒看一次（以前 200 毫秒），最多仍是 4 秒
     i=0; while [ $i -lt 80 ]; do

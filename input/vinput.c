@@ -131,6 +131,11 @@ static const char *LOGF = "/dev/null", *ACT = "", *FLAGF = NULL, *INJECT = NULL,
 static int G_EDGE_BACK = 1, G_EDGE_PANEL = 1, G_TWO_TAP = 1, G_TWO_LONG = 1, G_TWO_BACK = 1, G_TWO_SLIDE = 1;
 static int G_TAP = 1, G_TAP_KEY = KEY_VOLUMEDOWN;   /* bezel double tap (gesture_tap) -> this key, see the header */
 static int tapfd = -1;
+static const char *ACCELDEV = NULL;
+static int ACCEL_LEGACY = 0, accelfd = -1, G_AUTO_ROTATE = 0;
+static int accel_pending_rot = -1;
+static long long accel_due_ms = 0;
+#define ACCEL_DEBOUNCE_MS 700
 static long long last_poke = 0;   /* CLOCK_MONOTONIC ms of the last powerd poke (shared by touch and bezel tap) */
 static int BOOST_MS = 150, BOOST_KHZ = 0, SCROLL_PX = 20, PASS_PX = 12;
 static int TAP_PX = 28;       /* gconf TAP_PX: tap dead zone (px on a 1272 px wide panel, scaled), see dz_forward; 0 = off */
@@ -188,6 +193,7 @@ static void gconf_load(void)
     gconf_sig = sig;
     G_EDGE_BACK = G_EDGE_PANEL = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = 1; G_BACK_EXCLUDE[0] = 0; G_EDGE_SENS = 1;
     G_TAP = 1; G_TAP_KEY = KEY_VOLUMEDOWN; snprintf(G_CORNERS, sizeof(G_CORNERS), "all");
+    G_AUTO_ROTATE = (ACCELDEV && ACCELDEV[0]) ? 1 : 0;
     BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; RT_GCONF = -1; HELD_REPLAY = 0; TAP_PX = 28;
     G_EDGE_THIRDS = 0; G_EB_HOLD_MS = 500;
     for (int i = 0; i < 4; i++) snprintf(G_EB[i], sizeof(G_EB[i]), "%s", EB_DEF[i]);
@@ -205,6 +211,7 @@ static void gconf_load(void)
             else if (!strcmp(line, "G_TWO_BACK")) G_TWO_BACK = b;
             else if (!strcmp(line, "G_TWO_SLIDE")) G_TWO_SLIDE = b;
             else if (!strcmp(line, "G_TAP")) G_TAP = b;
+            else if (!strcmp(line, "AUTO_ROTATE")) G_AUTO_ROTATE = b;
             else if (!strcmp(line, "G_EDGE_THIRDS")) G_EDGE_THIRDS = b;
             else if (!strcmp(line, "G_EB_HOLD_MS")) { G_EB_HOLD_MS = atoi(v); if (G_EB_HOLD_MS < 200 || G_EB_HOLD_MS > 3000) G_EB_HOLD_MS = 500; }
             else if (!strncmp(line, "G_EB_", 5)) {
@@ -1499,6 +1506,76 @@ static void inj_frame(int tid, int x, int y)
     rot_frame(fr, n, 0);
     handle_frame(fr, n);
 }
+static int accel_map(int val)
+{
+    if (ACCEL_LEGACY) {
+        switch (val) {
+        case 15: case 17: case 19: return 0;
+        case 16: case 18: case 20: return 180;
+        case 21: return 90;
+        case 22: return 270;
+        default: return -1;
+        }
+    }
+    switch (val) {
+    case 15: return 0;
+    case 16: return 180;
+    case 17: return 90;
+    case 18: return 270;
+    default: return -1;
+    }
+}
+
+static void accel_on_target(int target)
+{
+    if (target != 0 && target != 90 && target != 180 && target != 270) return;
+    gconf_load();
+    if (!G_AUTO_ROTATE || paused) { accel_pending_rot = -1; accel_due_ms = 0; return; }
+    if ((target % 180) != (ROT % 180) || target == ROT) {
+        if (accel_pending_rot >= 0) logf_("accel: cancelled pending %d (target=%d ROT=%d)", accel_pending_rot, target, ROT);
+        accel_pending_rot = -1;
+        accel_due_ms = 0;
+        return;
+    }
+    accel_pending_rot = target;
+    accel_due_ms = now_ms() + ACCEL_DEBOUNCE_MS;
+    logf_("accel: pending %d -> %d (debounce %dms)", ROT, target, ACCEL_DEBOUNCE_MS);
+}
+
+static void accel_read(void)
+{
+    struct input_event ev;
+    for (;;) {
+        ssize_t n = read(accelfd, &ev, sizeof(ev));
+        if (n == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_ABS && ev.code == ABS_PRESSURE) {
+                int deg = accel_map(ev.value);
+                if (deg >= 0) accel_on_target(deg);
+            }
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        logf_("accel gone (%s), auto-rotate off", n < 0 ? strerror(errno) : "eof");
+        close(accelfd); accelfd = -1;
+        accel_pending_rot = -1; accel_due_ms = 0;
+        return;
+    }
+}
+
+static void accel_check_due(long long now_t)
+{
+    if (accel_pending_rot < 0 || accel_due_ms <= 0 || now_t < accel_due_ms) return;
+    int target = accel_pending_rot;
+    accel_pending_rot = -1;
+    accel_due_ms = 0;
+    gconf_load();
+    if (paused || !G_AUTO_ROTATE || (target % 180) != (ROT % 180) || target == ROT) return;
+    char act[32];
+    snprintf(act, sizeof(act), "auto-rotate-%d", target);
+    logf_("accel: fire %s (ROT=%d)", act, ROT);
+    action(act, NULL);
+}
+
 static void inject_cmd(int fd)
 {
     char buf[256];
@@ -1507,12 +1584,17 @@ static void inject_cmd(int fd)
     buf[n] = 0;
     char *save = NULL;
     for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        int x1, y1, x2, y2, ms;
+        int x1, y1, x2, y2, ms, deg;
         /* an injected finger is not in the kernel's slots: without this the stuck watchdog lifted a "down" injected more
            than --stuck-ms after the last real panel event within one tick, and down / move / up tests never got a move */
         last_hw_ms = now_ms();
         if (!strncmp(line, "reset", 5) && (line[5] == 0 || line[5] == ' ')) {
             touch_reset(line[5] ? line + 6 : "host");
+        } else if (sscanf(line, "accel %d", &deg) == 1) {
+            if (deg == 0 || deg == 90 || deg == 180 || deg == 270) {
+                logf_("inject accel %d", deg);
+                accel_on_target(deg);
+            }
         } else if (sscanf(line, "down %d %d", &x1, &y1) == 2) {
             logf_("inject down %d,%d", x1, y1);
             inj_frame(77, x1, y1);          /* returns at once: the poll tick decides when the press is handed to Android */
@@ -1595,6 +1677,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--rotate") && i + 1 < argc) { ROT = atoi(argv[++i]); ROT_ON = 1; }
         else if (!strcmp(argv[i], "--vw") && i + 1 < argc) VW = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--tapdev") && i + 1 < argc) TAPDEV = argv[++i];
+        else if (!strcmp(argv[i], "--accel") && i + 1 < argc) ACCELDEV = argv[++i];
+        else if (!strcmp(argv[i], "--accel-mode") && i + 1 < argc) ACCEL_LEGACY = !strcmp(argv[++i], "legacy");
         else if (!strcmp(argv[i], "--epd-fifo") && i + 1 < argc) EPDF = argv[++i];
         else if (!strcmp(argv[i], "--rt") && i + 1 < argc) RT_PRIO = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--stuck-ms") && i + 1 < argc) STUCK_MS = atoi(argv[++i]);
@@ -1651,6 +1735,11 @@ int main(int argc, char **argv)
         if (tapfd < 0) fprintf(stderr, "tapdev %s: %s\n", TAPDEV, strerror(errno));
         else if (ioctl(tapfd, EVIOCGRAB, 1) < 0) perror("EVIOCGRAB tapdev");
     }
+    if (ACCELDEV && ACCELDEV[0]) {
+        accelfd = open(ACCELDEV, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (accelfd < 0) fprintf(stderr, "accel %s: %s\n", ACCELDEV, strerror(errno));
+        else logf_("accel: %s mode=%s", ACCELDEV, ACCEL_LEGACY ? "legacy" : "modern");
+    }
     {
         struct input_absinfo ai;
         if (src_proto == PROTO_B && ioctl(tfd, EVIOCGABS(ABS_MT_SLOT), &ai) == 0 && ai.value >= 0 && ai.value < MAXSLOT) hw_slot = cur_slot = ai.value;
@@ -1675,6 +1764,8 @@ int main(int argc, char **argv)
             scroll_sent = 0;
             prev_any = 0;
             dz_on = 0;
+            accel_pending_rot = -1;
+            accel_due_ms = 0;
             if (!paused) { release_android(1, "released to the Kindle"); ioctl(tfd, EVIOCGRAB, 0); if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0); paused = 1; md = IDLE; nheld = 0; nf = 0; memset(sl, 0, sizeof(sl)); memset(as_, 0, sizeof(as_)); st_btn = 0; logf_("released"); }
         }
         if (want_grab) {
@@ -1690,7 +1781,8 @@ int main(int argc, char **argv)
         long long now_t = now_ms();
         if (boost_until && now_t >= boost_until) boost_end();
         else if (boost_on && !boost_until && boost_t0 && now_t - boost_t0 >= BOOST_HOLD_MAX_MS) boost_end();
-        struct pollfd pf[3] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 }, { tapfd, POLLIN, 0 } };
+        accel_check_due(now_t);
+        struct pollfd pf[4] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 }, { tapfd, POLLIN, 0 }, { accelfd, POLLIN, 0 } };
         /* Exact deadline poll timeout: avoids 100 Hz wakeups during touch hold and removes up to 10 ms jitter on WINDOW_MS / EDGE_HOLD_MS */
         int pto = -1;
         long long dl = -1;
@@ -1706,13 +1798,19 @@ int main(int argc, char **argv)
         if (STUCK_MS > 0 && (out_any() || count_active())) { int w = STUCK_MS / 4 > 10 ? STUCK_MS / 4 : 10; if (pto < 0 || w < pto) pto = w; }
         if (boost_until) { long long left = boost_until - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
         else if (boost_on && boost_t0) { long long left = (boost_t0 + BOOST_HOLD_MAX_MS) - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
-        int pr = poll(pf, 3, pto);   /* a negative fd is skipped by poll */
+        if (accel_pending_rot >= 0 && accel_due_ms > 0) { long long left = accel_due_ms - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
+        int pr = poll(pf, 4, pto);   /* a negative fd is skipped by poll */
+        if (pr > 0 && accelfd >= 0 && (pf[3].revents & (POLLIN | POLLERR | POLLHUP))) {
+            accel_read();
+            if (!(pf[0].revents & POLLIN) && !(ifd >= 0 && (pf[1].revents & POLLIN)) && !(tapfd >= 0 && (pf[2].revents & (POLLIN | POLLERR | POLLHUP)))) continue;
+        }
         if (pr > 0 && tapfd >= 0 && (pf[2].revents & (POLLIN | POLLERR | POLLHUP))) {
             tap_read();
             if (!(pf[0].revents & POLLIN) && !(ifd >= 0 && (pf[1].revents & POLLIN))) continue;
         }
         if (pr > 0 && ifd >= 0 && (pf[1].revents & POLLIN)) { inject_cmd(ifd); if (!(pf[0].revents & POLLIN)) continue; }   /* nothing to time while idle: sleep until a touch or a signal */
         if (pr == 0) {
+            accel_check_due(now_ms());
             /* idle tick: lets PENDING expire and long presses fire without new events */
             if (md == PENDING && now_ms() - t_down >= WINDOW_MS) {
                 if (count_active() >= 2 && two_any()) {
@@ -1816,6 +1914,7 @@ int main(int argc, char **argv)
     if (touch_ts_ptr) { munmap((void *)touch_ts_ptr, sizeof(uint64_t)); touch_ts_ptr = NULL; }
     ioctl(tfd, EVIOCGRAB, 0);
     if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0);
+    if (accelfd >= 0) { close(accelfd); accelfd = -1; }
     ioctl(ufd, UI_DEV_DESTROY);
     if (kfd >= 0) ioctl(kfd, UI_DEV_DESTROY);
     logf_("boost: %lu times, scroll hints: %lu, idle thaws: %lu", n_boost, n_scroll, n_thaw);

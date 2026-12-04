@@ -374,6 +374,14 @@ final class BlocksSettings {
             }
         });
         add(hw, Blocks.row(a, "屏幕旋转", "支持四向旋转（点中间值可直选）", rotStep[0]));
+        if ("1".equals(cfg.get("ACCEL_HW"))) {
+            add(hw, Blocks.row(a, "重力自动翻转（0°↔180°）", "左右手翻转自动倒屏，实体翻页键同步对调", toggle(!"0".equals(cfg.get("KFB_AUTO_ROTATE")), new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) {
+                    host("KFB_AUTO_ROTATE=" + (on ? "1" : "0"));
+                    UiMode.guide(a, on ? "已开启重力自动翻转（0°↔180°）" : "已关闭重力自动翻转");
+                }
+            })));
+        }
         if (expert) {
             add(hw, Blocks.row(a, "界面刷新节奏", "30 Hz 省电，60 Hz 更跟手（重启生效）", new Blocks.Stepper(a, HZ_L, idx(HZ_V, cfg.get("KFB_HZ"), 0), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_HZ=" + HZ_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_HZ", HZ_V[i], HZ_L[i])); } })));
