@@ -1455,7 +1455,10 @@ public class HomeActivity extends Activity {
         String clock = Ui.clock(this) + (name.length() > 0 ? "    " + name : "");
         Map<String, String> st = HostLink.status(this);
         StringBuilder sb = new StringBuilder();
-        if ("0".equals(st.get("wifi"))) sb.append("Wi-Fi 关   ");
+        int wf = MiniLogic.wifiState(st.get("wifi"), st.get("lanip"));
+        if (wf == MiniLogic.WIFI_OFF) sb.append("Wi-Fi 关   ");
+        else if (wf == MiniLogic.WIFI_LINK) sb.append("Wi-Fi   ");
+        else sb.append("Wi-Fi 未连   ");
         if (st.get("battery") != null) {
             if ("1".equals(st.get("charging"))) sb.append("充电中 ");
             sb.append(st.get("battery")).append("%");

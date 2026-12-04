@@ -264,6 +264,8 @@ sleep_apply() { # saver | active
         epd_send FULL
         t "screensaver off, android thawed"
         sleep_plog "wake active (thawed, display restored)"
+        # 休眠期间充电/耗电后 Android（healthd）刚解冻，不等 watchdog（最长 120s 轮询）：立即触发电池 uevent 并更新 ctl/status
+        ( sleep 1; [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ] && { type status_write >/dev/null 2>&1 && status_write || { type status_bat_poke >/dev/null 2>&1 && status_bat_poke; }; } ) </dev/null >/dev/null 2>&1 3>&- &
         # 休眠期间 Wi-Fi 断过、重连（可能换了地址 / DNS）：等 Kindle 连上后从 Android 里查一次，不通就修（network.sh）
         type net_heal_kick >/dev/null 2>&1 && net_heal_kick resume 3>&-
         sleep_test_note wake.ok ;;

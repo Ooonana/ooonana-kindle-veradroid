@@ -209,13 +209,13 @@ public class VeraImeService extends InputMethodService {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(8), 0, dp(8), 0);
+        top.setPadding(dp(8), 0, dp(3), 0);
         composing = text("", 18, true);
         composing.setSingleLine(true);
         top.addView(composing, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         optionsKey = text("选项", 16, false);
         optionsKey.setGravity(Gravity.CENTER);
-        optionsKey.setPadding(dp(14), 0, dp(6), 0);
+        optionsKey.setPadding(dp(14), 0, dp(2), 0);
         optionsKey.setSoundEffectsEnabled(false);
         optionsKey.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openOptions(!optionsMode); }

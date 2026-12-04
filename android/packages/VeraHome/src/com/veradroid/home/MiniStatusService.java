@@ -178,7 +178,7 @@ public class MiniStatusService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         boolean right = MiniLogic.right(pos), top = MiniLogic.top(pos);
         int grav = (top ? Gravity.TOP : Gravity.BOTTOM) | (right ? Gravity.RIGHT : Gravity.LEFT);
-        int iconW = dp(26), h = dp(21), edge = dp(1);   // 小：不盖住阅读器顶上第一行字太多
+        int iconW = dp(22), h = dp(18), edge = 0;   // 贴顶紧凑：不遮挡应用右上角搜索栏/菜单按钮
         icon = new WifiIcon(this);
         icon.set(wifiNow);
         icon.setOnTouchListener(new View.OnTouchListener() {
@@ -193,13 +193,13 @@ public class MiniStatusService extends Service {
             wm.addView(icon, ip);
             // 固定宽度（不用 WRAP_CONTENT：窗口大小跟着文字变会让显示桥丢掉这一块）；有时间就宽一点
             boolean withClock = Store.prefs(this, "home").getBoolean(KEY_CLOCK, false);
-            WindowManager.LayoutParams tp = lp(dp(withClock ? 96 : 52), h, grav, edge + iconW, edge, true, "VeraMiniInfo");
+            int infoW = dp(withClock ? 82 : 44);
+            WindowManager.LayoutParams tp = lp(infoW, h, grav, edge + iconW, edge, true, "VeraMiniInfo");
             wm.addView(info, tp);
             if (btSup) {
                 btIcon = new StatusBarService.BtIconView(this, true);
                 btIcon.setState(btNow);
-                int infoW = dp(withClock ? 96 : 52);
-                wm.addView(btIcon, lp(dp(22), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
+                wm.addView(btIcon, lp(dp(18), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
             }
             shown = true;
         } catch (Throwable t) {
@@ -254,7 +254,7 @@ public class MiniStatusService extends Service {
             super(c);
             bg.setColor(Color.WHITE);
             line.setColor(Color.BLACK); line.setStyle(Paint.Style.STROKE); line.setStrokeWidth(Math.max(1, dp(1)));
-            txt.setColor(Color.BLACK); txt.setTextSize(dp(11)); txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(Color.BLACK); txt.setTextSize(dp(10)); txt.setTextAlign(Paint.Align.CENTER);
             txt.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             txt.setAntiAlias(false); txt.setSubpixelText(false);
         }

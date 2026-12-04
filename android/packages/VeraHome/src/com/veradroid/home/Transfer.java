@@ -238,29 +238,28 @@ final class Transfer {
         return true;
     }
 
-    /** 监听 port。先按 Android 的默认（"::"，IPv6 双栈）绑；老 Kindle 内核（3.0 / 4.1）没有 IPv6，这样绑一定是
-     * 失败（PW4 模拟器 strace：socket 已经是 AF_INET，bind 在 Java 里转换地址时就抛了异常，根本没发 bind 系统调用），以前 start() 就默默返回 false：传书页一直
-     * “传输已关闭”，点“打开传输”没反应（用户诊断：PW4 / Oasis，0.8.10）。这时改绑 IPv4 的 0.0.0.0。 */
+    /** 监听 port。优先显式绑 IPv4 0.0.0.0：传书地址与 slirp4netns 转发均为 IPv4，避免部分内核 bindv6only=1
+     * 时默认绑 "::" 成功却对所有 IPv4 连接回 TCP RST（ERR_CONNECTION_REFUSED）。仅在 IPv4 绑定失败且非端口占用时回退默认绑定。 */
     static ServerSocket open(int p) throws IOException {
         IOException first;
-        ServerSocket s = new ServerSocket();
-        try {
-            s.setReuseAddress(true);
-            s.bind(new InetSocketAddress(p));
-            return s;
-        } catch (IOException e) {
-            first = e;
-            try { s.close(); } catch (Exception ignored) { }
-        }
-        if (first instanceof java.net.BindException && !afNoSupport(first)) throw first;   // 真被占了：换端口
-        android.util.Log.i("Transfer", "port " + p + ": default bind failed (" + first + "), binding 0.0.0.0");
         ServerSocket s4 = new ServerSocket();
         try {
             s4.setReuseAddress(true);
             s4.bind(new InetSocketAddress(java.net.InetAddress.getByAddress(new byte[] { 0, 0, 0, 0 }), p));
             return s4;
         } catch (IOException e) {
+            first = e;
             try { s4.close(); } catch (Exception ignored) { }
+        }
+        if (first instanceof java.net.BindException && !afNoSupport(first)) throw first;   // 真被占了：换端口
+        android.util.Log.i("Transfer", "port " + p + ": 0.0.0.0 bind failed (" + first + "), trying wildcard");
+        ServerSocket s = new ServerSocket();
+        try {
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress(p));
+            return s;
+        } catch (IOException e) {
+            try { s.close(); } catch (Exception ignored) { }
             throw e;
         }
     }

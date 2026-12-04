@@ -42,6 +42,7 @@ public class StatusBarService extends Service {
     private View reserve;                       // 看不见的 TYPE_STATUS_BAR：只为让系统给应用留出顶部
     private static volatile boolean reserving;  // 占位窗口在：别的页面不用自己再让（Blocks.statusInset）
     private TextView clock, batt;
+    private WifiIconView wifiIcon;
     private BtIconView btIcon;
     private final Handler handler = new Handler();
     private final Runnable tick = new Runnable() {
@@ -164,6 +165,11 @@ public class StatusBarService extends Service {
         }
         java.util.Map<String, String> hst = null;
         try { hst = HostLink.status(this); } catch (Throwable ignored) { }
+        if (wifiIcon != null) {
+            boolean showWifi = cfg.optBoolean("wifi", true) && hst != null;
+            wifiIcon.setVisibility(showWifi ? View.VISIBLE : View.GONE);
+            if (showWifi) wifiIcon.setState(MiniLogic.wifiState(hst.get("wifi"), hst.get("lanip")));
+        }
         if (btIcon != null) {
             boolean showBt = cfg.optBoolean("battery", true) && cfg.optBoolean("bluetooth", true)
                 && hst != null && "1".equals(hst.get("btsupported"));
@@ -244,6 +250,11 @@ public class StatusBarService extends Service {
             tv.getPaint().setSubpixelText(false);
         }
         row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        wifiIcon = new WifiIconView(this);
+        wifiIcon.setVisibility(View.GONE);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(15), dp(14));
+        wp.rightMargin = dp(6);
+        row.addView(wifiIcon, wp);
         btIcon = new BtIconView(this, false);
         btIcon.setVisibility(View.GONE);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(14), dp(14));
@@ -385,6 +396,56 @@ public class StatusBarService extends Service {
         if (ctlOn) { CtlWatch.remove(ctl); ctlOn = false; }
         hide();
         super.onDestroy();
+    }
+
+    /** 三态 Wi-Fi 图标：已连上=实线三弧、开着未连=虚线三弧、关闭=带斜杠（纯黑白不抗锯齿）。 */
+    static final class WifiIconView extends View {
+        private final android.graphics.Paint arc = new android.graphics.Paint();
+        private final android.graphics.Paint dot = new android.graphics.Paint();
+        private final android.graphics.Paint slash = new android.graphics.Paint();
+        private final android.graphics.Paint halo = new android.graphics.Paint();
+        private final android.graphics.DashPathEffect dash = new android.graphics.DashPathEffect(new float[] { 3, 3 }, 0);
+        private final android.graphics.RectF oval = new android.graphics.RectF();
+        private int state = MiniLogic.WIFI_NOLINK;
+
+        WifiIconView(Context c) {
+            super(c);
+            int sw = Math.max(2, Ui.dp(c, 2));
+            arc.setStyle(android.graphics.Paint.Style.STROKE);
+            arc.setColor(Color.BLACK);
+            arc.setStrokeWidth(sw);
+            arc.setAntiAlias(false);
+            dot.setStyle(android.graphics.Paint.Style.FILL);
+            dot.setColor(Color.BLACK);
+            dot.setAntiAlias(false);
+            slash.setColor(Color.BLACK);
+            slash.setStrokeWidth(sw);
+            slash.setAntiAlias(false);
+            halo.setColor(Color.WHITE);
+            halo.setStrokeWidth(Math.max(4, Ui.dp(c, 4)));
+            halo.setAntiAlias(false);
+        }
+
+        void setState(int s) {
+            if (s != state) { state = s; invalidate(); }
+            else if (getWidth() == 0) invalidate();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, by = h * 0.86f, u = Math.min(w, h) * 0.125f;
+            c.drawCircle(cx, by - u * 0.2f, Math.max(1.5f, u * 0.55f), dot);
+            arc.setPathEffect(state == MiniLogic.WIFI_NOLINK ? dash : null);
+            for (int k = 1; k <= 3; k++) {
+                float r = u * (0.9f + k * 1.45f);
+                oval.set(cx - r, by - r, cx + r, by + r);
+                c.drawArc(oval, 225f, 90f, false, arc);
+            }
+            if (state == MiniLogic.WIFI_OFF) {
+                c.drawLine(w * 0.14f, h * 0.12f, w * 0.86f, h * 0.88f, halo);
+                c.drawLine(w * 0.14f, h * 0.12f, w * 0.86f, h * 0.88f, slash);
+            }
+        }
     }
 
     /** 三态蓝牙图标：已连上=实线、开着未连=虚线、关闭=带斜杠（与角落 Wi-Fi 图标一致，纯黑白不抗锯齿）。 */

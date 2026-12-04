@@ -95,7 +95,10 @@ final class CandidateBar extends View {
 
     private float arrowW() { return dp(44); }
     private float hideW() { return dp(60); }
-    private float nextRight(int w) { return w - hideW() - dp(4); }
+    /** Right edge inset dp(4) so with dp(2) centered stroke the outer right edge sits at w - dp(3), aligned with KeyRow's rightmost key. */
+    private float hideRight(int w) { return w - dp(4); }
+    private float hideLeft(int w) { return hideRight(w) - hideW(); }
+    private float nextRight(int w) { return hideLeft(w) - dp(4); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
@@ -130,7 +133,7 @@ final class CandidateBar extends View {
         float slop = dp(12);
         if (y < -slop || y > getHeight() + slop) return NONE;
         int w = getWidth();
-        if (x >= w - hideW() - dp(2)) return HIDE;
+        if (x >= hideLeft(w) - dp(2)) return HIDE;
         if (x < arrowW()) return hasPrev ? PREV : NONE;
         if (x > nextRight(w) - arrowW()) return hasNext ? NEXT : NONE;
         for (int k = 0; k < rects.size(); k++) {
@@ -201,8 +204,8 @@ final class CandidateBar extends View {
             chevron(c, arrowW() / 2, cy, -1, hasPrev, pressed == PREV);
             chevron(c, nextRight(w) - arrowW() / 2, cy, 1, hasNext, pressed == NEXT);
         }
-        // Always-visible one-tap hide keyboard button on the right edge
-        RectF hr = new RectF(w - hideW(), dp(2), w - dp(2), h - dp(2));
+        // Always-visible one-tap hide keyboard button aligned with the rightmost key column
+        RectF hr = new RectF(hideLeft(w), dp(4), hideRight(w), h - dp(4));
         boolean hdown = pressed == HIDE;
         if (hdown) c.drawRoundRect(hr, dp(6), dp(6), fill);
         c.drawRoundRect(hr, dp(6), dp(6), box);

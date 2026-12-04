@@ -1731,8 +1731,9 @@ after_draw:;
         busy_add(x, y, w, h, t0, c.is_animated);
         {   /* quality pass bookkeeping: REAGL / GLRC16 (sent FULL) and the GC16 / GCC16 FULL flash are full quality; GL16 FULL is full quality
                only where it stands in for REAGL (4-bit i.MX). 1-bit, swipes and collisions count as low quality. */
-            int fullq = c.is_flashing && (c.wfm_mode == WFM_GC16 || c.wfm_mode == WFM_GCC16 ||
-                                          c.wfm_mode == WFM_REAGL || c.wfm_mode == WFM_GLRC16 || c.wfm_mode == WFM_GL16);
+            int fullq = (c.is_flashing && (c.wfm_mode == WFM_GC16 || c.wfm_mode == WFM_GCC16 ||
+                                           c.wfm_mode == WFM_REAGL || c.wfm_mode == WFM_GL16)) ||
+                        (c.wfm_mode == WFM_GLRC16 && !coll);
             int lowq = c.wfm_mode == WFM_DU || c.wfm_mode == WFM_A2 || c.is_animated || coll;   /* AUTO picks a 16-gray waveform for gray content itself */
             qp_note(buf, x, y, w, h, fullq && !c.is_animated, lowq, t0, ib_done, ib_nt, ib_x0, ib_y0, ib_x1, ib_y1);
         }

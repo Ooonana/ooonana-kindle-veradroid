@@ -72,7 +72,7 @@ fwd_on() {
     # 传书网页打不开（用户诊断 连开了 5 次）。
     if [ "$(cat $W/mode 2>/dev/null)" = chroot ] || hostns; then
         fdev=$(sed -n 's/^iface=\([A-Za-z0-9_.-]*\)$/\1/p' $X/hostnet 2>/dev/null | head -1); [ -n "$fdev" ] || fdev=wlan0
-        iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null || iptables -I INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null
+        iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null
         if iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null; then echo "ipt:$1:$fdev" > $W/fwd.id; echo "$1" > $W/fwd.port; t "fwd: port $1 open on the Kindle firewall ($fdev, host network)"
         else t "fwd: could not open port $1 on the Kindle firewall"; fi
         return 0
@@ -85,7 +85,7 @@ fwd_on() {
     # 把手机 / 电脑从局域网发来的新连接全丢掉：网页打不开（PW5 真机；pw5-5192 模拟器：只有 slirp 转发时连接超时，
     # 加上这条 ACCEPT 后 200）。和共用网络模式一样临时放行这一个端口，关传书 / 停 Android 时撤掉。
     fdev=$(type wifi_dev >/dev/null 2>&1 && wifi_dev); [ -n "$fdev" ] || fdev=wlan0
-    iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null || iptables -I INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null
+    iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null
     if iptables -C INPUT -i $fdev -p tcp --dport $1 -j ACCEPT 2>/dev/null; then echo "$1:$fdev" > $W/fwd.ipt; t "fwd: port $1 open on the Kindle firewall ($fdev)"
     else t "fwd: could not open port $1 on the Kindle firewall ($fdev)"; fi
 }

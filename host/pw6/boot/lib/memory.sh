@@ -97,6 +97,63 @@ heap_fix() {
         fi
         heap_va_fix "$f"
     fi
+    model_prop_fix "$f"
+}
+
+# 将 build.prop 中通用的 VeraDroid 机型名替换为准确的 Kindle 机型名，避免微信读书等应用将设备识别为 "other"。
+# 仅在当前值为空或通用 VeraDroid/generic/AOSP 时写入，不覆盖用户自定义属性。
+model_prop_fix() {
+    mp_f=$1
+    [ -f "$mp_f" ] || return 0
+    mp_m=$(cat "$SYS/model" 2>/dev/null | tr -d '\r\n')
+    case "$mp_m" in
+        pw6) mp_name="Kindle Paperwhite 6" ;;
+        pw7) mp_name="Kindle Paperwhite 7" ;;
+        cs)  mp_name="Kindle Colorsoft" ;;
+        pw5) mp_name="Kindle Paperwhite 5" ;;
+        kt6) mp_name="Kindle 2024" ;;
+        kt7) mp_name="Kindle 2025" ;;
+        ks)  mp_name="Kindle Scribe" ;;
+        ks2) mp_name="Kindle Scribe 2" ;;
+        ks3) mp_name="Kindle Scribe 3" ;;
+        ksc) mp_name="Kindle Scribe Colorsoft" ;;
+        pw4) mp_name="Kindle Paperwhite 4" ;;
+        pw3) mp_name="Kindle Paperwhite 3" ;;
+        pw2) mp_name="Kindle Paperwhite 2" ;;
+        ko3) mp_name="Kindle Oasis 3" ;;
+        oa2) mp_name="Kindle Oasis 2" ;;
+        oa1) mp_name="Kindle Oasis" ;;
+        kv)  mp_name="Kindle Voyage" ;;
+        kt4) mp_name="Kindle" ;;
+        *)   mp_name="Kindle (VeraDroid)" ;;
+    esac
+    mp_cur=$(sed -n 's/^ro\.product\.model=//p' "$mp_f" | head -1)
+    case "$mp_cur" in
+        ""|VeraDroid*|generic*|AOSP*)
+            if grep -q '^ro\.product\.model=' "$mp_f"; then
+                sed -i "s|^ro\.product\.model=.*|ro.product.model=$mp_name|" "$mp_f"
+            else
+                echo "ro.product.model=$mp_name" >> "$mp_f"
+            fi ;;
+    esac
+    mp_br=$(sed -n 's/^ro\.product\.brand=//p' "$mp_f" | head -1)
+    case "$mp_br" in
+        ""|VeraDroid*|generic*|Android*)
+            if grep -q '^ro\.product\.brand=' "$mp_f"; then
+                sed -i "s|^ro\.product\.brand=.*|ro.product.brand=Kindle|" "$mp_f"
+            else
+                echo "ro.product.brand=Kindle" >> "$mp_f"
+            fi ;;
+    esac
+    mp_mf=$(sed -n 's/^ro\.product\.manufacturer=//p' "$mp_f" | head -1)
+    case "$mp_mf" in
+        ""|VeraDroid*|generic*|unknown*)
+            if grep -q '^ro\.product\.manufacturer=' "$mp_f"; then
+                sed -i "s|^ro\.product\.manufacturer=.*|ro.product.manufacturer=Amazon|" "$mp_f"
+            else
+                echo "ro.product.manufacturer=Amazon" >> "$mp_f"
+            fi ;;
+    esac
 }
 
 # 32 位应用的地址空间（ARMv7 内核 3G/1G：每个进程 3 GB）。ART 给 Java 堆按 heapsize 预留两块一样大的地址空间：主堆和
