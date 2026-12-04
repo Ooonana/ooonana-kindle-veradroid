@@ -380,6 +380,85 @@ wd_settings_sync() {
         type settings_load >/dev/null 2>&1 && settings_load
     fi
 }
+# 单应用模式看守：保护主进程（vdkeep + oom_score_adj=-500）；若进程消失且非面板/设置前台，
+# 崩溃/OOM 5 分钟内最多自动拉起 2 次，用户主动退出则冻结返回 Kindle 书库。
+single_app_guard() {
+    type single_app_active >/dev/null 2>&1 && single_app_active || return 0
+    [ -f "$W/booted" ] && [ -f "$W/single_app.started" ] || return 0
+    [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] || [ -f "$W/idlefz" ] || [ -f "$W/restarting" ] && return 0
+    if pidof "$SINGLE_APP" >/dev/null 2>&1; then
+        type single_app_protect >/dev/null 2>&1 && single_app_protect
+        return 0
+    fi
+    _sag_top=$(adb_sh_t 5 'dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp"' 2>/dev/null)
+    case "$_sag_top" in
+        *PanelActivity*|*HostSettingsActivity*|*AppDisplayActivity*|*WifiActivity*|*StorageActivity*|*TransferActivity*|*StoreActivity*|*BluetoothActivity*)
+            return 0 ;;
+    esac
+    _sag_crash=0
+    if dmesg 2>/dev/null | tail -n 40 | grep -qE "lowmemorykiller|Out of memory|Killing.*$SINGLE_APP"; then
+        _sag_crash=1
+    elif adb_sh_t 5 'logcat -b crash -d -t 5' 2>/dev/null | grep -qE "$SINGLE_APP|FATAL EXCEPTION|SIGSEGV|SIGABRT"; then
+        _sag_crash=1
+    elif adb_sh_t 5 'logcat -b events -d -t 15' 2>/dev/null | grep -q "am_crash.*$SINGLE_APP"; then
+        _sag_crash=1
+    fi
+    if [ "$_sag_crash" = 1 ]; then
+        read -r _sag_now _ < /proc/uptime; _sag_now=${_sag_now%%.*}
+        _sag_cnt=0
+        : > "$W/single_app.restarts.tmp"
+        if [ -f "$W/single_app.restarts" ]; then
+            while read -r _sag_t; do
+                case "$_sag_t" in ''|*[!0-9]*) continue ;; esac
+                if [ $((_sag_now - _sag_t)) -lt 300 ] 2>/dev/null; then
+                    echo "$_sag_t" >> "$W/single_app.restarts.tmp"
+                    _sag_cnt=$((_sag_cnt + 1))
+                fi
+            done < "$W/single_app.restarts"
+        fi
+        if [ "$_sag_cnt" -lt 2 ]; then
+            echo "$_sag_now" >> "$W/single_app.restarts.tmp"
+            mv -f "$W/single_app.restarts.tmp" "$W/single_app.restarts" 2>/dev/null || true
+            t "[single-app] $SINGLE_APP died unexpectedly, relaunching ($((_sag_cnt + 1))/2 in 5m)"
+            adb_sh_t 10 "monkey -p $SINGLE_APP -c android.intent.category.LAUNCHER 1" >/dev/null 2>&1 || true
+            return 0
+        fi
+        rm -f "$W/single_app.restarts.tmp"
+        t "[single-app] $SINGLE_APP crashed repeatedly (>=2 in 5m), returning to Kindle"
+        do_exit
+    fi
+    t "[single-app] $SINGLE_APP exited cleanly, returning to Kindle"
+    do_exit
+}
+# 单应用模式可选积极 Wi-Fi 省电（SINGLE_APP_AUTOWIFI=1）：无网络传输时立即开启 wlan0 power_save
+single_app_autowifi_tick() {
+    type single_app_active >/dev/null 2>&1 && single_app_active || return 0
+    [ "${SINGLE_APP_AUTOWIFI:-0}" = 1 ] || return 0
+    [ -f "$W/fwd.id" ] && return 0
+    if [ -f "$W/dl.active" ]; then
+        _saw_mt=$(stat -c %Y "$W/dl.active" 2>/dev/null || echo 0)
+        [ $(( $(date +%s) - _saw_mt )) -lt 35 ] 2>/dev/null && return 0
+    fi
+    _saw_d=$(type wifi_dev >/dev/null 2>&1 && wifi_dev || echo wlan0)
+    [ -d "/sys/class/net/$_saw_d" ] || return 0
+    read -r _saw_now _ < /proc/uptime; _saw_now=${_saw_now%%.*}
+    _saw_rx=0; [ -r "/sys/class/net/$_saw_d/statistics/rx_bytes" ] && read -r _saw_rx < "/sys/class/net/$_saw_d/statistics/rx_bytes"
+    _saw_tx=0; [ -r "/sys/class/net/$_saw_d/statistics/tx_bytes" ] && read -r _saw_tx < "/sys/class/net/$_saw_d/statistics/tx_bytes"
+    _saw_b=$(( ${_saw_rx:-0} + ${_saw_tx:-0} ))
+    _saw_pt=; _saw_pb=
+    [ -r "$W/sa.wifi.bytes" ] && read -r _saw_pt _saw_pb _ < "$W/sa.wifi.bytes"
+    echo "$_saw_now $_saw_b" > "$W/sa.wifi.bytes"
+    [ -n "$_saw_pt" ] || return 0
+    _saw_dt=$((_saw_now - _saw_pt))
+    [ "$_saw_dt" -gt 0 ] && [ $(( (_saw_b - ${_saw_pb:-0}) / _saw_dt )) -ge "${SINGLE_APP_WIFI_BPS:-4096}" ] 2>/dev/null && return 0
+    if type wifi_ps_state >/dev/null 2>&1 && [ "$(wifi_ps_state)" != on ]; then
+        if { command -v iw >/dev/null 2>&1 && iw dev "$_saw_d" set power_save on 2>/dev/null; } || iwconfig "$_saw_d" power on 2>/dev/null; then
+            rm -f "$W/wifi.ps" 2>/dev/null || true
+            t "[single-app] autowifi: enabled power_save on $_saw_d"
+        fi
+    fi
+    return 0
+}
 watchdog() {
     # PERF: poll every 120s while saver_frozen (60s while frozen) to cut host wakeups. FIFO cmd.sh still handles UI.
     # MEM: re-apply kernel LMK each tick on low-RAM (<700MB) devices (lab126 can reset minfree); cache MemTotal once.
@@ -458,8 +537,10 @@ watchdog() {
         # Wi-Fi 省电（network.sh）、新装 / 更新的应用排队预编译（compile.sh）、电量记录（energy.sh）
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ] && [ ! -f $W/idlefz ]; then
             type wifi_ps_tick >/dev/null 2>&1 && wifi_ps_tick
+            single_app_autowifi_tick
             type net_watch_tick >/dev/null 2>&1 && net_watch_tick    # Kindle 的网络变了 / 定时：从 Android 里查一次网络（network.sh）
             [ -f $W/booted ] && type compile_watch >/dev/null 2>&1 && compile_watch
+            single_app_guard
         fi
         type bat_log >/dev/null 2>&1 && bat_log
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then BAT_POKE_T=0

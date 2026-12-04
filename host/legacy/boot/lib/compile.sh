@@ -196,6 +196,19 @@ compile_scan() { # 所有还没编好的数据区应用排队
         echo "$csv" > $SYS/data/.vd-compile.ver 2>/dev/null
     fi
     [ -n "$(compile_mode)" ] || return 0
+    if type single_app_active >/dev/null 2>&1 && single_app_active; then
+        compile_enqueue "$SINGLE_APP"
+        compile_stale_pkgs | while read -r p st; do
+            [ "$p" = "$SINGLE_APP" ] || continue
+            grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue
+            echo "$p" >> $W/compile.stale
+            compile_needed "$p" stale || continue
+            t "compile: $p compiled code not usable ($st), $( [ "$st" = NeedsRelocation ] && echo relocating || echo recompiling)"
+            compile_enqueue "$p" stale
+        done
+        [ -s $CQ ] && compile_kick
+        return 0
+    fi
     for p in $(data_pkgs); do compile_enqueue "$p"; done
     compile_stale_pkgs | while read -r p st; do
         grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue

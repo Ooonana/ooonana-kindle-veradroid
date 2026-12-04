@@ -304,6 +304,64 @@ ab_safe_chmod_files() { # mode dir
     fi
 }
 
+# 单应用模式启动时安全清理目标应用 2 天前的日志/临时缓存（绝不触碰 databases、shared_prefs 或已下载书籍）
+single_app_cache_prune() {
+    type single_app_active >/dev/null 2>&1 && single_app_active || return 0
+    _scp_base="$SYS/data/data/$SINGLE_APP"
+    [ -d "$_scp_base" ] && [ ! -L "$_scp_base" ] || return 0
+    _scp_n=0
+    for _scp_d in "$_scp_base/cache" "$_scp_base/files/xlog"; do
+        [ -d "$_scp_d" ] && [ ! -L "$_scp_d" ] || continue
+        _scp_c=$(find "$_scp_d" -type f -mtime +2 \( -name '*.log' -o -name '*.tmp' -o -name 'tlog*' -o -name 'xlog*' \) 2>/dev/null | wc -l | tr -d ' ')
+        if [ "${_scp_c:-0}" -gt 0 ] 2>/dev/null; then
+            find "$_scp_d" -type f -mtime +2 \( -name '*.log' -o -name '*.tmp' -o -name 'tlog*' -o -name 'xlog*' \) -exec rm -f {} + 2>/dev/null || true
+            _scp_n=$((_scp_n + _scp_c))
+        fi
+    done
+    [ "$_scp_n" -gt 0 ] && t "[single-app] pruned $_scp_n stale log/tmp files for $SINGLE_APP"
+    return 0
+}
+
+# 单应用直达模式（SINGLE_APP=<pkg>）：跳过桌面 AOT，直接拉起目标应用并回收桌面/媒体/默认容器/输入法内存；
+# 关闭单应用模式后，若 MediaProvider 曾被禁用则自动恢复，保证完整桌面模式无缝还原。
+single_app_boot() {
+    case "${SINGLE_APP:-}" in
+        ''|none|default)
+            rm -f "$W/single_app.started" "$W/single_app.restarts" 2>/dev/null || true
+            if [ -f "$SYS/data/.vd-media-disabled" ] || grep -q 'com\.android\.providers\.media.*enabled="3"' "$SYS/data/system/users/0/package-restrictions.xml" 2>/dev/null; then
+                adb_sh 'pm enable com.veradroid.home/.NotifService >/dev/null 2>&1; pm enable com.android.providers.media' >/dev/null 2>&1 && rm -f "$SYS/data/.vd-media-disabled"
+                t "[single-app] restored com.android.providers.media for desktop mode"
+            fi
+            return 1 ;;
+        [A-Za-z]*)
+            case "$SINGLE_APP" in *[!A-Za-z0-9_.]*) return 1 ;; esac ;;
+        *) return 1 ;;
+    esac
+    if ! adb_sh "pm path $SINGLE_APP" >/dev/null 2>&1; then
+        t "[single-app] package $SINGLE_APP not installed, falling back to desktop"
+        return 1
+    fi
+    type single_app_shortcut_sync >/dev/null 2>&1 && single_app_shortcut_sync
+    single_app_cache_prune
+    if [ "${SINGLE_APP_AUDIO:-0}" != 1 ]; then
+        adb_sh 'stop audioserver; stop mediaserver; stop drmserver' >/dev/null 2>&1 || true
+    fi
+    adb_sh 'settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; stop bootanim >/dev/null 2>&1' >/dev/null 2>&1 || true
+    adb_sh "monkey -p $SINGLE_APP -c android.intent.category.LAUNCHER 1" >/dev/null 2>&1 || true
+    _sa_w=0
+    while [ $_sa_w -lt 8 ]; do
+        adb_sh "pidof $SINGLE_APP" >/dev/null 2>&1 && break
+        sleep 1; _sa_w=$((_sa_w + 1))
+    done
+    adb_sh 'pm disable com.veradroid.home/.NotifService >/dev/null 2>&1; pm disable-user --user 0 com.android.providers.media >/dev/null 2>&1; am force-stop com.veradroid.home >/dev/null 2>&1; am force-stop com.android.defcontainer >/dev/null 2>&1; am force-stop com.veradroid.ime >/dev/null 2>&1'
+    : > "$SYS/data/.vd-media-disabled" 2>/dev/null || true
+    : > "$W/single_app.started" 2>/dev/null || true
+    type single_app_protect >/dev/null 2>&1 && single_app_protect
+    type compile_prefault >/dev/null 2>&1 && compile_prefault
+    t "[single-app] launched $SINGLE_APP, reclaimed bg processes (audio=${SINGLE_APP_AUDIO:-0})"
+    return 0
+}
+
 # stop.sh 正在跑（它把自己的 pid 写在 /tmp/veradroid-stop.pid）：after_boot 不再往后台分新的子 shell
 ab_stopping() { ab_sp=$(cat /tmp/veradroid-stop.pid 2>/dev/null); [ -n "$ab_sp" ] && kill -0 "$ab_sp" 2>/dev/null; }
 after_boot() {
@@ -587,9 +645,11 @@ RDME
     # 等的时候整个子 shell 都不拿 $LOG（它在系统盘上）；醒来时 Android 已经停了（或正在停）就什么都不做。
     # stop.sh 只收拾它开始之前就在的进程：开机刚完成就退出时，after_boot 可能在 stop.sh 开始以后才分出这个子 shell，
     # 以前它带着 >>$LOG 一直活着，系统盘卸不掉（PW5 5.16.2.1.1 模拟器 round49：重进后马上停止，holder=veradroid.sh home）。
-    ab_stopping || ( sleep 90 </dev/null >/dev/null 2>&1; ab_stopping && exit 0; [ -s $W/pid ] || exit 0
-                     { [ ! -f "$SYSTEM_IMG" ] || grep -q " $SYS " /proc/mounts; } || exit 0
-                     exec >>$LOG 2>&1; home_aot ) </dev/null >/dev/null 2>&1 &
+    if ! single_app_boot; then
+        ab_stopping || ( sleep 90 </dev/null >/dev/null 2>&1; ab_stopping && exit 0; [ -s $W/pid ] || exit 0
+                         { [ ! -f "$SYSTEM_IMG" ] || grep -q " $SYS " /proc/mounts; } || exit 0
+                         exec >>$LOG 2>&1; home_aot ) </dev/null >/dev/null 2>&1 &
+    fi
     # 可选 DNS：settings.conf 里的 DNS_MODE 在开机后重新应用到 netd（DHCP 会把它改回自动）
     dns_apply
     # 12 / 24 小时制跟 Kindle（tz.sh；值没变就不写）

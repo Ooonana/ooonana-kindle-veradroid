@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 把编译产物 root/（ramdisk 内容）和 system/ 合成一个根文件系统 tar.gz，所有文件属主统一为 root。
 # 用法：sh mk-rootfs.sh [out目录]   输出：<out目录>/veradroid-rootfs.tar.gz
+# 可选：MICRO_AOSP=1 sh mk-rootfs.sh [out目录]   输出：<out目录>/veradroid-micro-rootfs.tar.gz
 set -e
 OUT=${1:?usage: sh mk-rootfs.sh <out/target/product/kindle>}
+MICRO_AOSP=${MICRO_AOSP:-0}
 STAGE=$OUT/rootfs-stage
+[ "$MICRO_AOSP" = 1 ] && STAGE=$OUT/rootfs-stage-micro
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -a "$OUT/root/." "$STAGE/"
 cp -a "$OUT/system/." "$STAGE/system/"
@@ -33,6 +36,46 @@ BP="$STAGE/system/build.prop"
 if [ -f "$BP" ]; then
     grep -q '^ro\.vd\.oec=' "$BP" || printf '\n# VeraDroid e-ink deep customization\nro.vd.oec=2\nro.vd.onyx=1\npersist.vd.splash=1\npersist.vd.no_edge_glow=true\npersist.sys.strictmode.disable=true\ndalvik.vm.heapstartsize=16m\ndalvik.vm.heapminfree=2m\ndalvik.vm.heapmaxfree=16m\ndalvik.vm.heaptargetutilization=0.75\n' >> "$BP"
 fi
-tar --owner=0 --group=0 --numeric-owner -czf "$OUT/veradroid-rootfs.tar.gz" -C "$STAGE" .
+OUT_TAR="$OUT/veradroid-rootfs.tar.gz"
+if [ "$MICRO_AOSP" = 1 ]; then
+    for _p in \
+        system/priv-app/MediaProvider \
+        system/priv-app/DownloadProvider \
+        system/priv-app/BackupRestoreConfirmation \
+        system/priv-app/StatementService \
+        system/priv-app/CtsShimPrivPrebuilt \
+        system/app/WallpaperBackup \
+        system/app/HTMLViewer \
+        system/app/CtsShimPrebuilt; do
+        rm -rf "$STAGE/$_p"
+    done
+    if [ -d "$STAGE/system/usr/hyphen-data" ]; then
+        for _hf in "$STAGE/system/usr/hyphen-data"/*; do
+            [ -e "$_hf" ] || continue
+            case "$(basename "$_hf")" in
+                *en-us*) ;;
+                *) rm -rf "$_hf" ;;
+            esac
+        done
+    fi
+    if [ -d "$STAGE/system/xbin" ]; then
+        for _xb in "$STAGE/system/xbin"/*; do
+            [ -e "$_xb" ] || [ -L "$_xb" ] || continue
+            case "$(basename "$_xb")" in
+                su|vdsu|busybox) ;;
+                *) rm -rf "$_xb" ;;
+            esac
+        done
+    fi
+    rm -rf "$STAGE/system/media/audio"
+    if [ -f "$BP" ]; then
+        grep -q '^ro\.vd\.micro=' "$BP" || printf 'ro.vd.micro=1\n' >> "$BP"
+        grep -q '^persist\.sys\.strictmode\.disable=' "$BP" || printf 'persist.sys.strictmode.disable=true\n' >> "$BP"
+        grep -q '^ro\.logd\.size=' "$BP" || printf 'ro.logd.size=16K\n' >> "$BP"
+        grep -q '^debug\.sf\.nobootanimation=' "$BP" || printf 'debug.sf.nobootanimation=1\n' >> "$BP"
+    fi
+    OUT_TAR="$OUT/veradroid-micro-rootfs.tar.gz"
+fi
+tar --owner=0 --group=0 --numeric-owner -czf "$OUT_TAR" -C "$STAGE" .
 rm -rf "$STAGE"
-ls -la "$OUT/veradroid-rootfs.tar.gz"
+ls -la "$OUT_TAR"

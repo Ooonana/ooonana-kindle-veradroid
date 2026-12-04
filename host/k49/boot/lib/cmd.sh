@@ -709,6 +709,7 @@ cmd_listen() {
         wifilist)    ( wifi_list ) 3>&- & ;;
         wificonnect) ( wifi_connect "$a" ) 3>&- & ;;   # 参数在 wifi_connect 里校验（十六进制、没有控制字符）；新网络的密码另走管理请求 wifipsk
         wifiscan)    ( wifi_scan ) 3>&- & ;;
+        panel)   ( adb_sh_t 10 'am start -n com.veradroid.home/.PanelActivity' >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 3>&- & ;;
         dns)     case "$a" in ali) a=aliyun ;; dnspod) a=tencent ;; esac
                  case "$a" in
                      auto|aliyun|tencent|google)

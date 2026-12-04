@@ -70,7 +70,7 @@ final class BlocksPanel {
     private boolean attached, showing;
     private TextView clock, info;
     private Blocks.BlockBar light, warm;
-    private View lightBox, warmRow, autoRow;
+    private View lightBox, warmRow, autoRow, singleAppBtn;
     private Blocks.Switch autoSwitch;
     private LinearLayout notesBox, notesList;
     private TextView notesHead;
@@ -228,6 +228,19 @@ final class BlocksPanel {
             @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
         }), kp);
         body.addView(go, Blocks.gap(ctx, 10));
+
+        singleAppBtn = Blocks.button(ctx, "切回完整桌面", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                HostLink.settings("SINGLE_APP=\n");
+                Intent i = new Intent(ctx, HomeActivity.class);
+                i.putExtra("force_desktop", true);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                start(i);
+                finish();
+            }
+        });
+        singleAppBtn.setVisibility(View.GONE);
+        body.addView(singleAppBtn, Blocks.gap(ctx, 8));
 
         // 一排方块开关
         LinearLayout row = new LinearLayout(ctx);
@@ -738,6 +751,9 @@ final class BlocksPanel {
         vis(lightBox, hasLight);
         vis(warmRow, hasWarm); vis((View) warmRow.getTag(), hasWarm);
         vis(autoRow, hasAuto); vis((View) autoRow.getTag(), hasAuto);
+        String sa = cfg.get("SINGLE_APP");
+        boolean saOn = sa != null && sa.trim().length() > 0 && !"none".equals(sa.trim()) && !"default".equals(sa.trim());
+        vis(singleAppBtn, saOn);
         light.setMax(lightMax); warm.setMax(lightMax);
         if (nowMs - lastLightSetAt > 1500L) light.setValue(HostLink.num(st, "light", 0));
         if (nowMs - lastWarmSetAt > 1500L) warm.setValue(HostLink.num(st, "warmth", 0));

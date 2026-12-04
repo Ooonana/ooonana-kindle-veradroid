@@ -108,7 +108,7 @@ final class Panel {
     private final Handler handler = new Handler();
     private LinearLayout root, notes;
     private TextView clock, info, title, contrastValue, xferLine, cleanLabel, offLabel;
-    private View backBtn, bellBtn, clearNotesBtn;
+    private View backBtn, bellBtn, clearNotesBtn, singleAppBtn;
     private LevelBar light, warm;
     private View lightRow, warmRow, sleepRow;
     private Check autoLight;
@@ -506,6 +506,21 @@ final class Panel {
         }));
         p.addView(go);
 
+        singleAppBtn = bigButton("切回完整桌面", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                HostLink.settings("SINGLE_APP=\n");
+                Intent i = new Intent(ctx, HomeActivity.class);
+                i.putExtra("force_desktop", true);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                startActivity(i);
+                finish();
+            }
+        });
+        LinearLayout.LayoutParams salp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        salp.topMargin = dp(6);
+        singleAppBtn.setVisibility(View.GONE);
+        p.addView(singleAppBtn, salp);
+
         String conf = QUICK_DEFAULT;
         try {
             android.content.SharedPreferences sp = Store.prefs(ctx, "home");
@@ -864,6 +879,9 @@ final class Panel {
         // Older hosts do not send these flags; treat missing as "present".
         vis(lightRow, HostLink.num(st, "haslight", 1) == 1);
         vis(warmRow, HostLink.num(st, "haswarmth", 1) == 1);
+        String sa = cfg.get("SINGLE_APP");
+        boolean saOn = sa != null && sa.trim().length() > 0 && !"none".equals(sa.trim()) && !"default".equals(sa.trim());
+        vis(singleAppBtn, saOn);
         vis((View) autoLight.getTag(), HostLink.num(st, "haslightauto", 0) == 1);
         autoLight.set(HostLink.num(st, "lightauto", 0) == 1);
         if (light.getMax() != max) light.setMax(max);

@@ -238,6 +238,19 @@ compile_scan() { # 所有还没编好的数据区应用排队
         echo "$csv" > $SYS/data/.vd-compile.ver 2>/dev/null
     fi
     [ -n "$(compile_mode)" ] || return 0
+    if type single_app_active >/dev/null 2>&1 && single_app_active; then
+        compile_enqueue "$SINGLE_APP"
+        compile_stale_pkgs | while read -r p st; do
+            [ "$p" = "$SINGLE_APP" ] || continue
+            grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue
+            echo "$p" >> $W/compile.stale
+            compile_needed "$p" stale || continue
+            t "compile: $p compiled code not usable ($st), $( [ "$st" = NeedsRelocation ] && echo relocating || echo recompiling)"
+            compile_enqueue "$p" stale
+        done
+        [ -s $CQ ] && compile_kick
+        return 0
+    fi
     for p in $(data_pkgs); do compile_enqueue "$p"; done
     # kOatNeedsRelocation（启动镜像换了地址）只要 patchoat（几秒）：不带 -f 让 PackageManager 自己挑最省的办法（stale）；
     # 以前一律 -f 整个重编（微信读书 speed 约 341 s），用户这时打开它，编译被停、odex 已经没了，就一直解释执行
@@ -288,6 +301,12 @@ compile_prefault() {
     (
         for o in $SYS/data/app/*/oat/arm/base.odex; do
             [ -f "$o" ] || continue
+            if type single_app_active >/dev/null 2>&1 && single_app_active; then
+                case "${o#$SYS/data/app/}" in
+                    "$SINGLE_APP"-*) ;;
+                    *) continue ;;
+                esac
+            fi
             pd=${o#$SYS/data/app/}; pd=$W/prefault.d/${pd%%/*}
             [ -f "$pd" ] && continue
             kb=$(du -k "$o" 2>/dev/null | cut -f1)

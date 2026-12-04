@@ -23,6 +23,10 @@ settings_defaults() {
     KINDLE_UI=auto         # Android 在前台时 Kindle 自己的界面怎么处置（lib/framework.sh）：keep 只暂停 | freeze 再把后台进程冻住 |
                            # stop 把 Java 框架和书库程序停掉腾内存（返回 Kindle 约一分钟）| auto = 低内存模式用 stop，否则 freeze
     SYSTEM_APP=home        # 启动后打开什么：home 或包名
+    SINGLE_APP=""          # 单应用直达模式：空或 none = 完整桌面；填包名（如 com.tencent.weread.eink）跳过桌面直达应用省内存
+    SINGLE_APP_AUDIO=0     # 单应用模式下是否保留音频服务（0 = 停 audioserver/mediaserver/drmserver 省内存，1 = 保留）
+    SINGLE_APP_AUTOWIFI=0  # 单应用模式下无网络传输时积极开启 Wi-Fi 省电（1 = 开，0 = 按 WIFI_PS）
+    SWAPFILE_MB=auto       # 磁盘二级交换文件（MB）：auto = 低内存自动（单应用 <350MB=192 / <600MB=128，桌面 <400MB=256），0 = 关，1..256 = 指定大小
     ANDROID_DNS="223.5.5.5 223.6.6.6"
     KFB_CONTRAST=1.3       # 显示：对比度曲线 gamma 1.0~2.5
     KFB_DITHER=3           # 硬件抖动：0 关，1/2/3 开（硬件只有开 / 关）。只用在有图片的刷新上，文字不抖动（epd.c text_no_dither）
@@ -155,8 +159,42 @@ kindle_ui_mode() {
         keep|normal) echo keep ;;
         freeze) echo freeze ;;
         stop|nofw) echo stop ;;
-        *) if lowmem; then echo stop; else echo freeze; fi ;;
+        *)
+            if single_app_active; then
+                _km_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
+                if [ -n "$_km_mt" ] && [ "$_km_mt" -lt 350000 ] 2>/dev/null; then
+                    echo stop; return 0
+                fi
+            fi
+            if lowmem; then echo stop; else echo freeze; fi ;;
     esac
+}
+single_app_active() {
+    case "${SINGLE_APP:-}" in
+        ''|none|default) return 1 ;;
+        [A-Za-z]*)
+            case "$SINGLE_APP" in *[!A-Za-z0-9_.]*) return 1 ;; esac
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+single_app_shortcut_sync() {
+    [ "${SINGLE_APP:-}" = com.tencent.weread.eink ] || return 0
+    _sas_d=/mnt/us/documents
+    [ -d "$_sas_d" ] || _sas_d=/mnt/base-us/documents
+    [ -d "$_sas_d" ] || return 0
+    _sas_f="$_sas_d/VeraDroid-WeRead.sh"
+    [ -f "$_sas_f" ] && return 0
+    cat > "$_sas_f.tmp" 2>/dev/null <<'SHORTCUT' && chmod 755 "$_sas_f.tmp" 2>/dev/null && mv -f "$_sas_f.tmp" "$_sas_f" 2>/dev/null
+#!/bin/sh
+# Name: 微信读书 (VeraDroid)
+# Author: VeraDroid
+# DontUseFBInk
+exec sh /mnt/base-us/veradroid/boot/veradroid.sh com.tencent.weread.eink
+SHORTCUT
+    rm -f "$_sas_f.tmp" 2>/dev/null || true
+    [ -f "$_sas_f" ] && type t >/dev/null 2>&1 && t "[single-app] created bookshelf shortcut $_sas_f"
+    return 0
 }
 
 # PW4：硬件抖动默认改成关（models/old-base.conf，PxP 有序抖动把深灰纯色块画成竖条纹）。桌面的设置页一保存就把当时的
@@ -281,7 +319,7 @@ smooth_apply() {
 settings_publish() {
     if type _vd_uniq >/dev/null 2>&1; then _vd_uniq sp_u; else sp_u="$$"; fi
     sp_t="$X/settings.tmp.$sp_u"
-    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG UPDATE_BACKUP UPDATE_CHANNEL USB_ASK KLIB_BIND PAGE_KEYS_MAP; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
+    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI SINGLE_APP SINGLE_APP_AUDIO SINGLE_APP_AUTOWIFI SWAPFILE_MB DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG UPDATE_BACKUP UPDATE_CHANNEL USB_ASK KLIB_BIND PAGE_KEYS_MAP; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
         && printf 'SYSTEM_FONT=%s\nSYSTEM_FONT_LIVE=%s\n' "$SYSTEM_FONT" "$(cat $W/sysfont/android 2>/dev/null)" >> "$sp_t" \
         && mv -f "$sp_t" $X/settings \
         || rm -f "$sp_t"
@@ -300,14 +338,22 @@ settings_apply() {
     if [ -s "$sfile" ]; then
         sa_raw=" $(tr '\n' ' ' < "$sfile") "
         : > "$sfile.upd"
-        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG USB_ASK KLIB_BIND PAGE_KEYS_MAP; do
+        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI SINGLE_APP SINGLE_APP_AUDIO SINGLE_APP_AUTOWIFI SWAPFILE_MB DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG USB_ASK KLIB_BIND PAGE_KEYS_MAP; do
             case "$sa_raw" in *" $k="*) ;; *) continue ;; esac
             v=$(sed -n "s/^$k=//p" "$sfile" | tail -1)
-            [ -n "$v" ] || continue
+            [ -n "$v" ] || { [ "$k" = SINGLE_APP ] && v=default || continue; }
             case "$v" in *[!0-9A-Za-z._,]*) continue ;; esac
             case "$k=$v" in
                 LOWMEM=auto|LOWMEM=on|LOWMEM=off|LOWMEM=default) ;; LOWMEM=*) continue ;;
                 KINDLE_UI=auto|KINDLE_UI=keep|KINDLE_UI=freeze|KINDLE_UI=stop|KINDLE_UI=default) ;; KINDLE_UI=*) continue ;;
+                SINGLE_APP=none|SINGLE_APP=default) v=default ;;
+                SINGLE_APP=[A-Za-z]*) case "$v" in *[!A-Za-z0-9_.]*) continue ;; esac ;;
+                SINGLE_APP=*) continue ;;
+                SINGLE_APP_AUDIO=0|SINGLE_APP_AUDIO=1|SINGLE_APP_AUDIO=default) ;; SINGLE_APP_AUDIO=*) continue ;;
+                SINGLE_APP_AUTOWIFI=0|SINGLE_APP_AUTOWIFI=1|SINGLE_APP_AUTOWIFI=default) ;; SINGLE_APP_AUTOWIFI=*) continue ;;
+                SWAPFILE_MB=auto|SWAPFILE_MB=default) ;;
+                SWAPFILE_MB=[0-9]*) case "$v" in *[!0-9]*) continue ;; esac; [ "$v" -gt 256 ] && v=256 ;;
+                SWAPFILE_MB=*) continue ;;
                 GESTURE_HINT=all|GESTURE_HINT=stuck|GESTURE_HINT=off|GESTURE_HINT=default) ;; GESTURE_HINT=*) continue ;;
                 PAGE_KEYS_MAP=volume|PAGE_KEYS_MAP=page|PAGE_KEYS_MAP=dpad|PAGE_KEYS_MAP=default) ;; PAGE_KEYS_MAP=*) continue ;;
                 KLIB_BIND=0|KLIB_BIND=ro|KLIB_BIND=1|KLIB_BIND=default) ;; KLIB_BIND=*) continue ;;
@@ -377,6 +423,7 @@ settings_apply() {
     # 手势开关：输入程序每次触摸前看这个标记文件（先写手势，不被 ndc / 显示桥阻塞）
     if [ "$KFB_GESTURES" = 0 ]; then touch $W/nogestures; else rm -f $W/nogestures; fi
     gestures_write
+    single_app_shortcut_sync
     # 实体翻页键发成什么键（memory.sh）：改了就重写键位表，让 Android 重新打开这个设备（立即生效）
     [ "$PAGE_KEYS_MAP" != "$pk_before" ] && type page_keys_apply >/dev/null 2>&1 && page_keys_apply
     # ANIM 必须先于 SET：显示桥收到 SET 会立刻重绘，若 ANIM 在后面，这次重绘仍用旧步数，
@@ -453,14 +500,28 @@ epd_send_scroll() {
 # 每个手势的开关写给 veradroid-input（--gconf）：它在每次触摸开始时看文件有没有变，变了就重读，立即生效
 gestures_write() {
     eb=${G_EDGE_BACK:-1}; [ "${KFB_EDGE_BACK:-1}" = 0 ] && eb=0   # 旧设置 KFB_EDGE_BACK=0 仍然有效
+    gw_et=${G_EDGE_THIRDS:-1}
+    gw_sa=0
+    single_app_active && gw_sa=1
+    if [ "$gw_sa" = 1 ]; then
+        if [ ! -f "$SYS/settings.conf" ] || { ! grep -qs '^G_EDGE_BACK=' "$SYS/settings.conf" && ! grep -qs '^KFB_EDGE_BACK=' "$SYS/settings.conf"; }; then eb=0; fi
+        if [ ! -f "$SYS/settings.conf" ] || ! grep -qs '^G_EDGE_THIRDS=' "$SYS/settings.conf"; then gw_et=0; fi
+    fi
     if type _vd_uniq >/dev/null 2>&1; then _vd_uniq gw_u; else gw_u="$$"; fi
     gw_t="$W/gestures.tmp.$gw_u"
     { echo "G_EDGE_BACK=$eb"; echo "G_EDGE_PANEL=${G_EDGE_PANEL:-1}"; echo "G_TWO_TAP=${G_TWO_TAP:-1}"; echo "G_TWO_LONG=${G_TWO_LONG:-1}"
       echo "G_TWO_BACK=${G_TWO_BACK:-1}"; echo "G_TWO_SLIDE=${G_TWO_SLIDE:-1}"; echo "G_EDGE_SENS=${G_EDGE_SENS:-1}"; echo "G_BACK_EXCLUDE=${G_BACK_EXCLUDE:-none}"
       echo "G_TAP=${G_TAP:-1}"; echo "G_TAP_KEY=${G_TAP_KEY:-voldown}"
-      echo "G_EDGE_THIRDS=${G_EDGE_THIRDS:-1}"; echo "G_EB_L=${G_EB_L:-appopt}"; echo "G_EB_M=${G_EB_M:-home}"; echo "G_EB_R=${G_EB_R:-back}"
+      echo "G_EDGE_THIRDS=$gw_et"; echo "G_EB_L=${G_EB_L:-appopt}"; echo "G_EB_M=${G_EB_M:-home}"; echo "G_EB_R=${G_EB_R:-back}"
       echo "G_EB_HOLD=${G_EB_HOLD:-switch}"; echo "G_EB_HOLD_MS=${G_EB_HOLD_MS:-500}"
-      cs=; for c in TL:tl TR:tr BL:bl BR:br; do eval "a=\${G_${c%%:*}:-none}"; [ "$a" = none ] || cs="$cs${cs:+,}${c#*:}"; done
+      cs=; for c in TL:tl TR:tr BL:bl BR:br; do
+          ck=${c%%:*}
+          eval "a=\${G_${ck}:-none}"
+          if [ "$gw_sa" = 1 ] && [ "$ck" != BL ]; then
+              if [ ! -f "$SYS/settings.conf" ] || ! grep -qs "^G_${ck}=" "$SYS/settings.conf"; then a=none; fi
+          fi
+          [ "$a" = none ] || cs="$cs${cs:+,}${c#*:}"
+      done
       # 触摸加速和拖动信号（SCROLL 1 / 0 给显示桥的触摸滚动方式；KFB_SCROLLDELAY=0 时显示桥自己不理）
       _pp=${PASS_PX:-12}; [ "${FAST_DRAG:-1}" = 0 ] && _pp=0
       echo "BOOST_MS=${BOOST_MS:-150}"; echo "BOOST_KHZ=${BOOST_KHZ:-0}"; echo "SCROLL_PX=${SCROLL_PX:-20}"; echo "PASS_PX=$_pp"; echo "FAST_DRAG=${FAST_DRAG:-1}"
