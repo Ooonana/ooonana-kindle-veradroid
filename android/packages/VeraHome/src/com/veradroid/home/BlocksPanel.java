@@ -204,6 +204,31 @@ final class BlocksPanel {
         top.addView(up);
         body.addView(top, Blocks.match());
 
+        // 顶部一键导航：回到桌面 | 切换应用 | 息屏 | 回到 Kindle（在任何应用里下拉面板最先看到）
+        LinearLayout go = new LinearLayout(ctx);
+        go.addView(Blocks.button(ctx, "回到桌面", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { goHome(); }
+        }), Blocks.weight(1));
+        LinearLayout.LayoutParams swp = Blocks.weight(1);
+        swp.leftMargin = dp(6);
+        go.addView(Blocks.button(ctx, "切换应用", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
+        }), swp);
+        LinearLayout.LayoutParams sp = Blocks.weight(1);
+        sp.leftMargin = dp(6);
+        go.addView(Blocks.button(ctx, "息屏", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                finish();
+                handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("sleepnow"); } }, 150);
+            }
+        }), sp);
+        LinearLayout.LayoutParams kp = Blocks.weight(1);
+        kp.leftMargin = dp(6);
+        go.addView(Blocks.button(ctx, "回到 Kindle", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
+        }), kp);
+        body.addView(go, Blocks.gap(ctx, 10));
+
         // 一排方块开关
         LinearLayout row = new LinearLayout(ctx);
         String q = Panel.QUICK_DEFAULT;
@@ -360,26 +385,6 @@ final class BlocksPanel {
         Blocks.fast(appBar);
         appBar.setVisibility(View.GONE);
         body.addView(appBar, Blocks.gap(ctx, 12));
-
-        // 回到桌面 | 息屏 | 回到 Kindle：在任何应用里下拉面板都能一下回到桌面、息屏或回 Kindle
-        LinearLayout go = new LinearLayout(ctx);
-        go.addView(Blocks.button(ctx, "回到桌面", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { goHome(); }
-        }), Blocks.weight(1));
-        LinearLayout.LayoutParams sp = Blocks.weight(1);
-        sp.leftMargin = dp(8);
-        go.addView(Blocks.button(ctx, "息屏", false, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                finish();
-                handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("sleepnow"); } }, 150);
-            }
-        }), sp);
-        LinearLayout.LayoutParams kp = Blocks.weight(1);
-        kp.leftMargin = dp(8);
-        go.addView(Blocks.button(ctx, "回到 Kindle", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
-        }), kp);
-        body.addView(go, Blocks.gap(ctx, 12));
 
         // 通知：有才显示
         notesBox = group("通知");

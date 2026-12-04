@@ -2366,7 +2366,7 @@ public class HomeActivity extends Activity {
             hostChoice(list, host, "从最下边往上划：返回", "从屏幕最下边一小条往上划，相当于返回键。和应用自己的上划冲突时可以关掉，或者用下一项只在某些应用里关掉。", "G_EDGE_BACK", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "这些应用里不用上划返回", "微信读书在阅读页上划会呼出底部工具栏。这些应用在前台时，上划直接交给应用；要返回可以用两根手指左右滑。", "G_BACK_EXCLUDE", EXCL_L, EXCL_V, "com.tencent.weread.eink");
             hostChoice(list, host, "底边分三段", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是返回。要上面的“从最下边往上划”开着。",
-                "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "0");
+                "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "　左段上划", "默认：当前应用的显示设置（应用优化；在桌面上打开面板）。", "G_EB_L", ACT_L, ACT_V, "appopt");
             hostChoice(list, host, "　中段上划", "默认：回到桌面。", "G_EB_M", ACT_L, ACT_V, "home");
             hostChoice(list, host, "　右段上划", "默认：返回。", "G_EB_R", ACT_L, ACT_V, "back");

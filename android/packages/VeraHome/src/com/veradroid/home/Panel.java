@@ -493,6 +493,19 @@ final class Panel {
     }
 
     private void buildMain(LinearLayout p) {
+        LinearLayout go = row();
+        go.setPadding(0, dp(8), 0, dp(4));
+        addCell(go, bigButton("回到桌面", new View.OnClickListener() {
+            @Override public void onClick(View v) { openHome(false); }
+        }));
+        addCell(go, bigButton("切换应用", new View.OnClickListener() {
+            @Override public void onClick(View v) { startActivity(new Intent(ctx, SwitcherActivity.class)); finish(); }
+        }));
+        addCell(go, bigButton("回到 Kindle", new View.OnClickListener() {
+            @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
+        }));
+        p.addView(go);
+
         String conf = QUICK_DEFAULT;
         try {
             android.content.SharedPreferences sp = Store.prefs(ctx, "home");
@@ -552,15 +565,6 @@ final class Panel {
         warmRow = (View) warm.getParent();
 
         p.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1));
-        LinearLayout go = row();
-        go.setPadding(0, dp(4), 0, dp(8));
-        addCell(go, bigButton("回到桌面", new View.OnClickListener() {
-            @Override public void onClick(View v) { openHome(false); }
-        }));
-        addCell(go, bigButton("回到 Kindle", new View.OnClickListener() {
-            @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
-        }));
-        p.addView(go);
         p.addView(Ui.rule(ctx, 1, Color.BLACK));
         p.addView(nav("显示", "刷新方式、对比度、翻页动画、字号", new View.OnClickListener() {
             @Override public void onClick(View v) { show(P_DISPLAY); }

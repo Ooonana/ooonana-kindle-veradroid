@@ -59,6 +59,14 @@ struct dev {
     int grabbed;
     int pending;       /* keyboard clone not yet visible in the container (no container pid yet) */
     uint8_t key_down[KEY_MAX / 8 + 1];
+    int rel_x, rel_y;
+    int64_t rel_ts_ms;
+    int64_t last_swipe_ms;
+    int abs_touch;
+    int abs_have_x, abs_have_y;
+    int abs_start_set_x, abs_start_set_y;
+    int abs_cur_x, abs_cur_y;
+    int abs_start_x, abs_start_y;
 };
 
 static FILE *logf_;
@@ -98,7 +106,7 @@ static void read_conf(void) {
         l[strcspn(l, "\r\n")] = 0;
         if (!strncmp(l, "BT_PT_MAP=", 10)) {
             const char *v = l + 10;
-            if (!strcmp(v, "volume") || !strcmp(v, "page") || !strcmp(v, "dpad") || !strcmp(v, "raw")) { snprintf(mapbuf, sizeof mapbuf, "%s", v); map = mapbuf; }
+            if (!strcmp(v, "volume") || !strcmp(v, "page") || !strcmp(v, "dpad") || !strcmp(v, "raw")) { snprintf(mapbuf, sizeof mapbuf, "%.15s", v); map = mapbuf; }
         } else if (!strncmp(l, "BT_PT_SWAP=", 11)) swap_dir = l[11] == '1';
     }
     fclose(f);
@@ -173,10 +181,40 @@ static int dropping(void) {
 static int direction(int code) {
     switch (code) {
     case KEY_PAGEDOWN: case KEY_RIGHT: case KEY_DOWN: case KEY_VOLUMEDOWN: case KEY_NEXTSONG: case KEY_SPACE:
-    case KEY_ENTER: return 1;
-    case KEY_PAGEUP: case KEY_LEFT: case KEY_UP: case KEY_VOLUMEUP: case KEY_PREVIOUSSONG: return -1;
+    case KEY_ENTER: case KEY_KPENTER: case KEY_CAMERA: case KEY_PLAYPAUSE: case KEY_FASTFORWARD: case KEY_FORWARD:
+    case KEY_TAB: case KEY_CHANNELUP: case KEY_MEDIA: case BTN_LEFT:
+#ifdef BTN_SOUTH
+    case BTN_SOUTH:
+#else
+    case BTN_A:
+#endif
+#ifdef BTN_EAST
+    case BTN_EAST:
+#else
+    case BTN_B:
+#endif
+        return 1;
+    case KEY_PAGEUP: case KEY_LEFT: case KEY_UP: case KEY_VOLUMEUP: case KEY_PREVIOUSSONG:
+    case KEY_REWIND: case KEY_BACK: case KEY_BACKSPACE: case KEY_CHANNELDOWN: case BTN_RIGHT:
+#ifdef BTN_WEST
+    case BTN_WEST:
+#else
+    case BTN_Y:
+#endif
+#ifdef BTN_NORTH
+    case BTN_NORTH:
+#else
+    case BTN_X:
+#endif
+        return -1;
     }
     return 0;
+}
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static int remap(int code) {
@@ -240,7 +278,7 @@ static int find_event_by_name(const char *name, char *out, size_t n) {
     struct dirent *e; int best = -1;
     while ((e = readdir(d))) {
         if (strncmp(e->d_name, "event", 5)) continue;
-        char p[256], nm[160] = ""; snprintf(p, sizeof p, "/sys/class/input/%s/device/name", e->d_name);
+        char p[320], nm[160] = ""; snprintf(p, sizeof p, "/sys/class/input/%s/device/name", e->d_name);
         FILE *f = fopen(p, "r"); if (!f) continue;
         if (fgets(nm, sizeof nm, f)) nm[strcspn(nm, "\n")] = 0;
         fclose(f);
@@ -261,7 +299,7 @@ static int uinput_event(int ufd, const char *name, char *out, size_t n) {
         for (int i = 0; i < 20; i++) {
             DIR *d = opendir(p); struct dirent *e;
             if (d) {
-                while ((e = readdir(d))) if (!strncmp(e->d_name, "event", 5)) { snprintf(out, n, "%s", e->d_name); closedir(d); return 0; }
+                while ((e = readdir(d))) if (!strncmp(e->d_name, "event", 5)) { snprintf(out, n, "%.31s", e->d_name); closedir(d); return 0; }
                 closedir(d);
             }
             usleep(50000);
@@ -439,13 +477,30 @@ static void scan_all(void) {
     closedir(d);
 }
 
+static void emit_turn(struct dev *dv, int dir, const char *src) {
+    (void)dv;
+    int m = remap(dir > 0 ? KEY_PAGEDOWN : KEY_PAGEUP);
+    epd_dir(swap_dir ? -dir : dir);
+    emit(btkeys, EV_KEY, m, 1);
+    emit(btkeys, EV_SYN, SYN_REPORT, 0);
+    emit(btkeys, EV_KEY, m, 0);
+    emit(btkeys, EV_SYN, SYN_REPORT, 0);
+    poke_powerd();
+    lg("%s dir=%d -> %d", src, dir, m);
+}
+
 static void handle(struct dev *dv) {
     struct input_event e[32];
     for (;;) {
         ssize_t r = read(dv->fd, e, sizeof e);
         if (r < 0) { if (errno == EAGAIN || errno == EINTR) return; dev_close(dv, strerror(errno)); return; }
         if (r == 0) { dev_close(dv, "eof"); return; }
-        if (released || dropping()) { release_held_keys(dv); continue; }     /* Kindle UI in front, or Android frozen: never queue */
+        if (released || dropping()) {
+            release_held_keys(dv);
+            dv->rel_x = dv->rel_y = 0;
+            dv->abs_touch = dv->abs_have_x = dv->abs_have_y = dv->abs_start_set_x = dv->abs_start_set_y = 0;
+            continue;
+        }     /* Kindle UI in front, or Android frozen: never queue */
         int n = (int)(r / (ssize_t)sizeof e[0]);
         for (int i = 0; i < n; i++) {
             if (dv->kbd) {
@@ -458,8 +513,72 @@ static void handle(struct dev *dv) {
                 }
                 continue;
             }
-            if (e[i].type != EV_KEY) continue;
             int c = e[i].code, v = e[i].value;
+            if (e[i].type == EV_REL) {
+                if (c == REL_WHEEL) {
+                    if (v < 0) emit_turn(dv, 1, "rel-wheel");
+                    else if (v > 0) emit_turn(dv, -1, "rel-wheel");
+                } else if (c == REL_HWHEEL) {
+                    if (v > 0) emit_turn(dv, 1, "rel-hwheel");
+                    else if (v < 0) emit_turn(dv, -1, "rel-hwheel");
+                } else if (c == REL_X || c == REL_Y) {
+                    int64_t now = now_ms();
+                    if (dv->rel_ts_ms && now - dv->rel_ts_ms > 500) { dv->rel_x = 0; dv->rel_y = 0; }
+                    dv->rel_ts_ms = now;
+                    if (c == REL_X) dv->rel_x += v;
+                    else dv->rel_y += v;
+                    if (abs(dv->rel_x) >= 24 || abs(dv->rel_y) >= 24) {
+                        int dir = (abs(dv->rel_y) >= abs(dv->rel_x)) ? (dv->rel_y < 0 ? 1 : -1) : (dv->rel_x < 0 ? 1 : -1);
+                        dv->rel_x = 0; dv->rel_y = 0;
+                        if (!dv->last_swipe_ms || now - dv->last_swipe_ms >= 220) {
+                            dv->last_swipe_ms = now;
+                            emit_turn(dv, dir, "rel-swipe");
+                        }
+                    }
+                }
+                continue;
+            }
+            if (e[i].type == EV_ABS) {
+                if (c == ABS_X || c == ABS_MT_POSITION_X) {
+                    dv->abs_cur_x = v; dv->abs_have_x = 1;
+                    if (dv->abs_touch && !dv->abs_start_set_x) { dv->abs_start_x = v; dv->abs_start_set_x = 1; }
+                } else if (c == ABS_Y || c == ABS_MT_POSITION_Y) {
+                    dv->abs_cur_y = v; dv->abs_have_y = 1;
+                    if (dv->abs_touch && !dv->abs_start_set_y) { dv->abs_start_y = v; dv->abs_start_set_y = 1; }
+                }
+                continue;
+            }
+            if (e[i].type != EV_KEY) continue;
+            if (c == BTN_TOUCH) {
+                if (v == 1) {
+                    dv->abs_touch = 1;
+                    dv->abs_start_set_x = dv->abs_have_x;
+                    dv->abs_start_x = dv->abs_cur_x;
+                    dv->abs_start_set_y = dv->abs_have_y;
+                    dv->abs_start_y = dv->abs_cur_y;
+                } else if (v == 0) {
+                    if (dv->abs_touch) {
+                        int dx = (dv->abs_start_set_x && dv->abs_have_x) ? (dv->abs_cur_x - dv->abs_start_x) : 0;
+                        int dy = (dv->abs_start_set_y && dv->abs_have_y) ? (dv->abs_cur_y - dv->abs_start_y) : 0;
+                        int dir = 0;
+                        if (abs(dx) > 40 || abs(dy) > 40) {
+                            if (abs(dy) >= abs(dx)) dir = dy < -40 ? 1 : (dy > 40 ? -1 : 0);
+                            else dir = dx < -40 ? 1 : (dx > 40 ? -1 : 0);
+                        }
+                        if (dir) {
+                            int64_t now = now_ms();
+                            if (!dv->last_swipe_ms || now - dv->last_swipe_ms >= 220) {
+                                dv->last_swipe_ms = now;
+                                emit_turn(dv, dir, "abs-swipe");
+                            }
+                        }
+                    }
+                    dv->abs_touch = 0;
+                    dv->abs_have_x = 0; dv->abs_have_y = 0;
+                    dv->abs_start_set_x = 0; dv->abs_start_set_y = 0;
+                }
+                continue;
+            }
             if (c == KEY_BRIGHTNESSUP || c == KEY_BRIGHTNESSDOWN) {
                 if (v == 1) { poke_powerd(); run_action("light", c == KEY_BRIGHTNESSUP ? "+" : "-"); }
                 continue;

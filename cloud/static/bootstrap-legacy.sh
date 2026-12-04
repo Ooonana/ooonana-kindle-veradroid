@@ -2309,7 +2309,7 @@ fi
 # emulator-only 机型逐台放行：只有通过了模拟器发布门（全新安装、开机、自检、返回 Kindle、强制失败自动返回、卸载、书库 md5 不变，
 # docs/compat-matrix.md 8.5）的机型才装；其余的屏幕上说“还在测试”，什么都不动。认机型的办法和宿主 settings.sh 的 model_sub 相同。
 # 开发测试（VD_LEGACY_TEST=1 / VD_IMX41_TEST=1）不受限制。
-LEGACY_READY="pw3 pw4 kv oa2 ko3 pw2 kt4"
+LEGACY_READY="pw3 pw4 kv oa1 oa2 ko3 pw2 kt4"
 legacy_sub() {
     ls_fb=$(awk -F'[:x p]' '/^U:/ { w=$2; h=$3; if (w+0 > 0) { print (w < h ? w : h); exit } }' /sys/class/graphics/fb0/modes 2>/dev/null)
     case "$(uname -r)" in
