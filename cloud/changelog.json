@@ -1,6 +1,21 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.14",
+    "k49_version": "2.10.10",
+    "legacy_version": "0.9.14",
+    "title": "VeraDroid 2.0.14（PW6 2.0.14 / 其他机型 2.10.10 / 老机型 0.9.14）：Colorsoft 彩屏局部刷新加固、Kindle 7（KT2）老机型支持与 4 项高频实机修复",
+    "items": [
+      "修复 Kindle Colorsoft（KC）设置界面偶发花屏/内容破损（XHS-0904-01）：彩色模式禁用硬件抖动混用、DU 快刷走 refresh_cfa + EPDC_FLAG_SKIP_CFA 并保留真实 marker 追踪、M_CLEAN/M_QPASS/角标恢复使用非闪 GLRC16 FULL 重绘、局部区域按 4px 对齐并合并多脏区防 hwtcon_v2 碰撞回退。",
+      "新增 Kindle 第七代（KT2 / 5.12.2.2）老机型安装支持（XHS-0904-02）：bootstrap-legacy.sh 与 settings.sh 补齐 kt2 主板号（051–056）/ zForce 红外触摸 / 600px 短边识别，并新增 host/legacy/models/kt2.conf（256 MB / 3.0.35 / 无前光）。",
+      "修复 KPW6 原机书架 .sh 入口启动白屏（P1-03）：VeraDroid-Launch.sh 增加 PIPE/HUP 信号屏蔽、非 exec 链式 su 提权回落与 setsid 立即后台脱离，避免 Kindle 脚本宿主白屏画布卡死。",
+      "修复 KPW5 开启输入法后点击输入框不弹软键盘（P1-07）：默认 settings_secure.xml 将 show_ime_with_hard_keyboard 设为 1，并在 afterboot.sh 增加宿主侧快速 XML 核查与自动补设。",
+      "修复系统时间与时区偏差（P1-08）：veradroid.sh 在挂载系统盘后立即重载 settings.conf（使 TZ_OVERRIDE 在 tz_prepare 前生效），tz.sh 兼容带 export/引号/数字及 GMT±H 格式的 KINDLE_TZ 并以实机 getprop 校验同步结果。",
+      "修复 VeraHome 偶发「数据目录不可用」（P1-06）：afterboot.sh 启动后补跑 appdata_owner_fix，container.sh 改用 BusyBox 安全的 find ! -type l 归属修复并清理异常 hostreq 节点，同步修复 HostReq.java 目录创建 TOCTOU 竞态。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.13",
     "k49_version": "2.10.9",
     "legacy_version": "0.9.13",

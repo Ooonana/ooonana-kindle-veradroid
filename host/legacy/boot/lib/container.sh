@@ -206,8 +206,14 @@ appdata_owner_fix() {
                 ad_bad="$ad_bad $ad_d/files/hostreq(missing)"
             fi
             [ -n "$ad_bad" ] || continue
-            [ "$ad_p" = com.veradroid.home ] && mkdir -p "$ad_d/files/hostreq" 2>/dev/null
-            find "$ad_d" -exec chown -h "$ad_u:$ad_u" {} + 2>/dev/null
+            if [ "$ad_p" = com.veradroid.home ]; then
+                if [ -L "$ad_d/files/hostreq" ] || { [ -e "$ad_d/files/hostreq" ] && [ ! -d "$ad_d/files/hostreq" ]; }; then
+                    rm -f "$ad_d/files/hostreq" 2>/dev/null
+                fi
+                mkdir -p "$ad_d/files/hostreq" 2>/dev/null
+            fi
+            find -P "$ad_d" ! -type l -exec chown "$ad_u:$ad_u" {} + 2>/dev/null ||
+                find "$ad_d" ! -type l -exec chown "$ad_u:$ad_u" {} + 2>/dev/null
             chmod 0700 "$ad_d" "$ad_d/files" "$ad_d/files/hostreq" 2>/dev/null
             for ad_x in "$ad_d/cache" "$ad_d/code_cache" "$ad_d/shared_prefs"; do
                 [ ! -L "$ad_x" ] && [ -d "$ad_x" ] && chmod u+rwx "$ad_x" 2>/dev/null

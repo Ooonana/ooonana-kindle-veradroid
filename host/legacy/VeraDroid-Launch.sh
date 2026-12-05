@@ -5,28 +5,33 @@
 # DontUseFBInk
 # (DontUseFBInk: we draw our own splash; the trap PIPE below stays for launchers that ignore the header)
 # Native Kindle library launcher: tap this after returning to Kindle.
-trap '' PIPE   # 书库启动器把输出管道给 fbink；fbink 缺失/崩溃时管道断开，不能让 SIGPIPE 杀掉脚本
+trap '' PIPE HUP   # 书库启动器把输出管道给 fbink；fbink 缺失/崩溃或窗口关闭时不能让 SIGPIPE/SIGHUP 杀掉脚本
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH; export PATH   # 系统自带的 curl/tar 优先：越狱工具或插件装的 curl 可能没有根证书（HTTPS 全部失败）
-# 若被非 root 上下文（如 appmgrd / generic.extractor 直接拉起）调用，尝试越狱自带的 root 提权入口。
+SL=/mnt/base-us/veradroid/logs/start.log
+mkdir -p /mnt/base-us/veradroid/logs 2>/dev/null
+# 若被非 root 上下文（如 appmgrd / generic.extractor 直接拉起）调用，逐个尝试越狱自带的 root 提权入口（不用 exec，失败时继续试下一个）。
 if [ "$(id -u 2>/dev/null)" != 0 ] && [ -z "${VD_LAUNCH_SU:-}" ]; then
     _vl=/mnt/base-us/veradroid/VeraDroid-Launch.sh
     [ -r "$_vl" ] || _vl=$0
-    for _su in /var/local/kmc/bin/su /var/local/kmc/kindlehf/bin/su /var/local/mkk/su; do
+    for _su in /var/local/kmc/bin/su /var/local/kmc/kindlehf/bin/su /var/local/mkk/su /usr/bin/su /bin/su; do
         [ -x "$_su" ] || continue
-        mkdir -p /mnt/base-us/veradroid/logs 2>/dev/null
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] launcher uid $(id -u 2>/dev/null), elevating via $_su" >> /mnt/base-us/veradroid/logs/start.log 2>/dev/null
-        exec "$_su" -c "VD_LAUNCH_SU=1 /bin/sh '$_vl' home"
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] launcher uid $(id -u 2>/dev/null), elevating via $_su" >> "$SL" 2>/dev/null
+        "$_su" -c "VD_LAUNCH_SU=1 /bin/sh '$_vl' home" </dev/null >/dev/null 2>&1 && exit 0
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] launcher: $_su failed (rc $?)" >> "$SL" 2>/dev/null
     done
 fi
 # 每点一次先记一行（USB 里 veradroid/logs/start.log）：看得出这一下有没有到我们这里、后面停在哪一步。
 # eips 只有 ASCII 字形，中文它画不出来：屏幕上的话用英文写（以前“未安装”的中文提示点了等于什么都没有）。
-SL=/mnt/base-us/veradroid/logs/start.log
-mkdir -p /mnt/base-us/veradroid/logs 2>/dev/null
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] library entry tapped (uid $(id -u 2>/dev/null), $0)" >> $SL 2>/dev/null
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] library entry tapped (uid $(id -u 2>/dev/null), $0)" >> "$SL" 2>/dev/null
 if [ -f /mnt/base-us/veradroid/boot/veradroid.sh ]; then
     eips 1 2 "Starting VeraDroid..." >/dev/null 2>&1
-    sh /mnt/base-us/veradroid/boot/veradroid.sh home; rc=$?
-    [ "$rc" = 0 ] || echo "[$(date '+%Y-%m-%d %H:%M:%S')] veradroid.sh exited with $rc" >> $SL 2>/dev/null
+    cd /
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh /mnt/base-us/veradroid/boot/veradroid.sh home </dev/null >/dev/null 2>&1 &
+    else
+        sh /mnt/base-us/veradroid/boot/veradroid.sh home </dev/null >/dev/null 2>&1 &
+    fi
+    exit 0
 else
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] NOT STARTED: /mnt/base-us/veradroid/boot/veradroid.sh is missing (program folder deleted?)" >> $SL 2>/dev/null
     eips -c >/dev/null 2>&1

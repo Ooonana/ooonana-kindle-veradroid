@@ -128,8 +128,31 @@ tz_search_android() { # rule
 # 真机（PW6 5.19.5）上 tzVar 里是时区名本身（KINDLE_TZ=Asia/Tokyo），时区文件是没有 POSIX 规则的 TZif v1：
 # 有地区名就直接用（模拟器上这里只有 GMT 偏移，那时继续走下面的规则 / 偏移）。
 tz_kindle_name() {
-    n=$(sed -n 's/^KINDLE_TZ=\([A-Za-z_]*\/[A-Za-z_/+-]*\)$/\1/p' /var/local/system/tzVar 2>/dev/null | head -1)
-    [ -n "$n" ] && tz_known "$n" && echo "$n"
+    raw=$(awk '/^[ \t]*(export[ \t]+)?KINDLE_TZ=/{ sub(/^[ \t]*(export[ \t]+)?KINDLE_TZ=/, ""); print; exit }' /var/local/system/tzVar 2>/dev/null | tr -d "\r'\" \t")
+    [ -n "$raw" ] || return 1
+    case "$raw" in
+        */*)
+            n=$(printf '%s' "$raw" | tr -cd 'A-Za-z0-9_/+-')
+            case "$n" in [A-Za-z0-9_]*/*[A-Za-z0-9_+-]) tz_known "$n" && { echo "$n"; return 0; } ;; esac ;;
+    esac
+    case "$raw" in
+        GMT|UTC|GMT[+-]0|GMT[+-]00|GMT[+-]0:00|GMT[+-]00:00|UTC[+-]0|UTC[+-]00|UTC[+-]0:00|UTC[+-]00:00)
+            echo Etc/UTC; return 0 ;;
+        GMT[+-]*|UTC[+-]*)
+            _t=${raw#GMT}; _t=${_t#UTC}
+            _sg=${_t%${_t#?}}; _hm=${_t#?}
+            case "$_hm" in
+                *:00) _hm=${_hm%:00} ;;
+                *:*) return 1 ;;
+            esac
+            _hm=${_hm#0}
+            case "$_hm" in
+                [1-9]|1[0-4])
+                    n="Etc/GMT${_sg}${_hm}"
+                    tz_known "$n" && { echo "$n"; return 0; } ;;
+            esac ;;
+    esac
+    return 1
 }
 # 用户在 VeraHome 里手动选的时区（TZ_OVERRIDE=Asia,Shanghai；设置值里不能有 /，用 , 代替）。Kindle 没登录 / 没有时区信息时 UTC 的补救。
 tz_override_name() {
@@ -175,8 +198,18 @@ tz_prepare() {
 # 运行中（解冻时）：Kindle 的时区变了就告诉 Android（AlarmManager.setTimeZone，7.1 的事务号 3）
 tz_sync_live() {
     z=$(tz_android_name); [ -n "$z" ] || return 0
-    [ "$z" = "$(cat $W/tz.android 2>/dev/null)" ] && return 0
-    adb_sh_t 20 "service call alarm 3 s16 $z" >/dev/null 2>&1 && { echo "$z" > $W/tz.android; t "timezone changed on the Kindle -> $z"; }
+    cur=$(adb_sh_t 10 'getprop persist.sys.timezone' 2>/dev/null | tr -d '\r\n')
+    [ -n "$cur" ] || cur=$(cat $W/tz.android 2>/dev/null)
+    [ "$z" = "$cur" ] && { echo "$z" > $W/tz.android; return 0; }
+    adb_sh_t 20 "service call alarm 3 s16 $z" >/dev/null 2>&1 || return 1
+    got=$(adb_sh_t 10 'getprop persist.sys.timezone' 2>/dev/null | tr -d '\r\n')
+    if [ "$got" = "$z" ]; then
+        echo "$z" > $W/tz.android
+        t "timezone changed on the Kindle -> $z"
+    else
+        t "timezone sync verify failed: want=$z got=${got:-empty}"
+        return 1
+    fi
 }
 # 12 / 24 小时制：auto 时读 Kindle；开机完成后调用
 time_format_apply() {

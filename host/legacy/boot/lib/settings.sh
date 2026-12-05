@@ -134,12 +134,14 @@ model_sub() {
             case "$(cut -c1-3 /proc/board_id 2>/dev/null)" in
                 027|02A|02E|02F) _ms=pw2 ;;
                 01A|01B|025|026|047|048) _ms=kv ;;
+                051|052|053|054|055|056) _ms=kt2 ;;
                 067|068|13G) _ms=pw3 ;;
                 078|079|07F) _ms=oa1 ;;
             esac
             if [ -z "$_ms" ]; then
                 if grep -q 'Name="fsr_keypad"' /proc/bus/input/devices 2>/dev/null; then _ms=kv
-                else case "$(fb_short_side)" in 758) _ms=pw2 ;; 1072) _ms=pw3 ;; esac; fi
+                elif grep -qi 'zforce' /proc/bus/input/devices 2>/dev/null; then _ms=kt2
+                else case "$(fb_short_side)" in 600) _ms=kt2 ;; 758) _ms=pw2 ;; 1072) _ms=pw3 ;; esac; fi
             fi ;;
         4.1.*)
             case "$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)" in

@@ -2309,15 +2309,17 @@ fi
 # emulator-only 机型逐台放行：只有通过了模拟器发布门（全新安装、开机、自检、返回 Kindle、强制失败自动返回、卸载、书库 md5 不变，
 # docs/compat-matrix.md 8.5）的机型才装；其余的屏幕上说“还在测试”，什么都不动。认机型的办法和宿主 settings.sh 的 model_sub 相同。
 # 开发测试（VD_LEGACY_TEST=1 / VD_IMX41_TEST=1）不受限制。
-LEGACY_READY="pw3 pw4 kv oa1 oa2 ko3 pw2 kt4"
+LEGACY_READY="pw3 pw4 kv oa1 oa2 ko3 pw2 kt4 kt2"
 legacy_sub() {
     ls_fb=$(awk -F'[:x p]' '/^U:/ { w=$2; h=$3; if (w+0 > 0) { print (w < h ? w : h); exit } }' /sys/class/graphics/fb0/modes 2>/dev/null)
     case "$(uname -r)" in
         3.*) case "$(cut -c1-3 /proc/board_id 2>/dev/null)" in
                  027|02A|02E|02F) echo pw2; return ;; 01A|01B|025|026|047|048) echo kv; return ;;
+                 051|052|053|054|055|056) echo kt2; return ;;
                  067|068|13G) echo pw3; return ;; 078|079|07F) echo oa1; return ;; esac
              if grep -q 'Name="fsr_keypad"' /proc/bus/input/devices 2>/dev/null; then echo kv
-             else case "$ls_fb" in 758) echo pw2 ;; 1072) echo pw3 ;; esac; fi ;;
+             elif grep -qi 'zforce' /proc/bus/input/devices 2>/dev/null; then echo kt2
+             else case "$ls_fb" in 600) echo kt2 ;; 758) echo pw2 ;; 1072) echo pw3 ;; esac; fi ;;
         4.1.*) case "$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)" in
                  *imx7d-zelda*) if [ -e /proc/self/ns/pid ]; then echo ko3; else echo oa2; fi ;;
                  *imx6sll*) case "$ls_fb" in 600) echo kt4 ;; *) echo pw4 ;; esac ;; esac ;;

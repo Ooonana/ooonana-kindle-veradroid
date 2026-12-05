@@ -1326,8 +1326,8 @@ static void set_wfm(FBInkConfig *c, int mode, WFM_MODE_INDEX_T auto_wfm)
        driver remembers the gray value it was given (Y4; only Y1 dithering stores 1-bit), so a GL16 PARTIAL of the same
        picture changed nothing: the edges DU drew in black / white stayed that way (hwtcon_pipeline_config.c:1031 / mxc_epdc
        alike). GL16 does not drive white -> white, so FULL does not flash; it takes as long as PARTIAL (205 ms on PW6). */
-    case M_CLEAN: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : WFM_GL16; if (!use_color_wfm) c->is_flashing = true; break;
-    case M_QPASS: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : (no_reagl ? WFM_GL16 : WFM_REAGL); if (!use_color_wfm) c->is_flashing = true; break;   /* FULL: every pixel */
+    case M_CLEAN: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : WFM_GL16; c->is_flashing = true; break;
+    case M_QPASS: c->wfm_mode = use_color_wfm ? WFM_GLRC16 : (no_reagl ? WFM_GL16 : WFM_REAGL); c->is_flashing = true; break;   /* FULL: every pixel */
     default:      c->wfm_mode = auto_wfm; break;
     }
     if (c->wfm_mode == WFM_REAGL && no_reagl) c->wfm_mode = WFM_GL16;
@@ -1361,6 +1361,7 @@ static int img_box(const uint8_t *buf, int w, int h, int *bx0, int *by0, int *bx
 static unsigned long n_text_nodither = 0;
 static void text_no_dither(FBInkConfig *c, const uint8_t *buf, int w, int h)
 {
+    if (color_active()) { c->dithering_mode = HWD_PASSTHROUGH; return; }
     if (c->dithering_mode == HWD_PASSTHROUGH) return;
     int a, b, d, e;
     if (w >= 64 && h >= 64 && img_box(buf, w, h, &a, &b, &d, &e) > 0) return;
@@ -1703,6 +1704,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
              gray_share(buf, w, h) >= img_gray_pct) aw = WFM_GL16;         /* a picture: 16 grays instead of a 1-bit dot pattern */
     if (color_active() && aw == WFM_DU && mode == M_AUTO && !g_scroll && ui_mode != 2) aw = WFM_GLRC16;
     set_wfm(&c, mode, aw);
+    if (color_active()) c.dithering_mode = HWD_PASSTHROUGH;
     /* Compute img_box() once and reuse for both text_no_dither and qp_note */
     int ib_done = 0, ib_nt = 0, ib_x0 = 0, ib_y0 = 0, ib_x1 = 0, ib_y1 = 0;
     if (c.dithering_mode != HWD_PASSTHROUGH) {
@@ -1717,7 +1719,8 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     }
     int anim = (g_cleaning || g_scroll || g_noanim) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll is never animated */
     long long t0 = now_ms();
-    if (g_cfa || g_rawmtk) c.no_refresh = true;
+    int color_du_skip = color_active() && c.wfm_mode == WFM_DU;
+    if (g_cfa || g_rawmtk || color_du_skip) c.no_refresh = true;
     static uint8_t *mono_buf = NULL;
     static size_t mono_cap = 0;
     uint8_t *mono = NULL;     /* MONO: a DU refresh as clean two-tone (reuses persistent buffer to avoid per-frame mmap/page-faults) */
@@ -1735,6 +1738,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     }
     const uint8_t *gray_src = mono ? mono : buf;
     int rc;
+    int saved_cfa = g_cfa;
     if (!g_is_mtk && !g_cleaning && !g_scroll && !g_noanim && !use_color && !g_color_bpp32 && anim_mode > 0) {
         int imx_rc = imx_swipe_draw(gray_src, x, y, w, h, &c, flash);
         if (imx_rc != 0) {
@@ -1770,6 +1774,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     } else {
         rc = fbink_print_raw_data(fbfd, gray_src, w, h, (size_t)w * h, (short)x, (short)y, &c);
     }
+    if (color_du_skip) g_cfa = 1;
     if ((g_cfa || g_rawmtk) && rc >= 0) rc = refresh_cfa(x, y, w, h, &c);
 after_draw:;
     /* flash=1 only for the GC16 / GCC16 full refresh that really flashes (REAGL / GLRC16 is also sent FULL but does not flash) */
@@ -1783,6 +1788,7 @@ after_draw:;
            (collision) and the partial waveforms leave pixels between the two pictures */
         int coll = !g_cleaning && qpass_ms > 0 && busy_overlap(x, y, x + w, y + h, t0) > 0;
         busy_add(x, y, w, h, t0, c.is_animated);
+        if (color_du_skip) g_cfa = saved_cfa;
         {   /* quality pass bookkeeping: REAGL / GLRC16 (sent FULL) and the GC16 / GCC16 FULL flash are full quality; GL16 FULL is full quality
                only where it stands in for REAGL (4-bit i.MX). 1-bit, swipes and collisions count as low quality. */
             int fullq = (c.is_flashing && (c.wfm_mode == WFM_GC16 || c.wfm_mode == WFM_GCC16 ||
@@ -1801,6 +1807,8 @@ after_draw:;
             }
             cl_last = t0;
         } else if (cl_valid && x <= cl_x0 && y <= cl_y0 && x + w >= cl_x1 && y + h >= cl_y1) cl_valid = 0;   /* a gray refresh covered it */
+    } else if (color_du_skip) {
+        g_cfa = saved_cfa;
     }
     return rc < 0 ? rc : 0;
 }
@@ -1810,6 +1818,10 @@ static void push_region_src(const uint8_t *src_y8, int x0, int y0, int x1, int y
 {
     x0 &= ~7; x1 = (x1 + 7) & ~7;
     if (x1 > W) x1 = W;
+    if (color_active()) {
+        y0 &= ~3; y1 = (y1 + 3) & ~3;
+        if (y1 > H) y1 = H;
+    }
     int w = x1 - x0, h = y1 - y0;
     if (w <= 0 || h <= 0) return;
     /* FBInk refuses a region less than one byte tall ("bogus empty region"), and a 1-row diff is not worth a special case */
@@ -2230,7 +2242,7 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     /* During scroll, burst, or any page-sized turn (including ui_mode == 2 fastest/A2 mode), always merge multiple
        dirty text strips into one atomic bounding box so a page turn updates in one clean pass instead of staggered bands. */
     if (mode == M_AUTO && nc > 1 &&
-        (g_scroll || g_burst || frame_big || flip_total * 100 >= (long)W * H * page_pct)) {
+        (color_active() || g_scroll || g_burst || frame_big || flip_total * 100 >= (long)W * H * page_pct)) {
         int n0 = nc;
         for (int i = 1; i < nc; i++) {
             if (cx0[i] < cx0[0]) cx0[0] = cx0[i];
@@ -2440,6 +2452,7 @@ static void bg_draw(void)
     set_wfm(&c, M_DU, WFM_DU);
     long long t0 = now_ms();
     int rc;
+    int saved_cfa = g_cfa, bg_cfa_tmp = 0;
     if (g_color_bpp32) {
         size_t npix = (size_t)w * h;
         uint32_t *bg32 = malloc(npix * 4);
@@ -2456,10 +2469,9 @@ static void bg_draw(void)
             rc = fbink_print_raw_data(fbfd, buf, w, h, npix, (short)x0, (short)y0, &c);
         }
         if (rc >= 0) {
-            int saved_cfa = g_cfa;
             g_cfa = 1;
+            bg_cfa_tmp = 1;
             rc = refresh_cfa(x0, y0, w, h, &c);
-            g_cfa = saved_cfa;
         }
     } else {
         if (g_cfa || g_rawmtk) c.no_refresh = true;
@@ -2468,9 +2480,10 @@ static void bg_draw(void)
     }
     free(buf);
     fprintf(stderr, "[%lld] epd: badge %dx%d+%d+%d -> %d (%lld ms)\n", t0, w, h, x0, y0, rc, now_ms() - t0);
-    if (rc < 0) return;
+    if (rc < 0) { if (bg_cfa_tmp) g_cfa = saved_cfa; return; }
     n_sent++;
     busy_add(x0, y0, w, h, t0, 0);
+    if (bg_cfa_tmp) g_cfa = saved_cfa;
     bg_sent = n_sent;
     bg_px0 = x0; bg_py0 = y0; bg_px1 = x1; bg_py1 = y1; bg_drawn = 1;
 }

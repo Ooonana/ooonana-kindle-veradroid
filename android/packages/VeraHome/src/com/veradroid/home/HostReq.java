@@ -37,7 +37,7 @@ final class HostReq {
     /** Runs one request; returns the raw answer, or null on timeout. Line 1 = "verb [arg]", line 2 = optional data. */
     static byte[] run(Context c, String verb, String arg, String data, long timeoutMs) {
         File dir = new File(c.getFilesDir(), "hostreq");
-        if (!dir.isDirectory() && !dir.mkdirs()) { dirBroken = true; return null; }
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) { dirBroken = true; return null; }
         dirBroken = false;
         try { android.system.Os.chmod(dir.getPath(), 0700); } catch (Throwable ignored) { }
         byte[] b = new byte[16];
@@ -91,7 +91,7 @@ final class HostReq {
             return null;
         }
         File dir = new File(c.getFilesDir(), "hostreq");
-        if (!dir.isDirectory() && !dir.mkdirs()) {
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
             android.util.Log.e("HostReq", "fireWithId(" + verb + "): mkdirs failed: " + dir);
             dirBroken = true;
             return null;

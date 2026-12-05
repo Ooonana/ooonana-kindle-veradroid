@@ -394,6 +394,7 @@ RDME
         case "$hu" in ''|*[!0-9]*) ;; *) for hd in .vdhome VeraDroid; do ab_safe_chown_tree "$hu" "$SYS/data/media/0/$hd"; done ;; esac
     fi
     type kfb_home_chown >/dev/null 2>&1 && kfb_home_chown
+    type appdata_owner_fix >/dev/null 2>&1 && appdata_owner_fix
     # WeRead and other readers keep downloads under /sdcard/Android/data and
     # /sdcard/WeRead.  The parents are often 0770 root:root after a clean
     # install, so the app's DownloadService never finishes.
@@ -523,6 +524,11 @@ RDME
         else
             t "after_boot: VeraIME enabled (kept default $cur_def)"
         fi
+    fi
+    # 软键盘随实体键盘一起弹出：虚拟键盘设备存在时 Android 默认 show_ime_with_hard_keyboard=0 不弹软键盘
+    if ! grep -q 'name="show_ime_with_hard_keyboard" value="1"' "$SYS/data/system/users/0/settings_secure.xml" 2>/dev/null; then
+        adb_sh 'settings put secure show_ime_with_hard_keyboard 1' >/dev/null 2>&1 &&
+            t "after_boot: show_ime_with_hard_keyboard=1"
     fi
     [ -n "$AB_ONCE" ] && [ -n "$ABV" ] && echo "$ABV" > $ABM
     ab_stopping || ( sleep 90 </dev/null >/dev/null 2>&1; ab_stopping && exit 0; [ -s $W/pid ] || exit 0

@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-05 09:10 JST",
+  "updated_at": "2026-12-05 10:26 JST",
   "summary": {
+    "investigating": 9,
+    "located": 7,
+    "fixed": 62,
     "verifying": 0,
-    "investigating": 13,
-    "located": 5,
     "in_progress": 4,
-    "fixed": 56,
     "need_info": 4
   },
   "stages": [
@@ -48,6 +48,46 @@
   ],
   "items": [
     {
+      "id": "XHS-1024-01",
+      "reporter": "小红薯65DCFD2E",
+      "source": "小红书 1群",
+      "device": "KPW4 (5.18.1.1 / Mini)",
+      "problem": "VeraDroid Mini 下拉面板首次拉起慢（1~2 分钟）、旧版微读 1.9.7 反复重启并弹「立即更新 2.1.2」",
+      "status": "investigating",
+      "note": "Mini 已规划同步主线 RDelivery/RConfig 拦截并进一步分析 1.9.7 强制更新弹窗及 MiniPanel 冷启提速",
+      "updated_at": "2026-12-05 10:26 JST"
+    },
+    {
+      "id": "XHS-1024-02",
+      "reporter": "森森不息 / 玉羹 / 粑粑",
+      "source": "小红书 2群",
+      "device": "VeraDroid Mini",
+      "problem": "Mini 面板希望支持在线一键更新（免数据线），并关注首次装包等待提示、翻页动画与字体补充",
+      "status": "located",
+      "note": "已纳入 VeraDroid Mini 下一版规划（MiniPanel 在线更新入口 + 清晰装包耗时说明 + 可选自定义字体目录）",
+      "updated_at": "2026-12-05 10:26 JST"
+    },
+    {
+      "id": "XHS-1024-03",
+      "reporter": "杨律",
+      "source": "小红书 3群",
+      "device": "KPW4",
+      "problem": "KPW4 升级后解锁很快且可正常专注阅读，但微信读书翻几页仍会偶发卡顿一下",
+      "status": "investigating",
+      "note": "正在排查周期全刷（KFB_FLASH）与单核 ART GC 停顿，评估进一步优化微读堆参数与全刷间隔",
+      "updated_at": "2026-12-05 10:26 JST"
+    },
+    {
+      "id": "XHS-1024-04",
+      "reporter": "林林",
+      "source": "小红书 2群",
+      "device": "KPW3",
+      "problem": "老机型下载包名带 legacy 不直观，容易看不出对应老机型",
+      "status": "located",
+      "note": "将在官网下载页与包说明中更醒目标注「legacy = 老机型专用」",
+      "updated_at": "2026-12-05 10:26 JST"
+    },
+    {
       "id": "PR-52",
       "reporter": "夏目 (wongdean)",
       "source": "小红书 2群 / GitHub PR #52",
@@ -63,9 +103,9 @@
       "source": "小红书 2群",
       "device": "Kindle Colorsoft (KC)",
       "problem": "2.0.11 已解决 KC 每页闪黑可正常看书，但设置界面仍偶发屏幕内容破损/花屏",
-      "status": "investigating",
-      "note": "已确认每页闪黑修复生效；正在进一步排查设置界面局部刷新与 CFA 波形组合导致的内容破损",
-      "updated_at": "2026-12-05 09:06 JST"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14 修复：彩色模式强制 HWD_PASSTHROUGH、DU 走 refresh_cfa(SKIP_CFA)、M_CLEAN/M_QPASS 用 GLRC16 FULL、4px 行对齐与多脏区合并、修正 bg_draw marker 追踪，已通过双 QEMU 回归验证并正式发布",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "XHS-0904-02",
@@ -73,9 +113,9 @@
       "source": "小红书 2群",
       "device": "Kindle 第七代 (5.12.2.2)",
       "problem": "老机型安装包在 Kindle 第七代 (5.12.2.2) 上安装失败",
-      "status": "investigating",
-      "note": "正在核查 Kindle 7 (KT2) 5.12.2.2 机型白名单与 3.0.35 内核模块匹配情况",
-      "updated_at": "2026-12-05 09:06 JST"
+      "status": "fixed",
+      "note": "已在 Legacy 0.9.14 与 bootstrap-legacy.sh 补齐 kt2 白名单、主板号/zForce/600px 识别与 kt2.conf 配置，已通过双 QEMU 回归验证并正式发布（PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14）",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "XHS-0904-03",
@@ -283,9 +323,9 @@
       "source": "2群",
       "device": "KPW6",
       "problem": "从原机书架入口启动 VeraDroid 卡白屏，但通过 KUAL 启动完全正常",
-      "status": "investigating",
-      "note": "正在排查书架 .sh 入口与 KUAL 启动时的环境变量、工作目录与锁文件差异",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14 修复：VeraDroid-Launch.sh 改为 trap PIPE/HUP、非 exec 链式 su 提权与 setsid 立即后台脱离，已通过双 QEMU 回归验证并正式发布",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "VD-019",
@@ -313,9 +353,9 @@
       "source": "1群",
       "device": "KPW5",
       "problem": "开启输入法后点击输入框不弹键盘，且退回原生 Kindle 耗时约 1 分钟",
-      "status": "investigating",
-      "note": "正在核查默认 IME 自动启用逻辑以及 k49 stop.sh 退出阻塞耗时点",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14 修复：默认开启 show_ime_with_hard_keyboard=1 并在 afterboot.sh 快速核查补设，已通过双 QEMU 回归验证并正式发布",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "VD-022",
@@ -323,9 +363,9 @@
       "source": "2群",
       "device": "全机型",
       "problem": "系统时间显示不准或出现时区偏差",
-      "status": "investigating",
-      "note": "正在核查 tz.sh 时区同步脚本与原生 Kindle 系统时钟差异",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14 修复：挂载系统盘后立即重载 settings.conf（生效 TZ_OVERRIDE），强化 tz.sh 解析与实机 getprop 校验，已通过双 QEMU 回归验证并正式发布",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "VD-023",
@@ -333,9 +373,9 @@
       "source": "1群",
       "device": "全机型",
       "problem": "VeraHome 偶发提示「数据目录不可用，请求发不出去」且剩余空间显示异常",
-      "status": "investigating",
-      "note": "正在排查 /data 目录权限与外置存储挂载时序竞态",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.14 / K49 2.10.10 / Legacy 0.9.14 修复：afterboot.sh 补跑 appdata_owner_fix、container.sh 改用 BusyBox 安全 find 归属修复、修复 HostReq.java mkdirs TOCTOU，已通过双 QEMU 回归验证并正式发布",
+      "updated_at": "2026-12-05 09:35 JST"
     },
     {
       "id": "VD-024",
