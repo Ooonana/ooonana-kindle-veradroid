@@ -416,6 +416,57 @@ public class HostSettingsActivity extends Activity {
             @Override public void onClick(View v) { startActivity(new Intent(HostSettingsActivity.this, ImeSettingsActivity.class)); }
         }), weight());
         list.addView(ir);
+        Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
+        if ("1".equals(st.get("hasdirectboot"))) {
+            section("开机直启");
+            final boolean[] dbOn = { "1".equals(st.get("directboot")) };
+            TextView dbDesc = Ui.text(this, "重启后跳过亚马逊书库直接进入 VeraDroid，省下 80-130 MB 内存；自带三层防变砖保护（不改原生分区，连败 2 次自动关闭）。", 15, false);
+            dbDesc.setPadding(0, dp(4), 0, dp(8));
+            list.addView(dbDesc);
+            LinearLayout dbr = new LinearLayout(this);
+            dbr.setPadding(0, dp(4), 0, dp(6));
+            final android.widget.Button dbBtn = Ui.button(this, dbOn[0] ? "关闭开机直启" : "开启开机直启 VeraDroid", 17, !dbOn[0], null);
+            final android.widget.Button onceBtn = Ui.button(this, "下次重启进原生 Kindle", 17, false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    HostLink.cmd("directboot kindle-once");
+                    UiMode.guide(HostSettingsActivity.this, "已设置：下次重启将进入原生 Kindle");
+                }
+            });
+            onceBtn.setVisibility(dbOn[0] ? View.VISIBLE : View.GONE);
+            dbBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (!dbOn[0]) {
+                        new VeraDialog.Builder(HostSettingsActivity.this)
+                            .title("开启开机直启 VeraDroid？")
+                            .message("开机时直接跳过亚马逊书库进入 VeraDroid，省下 80-130 MB 内存。\n\n"
+                                + "三层防变砖保护（不改原生分区与引导）：\n"
+                                + "1. 随时可在本页关闭恢复原生开机\n"
+                                + "2. 点「下次重启进原生 Kindle」单次回到原系统\n"
+                                + "3. 若连续 2 次未能完成开机，将自动关闭直启并回到原生 Kindle")
+                            .negative("取消", null)
+                            .positive("确认开启", new Runnable() { @Override public void run() {
+                                HostLink.cmd("directboot on");
+                                dbOn[0] = true;
+                                dbBtn.setText("关闭开机直启");
+                                onceBtn.setVisibility(View.VISIBLE);
+                                UiMode.guide(HostSettingsActivity.this, "已开启开机直启 VeraDroid（下次重启生效）");
+                            } }).show();
+                    } else {
+                        HostLink.cmd("directboot off");
+                        dbOn[0] = false;
+                        dbBtn.setText("开启开机直启 VeraDroid");
+                        onceBtn.setVisibility(View.GONE);
+                        UiMode.guide(HostSettingsActivity.this, "已关闭开机直启，下次重启恢复原生 Kindle");
+                    }
+                }
+            });
+            dbr.addView(dbBtn, weight());
+            list.addView(dbr);
+            LinearLayout dor = new LinearLayout(this);
+            dor.setPadding(0, dp(4), 0, dp(6));
+            dor.addView(onceBtn, weight());
+            list.addView(dor);
+        }
     }
 
     @Override protected void onResume() {

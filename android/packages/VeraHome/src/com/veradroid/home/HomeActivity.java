@@ -148,6 +148,7 @@ public class HomeActivity extends Activity {
      * 现在 manifest 里声明自己处理 density：换过去又换回来什么都不做；回到桌面后密度真的和建界面时不一样（用户改了系统密度之类）才重建。
      */
     private int builtDpi;
+    private float builtFontScale;
 
     /**
      * 桌面固定按设备本来的密度（ro.sf.lcd_density）排版，不跟着宿主临时换给多看的密度走（0.98 用户反馈：从多看划回来，桌面图标先大一号）。
@@ -172,6 +173,14 @@ public class HomeActivity extends Activity {
         super.onConfigurationChanged(c);
         handler.removeCallbacks(densityCheck);
         if (resumed && c.densityDpi != builtDpi) handler.postDelayed(densityCheck, 1500);
+        if (c.fontScale != builtFontScale) {
+            builtFontScale = c.fontScale;
+            java.util.Arrays.fill(settingsViews, null);
+            java.util.Arrays.fill(settingsSigs, null);
+            if (blocks != null) reloadBlocks(blocks.current());
+            else if (inSettings) showSettings();
+            else if (resumed) { reload(); changed(); }
+        }
     }
 
     /**
@@ -204,6 +213,7 @@ public class HomeActivity extends Activity {
         super.onCreate(b);
         HostLink.init(this);
         builtDpi = getResources().getConfiguration().densityDpi;
+        builtFontScale = getResources().getConfiguration().fontScale;
         Stats.pruneAsync(this);   // 偏好文件里过期的每日统计和已删书的进度键（一天最多一次，后台）
         standalone = getClass() != HomeActivity.class;
         // If VeraHome itself dies, queue a system diagnostic upload before the
@@ -516,7 +526,7 @@ public class HomeActivity extends Activity {
             setBackground(Ui.frame(c, false));
             setPadding(dp(14), dp(8), dp(8), dp(8));
             setClickable(true);
-            label = Ui.text(c, t, 18 * scale(), false);
+            label = Ui.text(c, t, 18, false);
             label.setDuplicateParentStateEnabled(true);
             label.setTextColor(new android.content.res.ColorStateList(new int[][] { { android.R.attr.state_pressed }, {} }, new int[] { Color.WHITE, Color.BLACK }));
             addView(label);
@@ -531,7 +541,7 @@ public class HomeActivity extends Activity {
         return b;
     }
 
-    private TextView text(String s, float sp, boolean bold) { return Ui.text(this, s, sp * scale(), bold); }
+    private TextView text(String s, float sp, boolean bold) { return Ui.text(this, s, sp, bold); }
     private Button button(String s, View.OnClickListener l) { return Ui.button(this, s, 18 * scale(), false, l); }
 
     /** Pages change in one step; ask for a flashing full refresh right after, so no ghost of the old page stays. */
@@ -1960,7 +1970,7 @@ public class HomeActivity extends Activity {
                     final String code = input.getText().toString().trim();
                     if (!code.matches("\\d{6}")) { say("请输入 6 位数字"); return; }
                     Update.bind(HomeActivity.this, code, new Update.BindResult() {
-                        @Override public void done(boolean ok, String message) {
+                        @Override public void done(final boolean ok, String message) {
                             if (isFinishing() || isDestroyed()) {
                                 VeraToast.show(getApplicationContext(), message);
                                 return;
@@ -2856,12 +2866,19 @@ public class HomeActivity extends Activity {
         final boolean on = Blocks.on(this);
         if (bs) {
             ((LinearLayout) r.getTag()).addView(new Blocks.Stepper(this, new String[] { "经典", "方块" }, on ? 1 : 0, new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { setStyle(i == 1 ? "blocks" : "classic"); }
+                @Override public void onStep(int i) {
+                    String st = i == 1 ? "blocks" : "classic";
+                    setStyle(st);
+                    UiMode.guide(HomeActivity.this, i == 1 ? "已切换为方块风格" : "已切换为经典风格");
+                }
             }).wrap());
             return;
         }
         ((LinearLayout) r.getTag()).addView(valueButton(on ? "方块" : "经典", new View.OnClickListener() {
-            @Override public void onClick(View v) { setStyle(on ? "classic" : "blocks"); }
+            @Override public void onClick(View v) {
+                setStyle(on ? "classic" : "blocks");
+                UiMode.guide(HomeActivity.this, on ? "已切换为经典风格" : "已切换为方块风格");
+            }
         }));
     }
 

@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-05 14:39 JST",
+  "updated_at": "2026-12-05 16:45 JST",
   "summary": {
-    "fixed": 81,
+    "fixed": 91,
     "verifying": 0,
     "located": 5,
     "investigating": 6,
-    "in_progress": 4,
-    "need_info": 6
+    "in_progress": 1,
+    "need_info": 7
   },
   "stages": [
     {
@@ -48,6 +48,86 @@
   ],
   "items": [
     {
+      "id": "XHS-1620-01",
+      "reporter": "momo / 陨石 / 傅九霄",
+      "source": "小红书 2群",
+      "device": "老机型 (VeraDroid Mini)",
+      "problem": "Mini 在线安装下载卡在「已下载 0 MB」长时间无响应（需等 1–2 小时才退出）",
+      "status": "fixed",
+      "note": "已随 Mini v0.1.0-r9 (d90a741) 修复上线：为系统包与微信读书下载 curl 加入 --speed-time 25 --speed-limit 2048 --retry 2 --max-time 300 低速熔断，每 4 秒显示已耗时与 25s 超时提示，超时明确引导改用离线包",
+      "updated_at": "2026-12-05 16:30 JST"
+    },
+    {
+      "id": "XHS-1620-02",
+      "reporter": "林林 / 太涳",
+      "source": "小红书 2群",
+      "device": "KPW3 / 老版 KUAL 越狱 (VeraDroid Mini)",
+      "problem": "老版 KUAL 越狱（无 sh_integration）把 Mini 脚本放进 documents 后书架与 KUAL 均不显示，无法进入安装",
+      "status": "fixed",
+      "note": "已随 Mini v0.1.0-r9 (d90a741) 上线：官网 /mini 上架老版 KUAL 越狱专用插件包 VeraDroid-Mini-KUAL.zip（含安装/启动/排障/卸载 4 项中文菜单），且安装器检测到 /mnt/us/extensions 时自动部署 KUAL 菜单",
+      "updated_at": "2026-12-05 16:30 JST"
+    },
+    {
+      "id": "XHS-1620-03",
+      "reporter": "小红薯65754BEB",
+      "source": "小红书 1群",
+      "device": "KPW5 (完整版 + Mini 共存)",
+      "problem": "安装 Mini 后与完整版书架入口冲突（点入口进 Mini、重启后完整版入口消失，数据仍在）",
+      "status": "fixed",
+      "note": "已随 Mini v0.1.0-r9 (d90a741) 修复上线：禁用 Mini 的 single_app_shortcut_sync（不再生成冲突的 VeraDroid-WeRead.sh），framework.sh launcher_ensure 与 uninstall.sh 100% 隔离为 VeraDroid-Mini.sh，绝不触碰完整版 VeraDroid 文件与入口",
+      "updated_at": "2026-12-05 16:30 JST"
+    },
+    {
+      "id": "XHS-1620-04",
+      "reporter": "一十一",
+      "source": "小红书 1群",
+      "device": "Kindle Scribe 3 (KS3)",
+      "problem": "KS3 实机已可安装 VeraDroid，但画面持续闪烁且连不上应用商店",
+      "status": "investigating",
+      "note": "已收录 KS3 真机反馈，待补充 KS3 诊断日志（上传日志编号）以排查刷新驱动与网络路由",
+      "updated_at": "2026-12-05 16:25 JST"
+    },
+    {
+      "id": "XHS-1454-01",
+      "reporter": "momo",
+      "source": "小红书 2群",
+      "device": "KPW6 (VeraDroid Mini)",
+      "problem": "运行官网一键卸载脚本 VeraDroid-Mini-Uninstall.sh 后，Kindle 首页仍残留「微信读书 (Vera)」快捷入口",
+      "status": "fixed",
+      "note": "已修复并热更上线：VeraDroid-Mini-Uninstall.sh 与 host/boot/uninstall.sh 新增清理指向 veradroid-mini 的 VeraDroid-WeRead.sh 及其 .sdr 目录（不影响完整版 VeraDroid 入口）",
+      "updated_at": "2026-12-05 14:58 JST"
+    },
+    {
+      "id": "XHS-1454-02",
+      "reporter": "黯淡星",
+      "source": "小红书 2群",
+      "device": "老机型 (VeraDroid Mini legacy)",
+      "problem": "Mini 安装停在「正在下载 VeraDroid Mini (legacy)...」后闪退回 Kindle 主页，连续 3 次安装失败且看不到报错原因",
+      "status": "fixed",
+      "note": "已修复并热更上线：bootstrap-mini.sh 新增断点续传 (-C -)、每 4 秒实时已下载 MB 进度显示、老固件 TLS 证书回退 (-k) 与 die() 8 秒报错停留，不再静默闪退",
+      "updated_at": "2026-12-05 14:58 JST"
+    },
+    {
+      "id": "XHS-1454-03",
+      "reporter": "ko2",
+      "source": "小红书 1群",
+      "device": "KO2 (VeraDroid Mini)",
+      "problem": "旧版微信读书强制更新弹窗弹出后无法取消，且下拉面板无法呼出",
+      "status": "located",
+      "note": "旧版微读强制更新弹窗需先缓存书后关闭 Wi-Fi 规避（官网 /mini#faq 已说明）；将检查 MiniPanelActivity 在全屏模态窗上的拉起优先级",
+      "updated_at": "2026-12-05 14:58 JST"
+    },
+    {
+      "id": "XHS-1454-04",
+      "reporter": "熊杂鱼 / 以之为乐",
+      "source": "小红书 3群 / 2群",
+      "device": "Kindle / Voyage",
+      "problem": "微信读书打开书籍/书架长时间卡在「加载中/正在下载」；Voyage 首次按流程安装未成功",
+      "status": "need_info",
+      "note": "Voyage（5.13.6，诊断 #360）已有完整全绿真机报告；卡「加载中」请通过「上传日志」提供诊断编号以便定位网络/缓存瓶颈",
+      "updated_at": "2026-12-05 14:58 JST"
+    },
+    {
       "id": "XHS-1415-01",
       "reporter": "yagn_fhfdhg / 玉羹",
       "source": "小红书 2群 + 诊断 #355",
@@ -63,9 +143,9 @@
       "source": "小红书 1/2/3群 + 反馈 #33–#35",
       "device": "KO3 / KPW4 / KPW5 (VeraDroid Mini)",
       "problem": "早期 Mini 版本打开微信读书书籍卡死闪退/白屏，且旧版本无法在应用内一键升级到 r7 流畅版",
-      "status": "in_progress",
-      "note": "r7 已根治 5 大卡顿源（真机 PW3 诊断 #356 验证开机 28s）；正在开发 Mini v0.1.0-r8 控制面板「一键在线升级」按钮，免重装直接无损升到最新",
-      "updated_at": "2026-12-05 14:22 JST"
+      "status": "fixed",
+      "note": "Mini v0.1.0-r8 db1ad36 已通过 PW3-5162 QEMU 回归验证并发布上线：控制面板新增「检查更新」一键在线无损升级（SHA-256 校验，完整保留微信读书登录态与数据）及当前版本展示",
+      "updated_at": "2026-12-05 15:31 JST"
     },
     {
       "id": "XHS-1415-03",
@@ -223,9 +303,9 @@
       "source": "小红书 2群",
       "device": "VeraDroid Mini",
       "problem": "Mini 面板希望支持在线一键更新（免数据线），并关注首次装包等待提示、翻页动画与字体补充",
-      "status": "in_progress",
-      "note": "正在开发 Mini v0.1.0-r8：在控制面板（MiniPanelActivity）加入「一键在线更新」，自动拉取最新启动脚本与 MiniStub，保留用户数据与微信读书登录态",
-      "updated_at": "2026-12-05 14:22 JST"
+      "status": "fixed",
+      "note": "Mini v0.1.0-r8 db1ad36 已通过 PW3-5162 QEMU 回归验证并发布上线：控制面板新增「检查更新」一键在线无损升级（SHA-256 校验，完整保留微信读书登录态与数据）及当前版本展示",
+      "updated_at": "2026-12-05 15:31 JST"
     },
     {
       "id": "XHS-1024-03",
@@ -293,9 +373,9 @@
       "source": "小红书 1群",
       "device": "全机型",
       "problem": "希望完整版 VeraDroid 也能支持「开机大树结束后直接进入 VeraDroid」（Direct-Boot）",
-      "status": "in_progress",
-      "note": "VeraDroid Mini 已验证通过三重防变砖 upstart 开机直进方案，计划反哺移植至完整版主线",
-      "updated_at": "2026-12-05 09:06 JST"
+      "status": "fixed",
+      "note": "PW6 2.0.17 / K49 2.10.13 / Legacy 0.9.18 + VeraHome 209 已通过 Dual-QEMU 回归验证并发布上线：完整版支持三层防变砖开机直启（Direct-Boot）开关与 vdkaf 原生电源/休眠接管",
+      "updated_at": "2026-12-05 16:45 JST"
     },
     {
       "id": "XHS-0904-05",
@@ -463,9 +543,9 @@
       "source": "1群 / 官网社区 #24",
       "device": "全机型",
       "problem": "切换桌面样式无响应，设置页「界面字体放大」调节不生效",
-      "status": "located",
-      "note": "已定位 VeraHome 偏好配置刷新与字体缩放绑定缺失，排入下一版桌面更新",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "PW6 2.0.17 / K49 2.10.13 / Legacy 0.9.18 + VeraHome 209 已通过 Dual-QEMU 回归验证并发布上线：Blocks.Stepper 支持点击切换桌面风格，HomeActivity 实时响应 fontScale 并新增「界面字号」（小/中/大）独立调节",
+      "updated_at": "2026-12-05 16:45 JST"
     },
     {
       "id": "VD-017",
@@ -553,9 +633,9 @@
       "source": "1群",
       "device": "KO3",
       "problem": "KO3 书库列表偶发失控自动连续滚动",
-      "status": "investigating",
-      "note": "正在核查 bma_interrupt 重力中断与实体翻页键连发去抖逻辑",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "PW6 2.0.17 / K49 2.10.13 / Legacy 0.9.18 + VeraHome 209 已通过 Dual-QEMU 回归验证并发布上线：veradroid-input 独占接管物理翻页键，过滤内核自动连发并按 50ms 去抖发射原子 key_tap，消除 KO3 自动连滚",
+      "updated_at": "2026-12-05 16:45 JST"
     },
     {
       "id": "VD-026",

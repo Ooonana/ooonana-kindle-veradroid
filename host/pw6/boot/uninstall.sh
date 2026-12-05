@@ -15,6 +15,8 @@ PURGE=${VD_PURGE:-0}
 [ "$PURGE" = 1 ] && ULOG=/tmp/veradroid-uninstall.log
 exec >>$ULOG 2>&1
 echo "== $(date) uninstall"
+# 开机直启清理：卸载时无条件撤销 /etc/upstart/veradroid-boot.conf，确保下次开机回到原生 Kindle
+[ -f "$VD/boot/direct-boot/disable-direct-boot.sh" ] && sh "$VD/boot/direct-boot/disable-direct-boot.sh" || true
 # 残留空间回收（boot/lib/reclaim.sh）：先读进内存，下面会删掉 $VD
 [ -f "$VD/boot/lib/reclaim.sh" ] && . "$VD/boot/lib/reclaim.sh"
 UN_F0=; type vdr_free_kb >/dev/null 2>&1 && UN_F0=$(vdr_free_kb)

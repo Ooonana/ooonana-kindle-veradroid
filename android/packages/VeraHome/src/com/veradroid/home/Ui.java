@@ -58,10 +58,22 @@ final class Ui {
 
     static int dp(Context c, int v) { return (int) (v * c.getResources().getDisplayMetrics().density + 0.5f); }
 
+    private static final float[] UI_SCALE = { 0.85f, 1.0f, 1.2f };
+
+    static float uiScale(Context c) {
+        if (c == null) return 1.0f;
+        try {
+            int i = Store.prefs(c, "home").getInt("size", 1);
+            return UI_SCALE[Math.max(0, Math.min(UI_SCALE.length - 1, i))];
+        } catch (Throwable t) {
+            return 1.0f;
+        }
+    }
+
     static TextView text(Context c, String s, float sp, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);
-        t.setTextSize(sp);
+        t.setTextSize(sp * uiScale(c));
         t.setTextColor(Color.BLACK);
         Fonts.apply(t, bold);
         return t;

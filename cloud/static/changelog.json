@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.17",
+    "k49_version": "2.10.13",
+    "legacy_version": "0.9.18",
+    "title": "VeraDroid 2.0.17（PW6 2.0.17 / 其他机型 2.10.13 / 老机型 0.9.18 + VeraHome 209）：桌面风格与设置字号即时生效、KO3 翻页键防自动连滚、完整版三层防变砖开机直启",
+    "items": [
+      "修复桌面风格切换点按无反应及设置界面字号不随调整实时变化（VD-016，VeraHome 2.0.9 / 209）：Blocks.Stepper 中间值胶囊默认支持点击切换/循环；桌面风格步进器按当前风格初始化并支持双向切换与提示；HomeActivity 监听 fontScale 变化即时重建方块/经典设置页，Ui.text 统一应用界面字号缩放并在方块设置中新增「界面字号」（小/中/大）独立调节。",
+      "修复 KO3 等实体翻页键机型书架偶发自动连滚 / 幽灵滚动（VD-025）：veradroid-input 新增 --ptkeys / --ptmap / --ptswap 独占接管物理翻页键（gpio-keys / fsr_keypad），丢弃内核自动连发（EV_KEY value=2）、按 50 ms 去抖并仅在按下时发射原子 key_tap（DOWN+UP），杜绝 Android InputDispatcher 卡键连滚；休眠释放/唤醒重新独占时自动排空残留事件，宿主仅在未启用 veradroid-input 时回退直绑 event2。",
+      "新增完整版 VeraDroid 三层防变砖开机直启选项（XHS-0904-04）：支持在 VeraHome「电源与返回」/「系统与性能」中开启「开机直启 VeraDroid」，重启后跳过亚马逊 framework/kppmainapp（节省 80-130 MB 内存）并由 vdkaf 保持电源键与休眠原生工作；内置三层防变砖保护（手动开关、单次「下次重启进原生 Kindle」、连续 2 次未完成开机自动关闭直启），卸载时自动撤销 upstart 任务。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.16",
     "k49_version": "2.10.12",
     "legacy_version": "0.9.17",

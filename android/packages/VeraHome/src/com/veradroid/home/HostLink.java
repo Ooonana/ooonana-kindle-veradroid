@@ -169,7 +169,7 @@ final class HostLink {
         String c = line.trim();
         String w = verb(c);
         if (w.equals("storage")) return !(c.equals("storage info") || c.startsWith("storage info "));
-        return w.equals("reclaim") || w.equals("appset") || w.equals("compile") || w.equals("dns") || w.equals("localupdate");
+        return w.equals("reclaim") || w.equals("appset") || w.equals("compile") || w.equals("dns") || w.equals("localupdate") || w.equals("directboot");
     }
 
     private static void toast(final String msg) {

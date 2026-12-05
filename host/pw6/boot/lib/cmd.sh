@@ -519,7 +519,7 @@ cmd_listen() {
         # Kindle-side scripts (action.sh, test harness) read the secret from $W/cmd.tok (host-only, not visible in the container).
         # Left open on purpose: exit / fg / status / light / warmth / poke ..., "storage info", and stop / restart: Android's own
         # android_reboot (small-patches.py) writes those two into the FIFO and cannot carry the secret.
-        case "$c" in reclaim|appset|compile|dns|localupdate|storage)
+        case "$c" in reclaim|appset|compile|dns|localupdate|storage|directboot)
             _need=1; [ "$c" = storage ] && case "$a" in info|"info "*) _need=0 ;; esac
             [ $trusted = 1 ] || [ $_need = 0 ] || { t "cmd: '$c' refused from the FIFO (writable by every app; needs the host secret)"; continue; } ;;
         esac
@@ -767,6 +767,25 @@ cmd_listen() {
                      auto|aliyun|tencent|google)
                          vd_conf_set $SYS/settings.conf DNS_MODE "$a" || t "settings: could not save DNS_MODE (disk full?), settings.conf left as it was"
                          settings_load; settings_publish; dns_apply ;;
+                 esac ;;
+        directboot)
+                 case "$a" in
+                     on)
+                         if [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ]; then
+                             sh "$VD/boot/direct-boot/enable-direct-boot.sh" >>$LOG 2>&1 || t "directboot: enable failed"
+                         fi
+                         status_write ;;
+                     off)
+                         if [ -f "$VD/boot/direct-boot/disable-direct-boot.sh" ]; then
+                             sh "$VD/boot/direct-boot/disable-direct-boot.sh" >>$LOG 2>&1 || t "directboot: disable failed"
+                         fi
+                         status_write ;;
+                     kindle-once)
+                         mkdir -p "$VD/state" 2>/dev/null
+                         : > "$VD/state/boot-kindle-once" 2>/dev/null
+                         sync 2>/dev/null || true
+                         t "directboot: boot-kindle-once armed"
+                         status_write ;;
                  esac ;;
         esac
     done

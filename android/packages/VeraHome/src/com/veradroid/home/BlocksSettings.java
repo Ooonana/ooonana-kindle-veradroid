@@ -318,6 +318,14 @@ final class BlocksSettings {
         add(gAdv, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_NEWWIN", on ? "1" : "0", on ? "开" : "关")); } })));
         LinearLayout fg = group(c, "字体与单应用优化");
+        final String[] uiSizeL = { "小", "中", "大" };
+        int uiSz = Math.max(0, Math.min(2, prefs.getInt("size", 1)));
+        add(fg, Blocks.row(a, "界面字号", "调整桌面与设置界面文字大小", new Blocks.Stepper(a, uiSizeL, uiSz, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) {
+                prefs.edit().putInt("size", i).commit();
+                a.reloadBlocks(BlocksHome.S_DISPLAY);
+                UiMode.guide(a, "界面字号已设为「" + uiSizeL[i] + "」");
+            } })));
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
@@ -424,6 +432,45 @@ final class BlocksSettings {
                 host("RETURN_MODE=" + RETURN_V[i]);
                 UiMode.guide(a, UiMode.keyEffect("RETURN_MODE", RETURN_V[i], RETURN_L[i]));
             } })));
+        if ("1".equals(st.get("hasdirectboot"))) {
+            final boolean dbOn = "1".equals(st.get("directboot"));
+            final Blocks.Switch[] dbSw = new Blocks.Switch[1];
+            dbSw[0] = new Blocks.Switch(a, dbOn, new Icons.Toggle.Listener() {
+                @Override public void onToggle(final boolean on) {
+                    if (on) {
+                        android.app.Dialog dlg = new VeraDialog.Builder(a)
+                            .title("开启开机直启 VeraDroid？")
+                            .message("开机时直接跳过亚马逊书库进入 VeraDroid，省下 80-130 MB 内存。\n\n"
+                                + "三层防变砖保护（不改原生分区与引导）：\n"
+                                + "1. 随时可在本页关闭恢复原生开机\n"
+                                + "2. 点「下次重启进原生 Kindle」单次回到原系统\n"
+                                + "3. 若连续 2 次未能完成开机，将自动关闭直启并回到原生 Kindle")
+                            .negative("取消", new Runnable() { @Override public void run() { dbSw[0].set(false); } })
+                            .positive("确认开启", new Runnable() { @Override public void run() {
+                                HostLink.cmd("directboot on");
+                                UiMode.guide(a, "已开启开机直启 VeraDroid（下次重启生效）");
+                                dbSw[0].postDelayed(new Runnable() { @Override public void run() { if (!a.isFinishing()) a.reloadBlocks(BlocksHome.S_POWER); } }, 600);
+                            } }).show();
+                        if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+                            @Override public void onCancel(android.content.DialogInterface d) { dbSw[0].set(false); }
+                        });
+                    } else {
+                        HostLink.cmd("directboot off");
+                        UiMode.guide(a, "已关闭开机直启，下次重启恢复原生 Kindle");
+                        dbSw[0].postDelayed(new Runnable() { @Override public void run() { if (!a.isFinishing()) a.reloadBlocks(BlocksHome.S_POWER); } }, 600);
+                    }
+                }
+            });
+            add(g, Blocks.row(a, "开机直启 VeraDroid", "重启后跳过亚马逊书库直接进入 VeraDroid（三层防变砖保护）", dbSw[0]));
+            if (dbOn) {
+                add(g, Blocks.row(a, "下次重启进原生 Kindle", "仅下一次重启回到原生书库，不关闭开机直启", Blocks.button(a, "设一次", false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        HostLink.cmd("directboot kindle-once");
+                        UiMode.guide(a, "已设置：下次重启将进入原生 Kindle");
+                    }
+                })));
+            }
+        }
         LinearLayout btns = new LinearLayout(a);
         btns.setPadding(dp(10), dp(10), dp(10), dp(10));
         btns.addView(Blocks.button(a, "回 Kindle", false, new View.OnClickListener() { @Override public void onClick(View v) { HostLink.cmd("exit"); } }), Blocks.weight(1));
@@ -805,8 +852,11 @@ final class BlocksSettings {
                 a.changed();
                 UiMode.guide(a, on ? "已开启简洁模式" : "已关闭简洁模式");
             } })));
-        add(ui, Blocks.row(a, "界面风格", "经典简约或方块风格", new Blocks.Stepper(a, new String[] { "经典", "方块" }, 1, new Blocks.Stepper.Listener() {
-            @Override public void onStep(final int i) { if (i == 0) a.setStyle("classic"); } }).wrap()));
+        add(ui, Blocks.row(a, "界面风格", "经典简约或方块风格", new Blocks.Stepper(a, new String[] { "经典", "方块" }, Blocks.on(a) ? 1 : 0, new Blocks.Stepper.Listener() {
+            @Override public void onStep(final int i) {
+                a.setStyle(i == 1 ? "blocks" : "classic");
+                UiMode.guide(a, i == 1 ? "已切换为方块风格" : "已切换为经典风格");
+            } }).wrap()));
         add(ui, Blocks.row(a, "桌面翻页动画", "切页时的水墨过渡效果", new Blocks.Stepper(a, Blocks.ANIM_L, Blocks.anim(a), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { prefs.edit().putInt(Blocks.ANIM_KEY, i).apply(); UiMode.guide(a, "桌面翻页动画已设为「" + Blocks.ANIM_L[i] + "」"); } })));
         add(ui, Blocks.navRow(a, "下拉面板快捷开关", "最多 5 个：" + quickNames(), new View.OnClickListener() {

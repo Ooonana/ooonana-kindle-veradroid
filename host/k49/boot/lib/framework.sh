@@ -32,6 +32,7 @@ fw_services() {
     FW_SERVICES="$FW_BASE"
     [ -f /etc/upstart/statusbar.conf ] && FW_SERVICES="$FW_SERVICES statusbar"
     FW_MODE=$(kindle_ui_mode)
+    if [ "${VD_DIRECT_BOOT:-0}" = 1 ] || [ -f "$W/direct-boot.active" ]; then FW_MODE=stop; fi
     if [ "$FW_MODE" = stop ]; then
         if [ ! -f /etc/upstart/framework.conf ]; then FW_MODE=keep
         elif [ ! -x "$VD/bin/vdkaf" ]; then
@@ -248,6 +249,10 @@ framework_stop() {
     # 先停它以后一台测试机上仍然每次都有转储：那是它自己退出时的段错误，见 fw_stop_kpp。
     fw_services
     fw_running > $FWD/running0          # 回来时用它找出“跟着框架一起停掉、却不会自己回来”的任务（要在先停书库之前记）
+    if [ "${VD_DIRECT_BOOT:-0}" = 1 ] || [ -f "$W/direct-boot.active" ]; then
+        [ -f /etc/upstart/framework.conf ] && { grep -qx framework $FWD/stopped || echo framework >> $FWD/stopped; }
+        [ -f /etc/upstart/kppmainapp.conf ] && { grep -qx kppmainapp $FWD/stopped || echo kppmainapp >> $FWD/stopped; }
+    fi
     case " $FW_SERVICES " in
         *" kppmainapp "*)
             if grep -qx kppmainapp $FWD/running0; then
@@ -282,7 +287,12 @@ framework_stop() {
             i=0; while pidof cvm >/dev/null 2>&1 && [ $i -lt 20 ] && [ ! -f $FWD/abort ]; do usleep 250000; i=$((i + 1)); done
         fi
         if [ "$FW_MODE" = stop ] && [ ! -f $FWD/abort ]; then
-            vdkaf_start
+            _vp0=$(cat $W/vdkaf.pid 2>/dev/null)
+            if { [ -n "$_vp0" ] && kill -0 "$_vp0" 2>/dev/null; } || pidof vdkaf >/dev/null 2>&1 || pidof vdkaf-sf >/dev/null 2>&1; then
+                t "fw: vdkaf already running (direct-boot)"
+            else
+                vdkaf_start
+            fi
             # 自检：最多等 12 秒（vdkaf 自己会等框架把名字让出来）。答不上来（比如这个固件的 liblipc 不一样、进程起不来）
             # 就把框架起回去并记下来——宁可不省内存，也不能让电源键失灵。模式记成 stopfail：返回时照样要把跟着框架停掉的任务起回去。
             i=0; ok=
@@ -464,8 +474,9 @@ framework_start() {
         fw_svc="$fw_svc $s"
     done
     if [ -n "$NOFW" ]; then
+        rm -f "$W/direct-boot.active" 2>/dev/null || true
         vdkaf_stop
-        killall vdkaf 2>/dev/null      # 漏记 pid 的（被叫停的后台那一段刚起的）也不能留：它顶着 com.lab126.kaf，框架就登记不上
+        killall vdkaf vdkaf-sf 2>/dev/null      # 漏记 pid 的（被叫停的后台那一段刚起的）也不能留：它顶着 com.lab126.kaf，框架就登记不上
         # 框架先起（别的任务有些要等它），再并行起其余的。整段放到后台：框架冷启动是回书库最长的一段，
         # 以前要先画完等待画面（fbink，几秒）才开始起框架，start framework 自己又要等好几秒才返回
         ( grep -qx framework $FWD/stopped 2>/dev/null && start framework >/dev/null 2>&1; fw_start_many $fw_svc ) & fw_svp=$!

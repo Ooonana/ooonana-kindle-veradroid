@@ -853,6 +853,17 @@ final class Blocks {
             value.setEllipsize(TextUtils.TruncateAt.END);
             value.setBackground(plainFilled(c));
             value.setTextColor(Color.WHITE);
+            value.setClickable(true);
+            value.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) {
+                if (Stepper.this.labels.length <= 1) return;
+                if (wrap || Stepper.this.index + 1 < Stepper.this.labels.length) step(1);
+                else {
+                    Stepper.this.index = 0;
+                    value.setText(Stepper.this.labels[0]);
+                    if (listener != null) listener.onStep(0);
+                }
+            } });
+            Blocks.fast(value);
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(dp(c, 136), ViewGroup.LayoutParams.WRAP_CONTENT);
             vp.leftMargin = dp(c, 4); vp.rightMargin = dp(c, 4);
             addView(value, vp);

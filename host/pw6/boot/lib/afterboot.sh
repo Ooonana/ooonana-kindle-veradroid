@@ -343,6 +343,11 @@ after_boot() {
     # 审计 r108 #12：这个版本开过机了。reclaim.sh 只在这之后一天才清更新留下的回退副本（rootfs.bak / host.bak）；
     # 只在 boot-ok 不比 version 新时重写，所以它的时间就是“更新以后第一次成功开机”
     if [ ! -f $VD/state/boot-ok ] || [ ! $VD/state/boot-ok -nt $SYS/version ]; then mkdir -p $VD/state 2>/dev/null; : > $VD/state/boot-ok 2>/dev/null; fi
+    # 开机直启三层防变砖：Android 正常开机完成后清零失败计数
+    if [ -f "$VD/state/boot-fail-count" ]; then
+        printf '0\n' > "$VD/state/boot-fail-count" 2>/dev/null || true
+        sync 2>/dev/null || true
+    fi
     # 有些机型/模拟器上 epd 收不到 Android 首帧，splash_end 的 FULL 也可能落在 e-ink 尚未就绪时；
     # 开机完成后再强制一次整页 GC16，避免停在原生 Kindle/黑屏。
     # 只在需要时补：splash_end 的整屏闪刷已经成功发出（显示桥日志里有一行 full=1 … -> 0）就不再闪第二次。以前每次开机都闪两次，
