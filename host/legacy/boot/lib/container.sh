@@ -131,6 +131,18 @@ rot_args() {   # 给 veradroid-epd / veradroid-input 的额外参数（0 度时�
 # 显示桥接：系统往共享缓冲 $X/fb 画、往 $X/epd.fifo 报“第几页”，桥接程序比较差异后局部刷新墨水屏
 display_start() {
     [ -x "$VD/bin/veradroid-epd" ] || { t "display: veradroid-epd missing"; return 0; }
+    if [ -r /sys/class/graphics/fb0/rotate ]; then
+        _fbr=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null)
+        [ -n "$_fbr" ] && [ ! -f "$W/fb0.rotate.orig" ] && printf '%s\n' "$_fbr" > "$W/fb0.rotate.orig"
+        if [ "$_fbr" = "2" ]; then
+            echo 0 > /sys/class/graphics/fb0/rotate 2>/dev/null || true
+            t "display: reset fb0/rotate 2 -> 0"
+            if [ "${KFB_AUTO_ROTATE:-1}" = "1" ] && [ "$(rot_deg)" = "0" ]; then
+                KFB_ROTATE=180
+                t "display: left-handed launch (fb0/rotate=2), initial KFB_ROTATE=180"
+            fi
+        fi
+    fi
     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sa2=1 ;; *) _sa2=0 ;; esac
     $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --anim-mode ${KFB_ANIM_MODE:-1} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &

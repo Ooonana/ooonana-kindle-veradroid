@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.16",
+    "k49_version": "2.10.12",
+    "legacy_version": "0.9.16",
+    "title": "VeraDroid 2.0.16（PW6 2.0.16 / 其他机型 2.10.12 / 老机型 0.9.16）：社区 PR #53 MTK 硬件 swipe/局刷去二次闪烁与 KO2/KO3/OA1 左手持握倒置修复",
+    "items": [
+      "感谢社区贡献者 wongdean（夏目）提交 PR #53：修复 MTK 硬件 swipe 与局部刷新触发多余 QPASS 二次闪烁的问题（无碰撞硬件 swipe 视为完整高质量帧，非彩屏图片 QPASS 忽略在途 swipe 碰撞并将 QPASS 严格收敛至实际碰撞图片区域）。",
+      "修复 KO2 / KO3 / OA1 左手持握启动 VeraDroid 后画面、触控与重力方向 180° 倒置（XHS-1236-03）：display_start() 启动显示桥前保存原生 /sys/class/graphics/fb0/rotate 并在硬件倒置（fb0/rotate=2，legacy i.MX 统一复位至 0）时清零硬件旋转且在开启自动翻转时设置初始 KFB_ROTATE=180，使触控与重力完全对齐；stop.sh 退回 Kindle 框架前自动恢复原 fb0/rotate。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.15",
     "k49_version": "2.10.11",
     "legacy_version": "0.9.15",

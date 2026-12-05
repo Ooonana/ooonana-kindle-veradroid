@@ -181,6 +181,11 @@ zram_restore
 wifi_ps_restore
 [ -z "$RS" ] && wifi_restore_iface
 rm -f $W/wifi.idleoff $W/cmdline $W/power.fifo
+if [ -z "$RS" ] && [ -f "$W/fb0.rotate.orig" ]; then
+    _fbr=$(cat "$W/fb0.rotate.orig" 2>/dev/null)
+    [ -n "$_fbr" ] && [ -w /sys/class/graphics/fb0/rotate ] && echo "$_fbr" > /sys/class/graphics/fb0/rotate 2>/dev/null || true
+    rm -f "$W/fb0.rotate.orig"
+fi
 if [ -n "$RS" ]; then rm -f $W/restarting; elif [ -z "$SHUT" ]; then framework_start; fi
 rm -f $W/usb.switched
 [ -n "$SHUT" ] && vdkaf_stop 2>/dev/null      # Kindle 在关机：顶替框架的 vdkaf（KINDLE_UI=stop）不用再留

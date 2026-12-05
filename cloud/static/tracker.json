@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-05 13:18 JST",
+  "updated_at": "2026-12-05 14:05 JST",
   "summary": {
-    "located": 8,
-    "investigating": 7,
-    "fixed": 76,
-    "in_progress": 2,
+    "fixed": 80,
     "verifying": 0,
+    "located": 6,
+    "investigating": 6,
+    "in_progress": 2,
     "need_info": 4
   },
   "stages": [
@@ -53,9 +53,9 @@
       "source": "小红书 2群",
       "device": "VeraDroid Mini",
       "problem": "Mini 安装下载耗时数分钟期间 Kindle 自动进屏保，唤醒后进度条消失",
-      "status": "located",
-      "note": "bootstrap-mini.sh 安装期间需设置 powerd preventScreenSaver=1 并在退出时恢复 0，防止安装中途息屏",
-      "updated_at": "2026-12-05 12:38 JST"
+      "status": "fixed",
+      "note": "Mini (294d8bb) 已修复上线：安装全程自动设置 preventScreenSaver=1 并在退出时恢复，不再中途息屏",
+      "updated_at": "2026-12-05 13:29 JST"
     },
     {
       "id": "XHS-1236-02",
@@ -63,19 +63,29 @@
       "source": "小红书 2群",
       "device": "KPW3 (Mini)",
       "problem": "未装 SSH 且面板未打开时无法卸载 Mini，希望提供独立书架一键卸载脚本",
-      "status": "located",
-      "note": "将在 /mini「一键卸载」区域提供独立下载 VeraDroid-Mini-Uninstall.sh（不混入安装包，按需下载放入 documents 点击即卸）",
-      "updated_at": "2026-12-05 12:38 JST"
+      "status": "fixed",
+      "note": "Mini (294d8bb) 已上线：/mini「一键卸载」区已提供独立下载 VeraDroid-Mini-Uninstall.sh，并支持重跑安装脚本无损原地更新保留微读数据",
+      "updated_at": "2026-12-05 13:29 JST"
+    },
+    {
+      "id": "PR-53",
+      "reporter": "夏目 (wongdean)",
+      "source": "小红书 2群 / GitHub PR #53",
+      "device": "MTK (KPW5/6 / KT5/6/7 / Scribe / Colorsoft)",
+      "problem": "MTK 硬件 swipe 与局部刷新触发多余 QPASS 二次闪烁",
+      "status": "fixed",
+      "note": "已随 PW6 2.0.16 / K49 2.10.12 / Legacy 0.9.16 发布上线（PR #53：ccf247f + 9133ec5），重编全平台 veradroid-epd 并通过双 QEMU 回归测试",
+      "updated_at": "2026-12-05 14:05 JST"
     },
     {
       "id": "XHS-1236-03",
-      "reporter": "浮沉 / EvergreennIndigo",
+      "reporter": "浮沉 / EvergreennIndigo / yagn_fhfdhg",
       "source": "小红书 2群",
-      "device": "KO2",
-      "problem": "KO2 安装 Mini/完整版后触摸坐标异常且重力感应方向相反",
-      "status": "investigating",
-      "note": "两位 KO2 群友均反馈触摸与重力方向异常，结合后台 KO2 诊断日志 #336/#338 重点核查 oa2.conf 屏幕/触摸旋转方向",
-      "updated_at": "2026-12-05 12:38 JST"
+      "device": "KO2 / KO3 / OA1",
+      "problem": "左手持握启动后画面、触摸坐标与重力感应方向 180° 倒置",
+      "status": "fixed",
+      "note": "已随 PW6 2.0.16 / K49 2.10.12 / Legacy 0.9.16 发布上线：display_start() 在 fb0/rotate=2（硬件倒置）时复位为 0 并在开启自动翻转时置初始 KFB_ROTATE=180（保留 PW3/PW2/KV 正常竖屏 rotate=3），stop.sh 退出时恢复原值，已通过双 QEMU 回归测试",
+      "updated_at": "2026-12-05 14:05 JST"
     },
     {
       "id": "MINI-PERF-R7",
