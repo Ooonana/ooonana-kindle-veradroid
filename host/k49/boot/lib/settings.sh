@@ -367,7 +367,7 @@ settings_apply() {
     fi
     sa_dns_ch=0; sa_flash_ch=0; sa_anim_ch=0
     grep -q '^DNS_MODE=' "$sfile.upd" 2>/dev/null && sa_dns_ch=1
-    grep -q '^KFB_FLASH=' "$sfile.upd" 2>/dev/null && sa_flash_ch=1
+    grep -qE '^KFB_(FLASH|SMOOTH|CONTRAST|LIGHTF|DARKEN|MODE)=' "$sfile.upd" 2>/dev/null && sa_flash_ch=1
     grep -q '^KFB_ANIM_MODE=' "$sfile.upd" 2>/dev/null && sa_anim_ch=1
     rm -f "$sfile" "$sfile.upd" "$sfile.conf"
     if { [ "$sa_flash_ch" = 1 ] || [ "$sa_anim_ch" = 1 ]; } && type appprof_fg >/dev/null 2>&1; then
@@ -389,7 +389,11 @@ settings_apply() {
     # 下一条 P/D 又可能先碰到旧缓冲，导致“设置里选了 6 步，日志还是 12”。
     [ "${KFB_ANIM_MODE:-0}" != 0 ] && [ "${KFB_SWIPE:-1}" = 0 ] && KFB_SWIPE=2
     epd_send SWIPEOK ${KFB_SWIPE:-1}
-    epd_send ANIM $KFB_ANIM_MODE $KFB_ANIM_DIR $KFB_ANIM_STEPS $KFB_ANIM_MIN
+    if [ "$(cat $W/appprof.pkg 2>/dev/null)" = home ]; then
+        epd_send ANIM 0
+    else
+        epd_send ANIM $KFB_ANIM_MODE $KFB_ANIM_DIR $KFB_ANIM_STEPS $KFB_ANIM_MIN
+    fi
     epd_send SET $KFB_CONTRAST $KFB_DITHER $KFB_FLASH $KFB_INVERT $KFB_MODE $KFB_SETTLE ${KFB_LIGHTF:-0} ${KFB_DARKEN:-0}
     epd_send HOLD ${KFB_HOLD:-70}
     epd_send_smooth

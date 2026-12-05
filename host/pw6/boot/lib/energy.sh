@@ -5,7 +5,14 @@
 #  - $SYS/battery.log：最多每 10 分钟一行“时间 电量 是否充电 状态(run/frozen/saver)”，看门狗顺手写；
 #    以后桌面可以据此画按天的耗电、分 Android 前台 / 冻结 / 屏保统计。超过 64 KB 截掉前一半。
 bat_level() {
-    b=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+    if [ -r /sys/class/backlight/fp9967-bl0/brightness ]; then
+        b=
+        for _ps in /sys/class/power_supply/*; do
+            [ "$(cat "$_ps/type" 2>/dev/null)" = Battery ] && b=$(cat "$_ps/capacity" 2>/dev/null) && [ -n "$b" ] && break
+        done
+    else
+        b=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+    fi
     case "$b" in ''|*[!0-9]*)
         b=
         for _ep in /sys/class/power_supply/*; do
@@ -22,7 +29,16 @@ bat_level() {
     esac
     echo "$b"
 }
-bat_charging() { [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ]; }
+bat_charging() {
+    if [ -r /sys/class/backlight/fp9967-bl0/brightness ]; then
+        for _ps in /sys/class/power_supply/*; do
+            [ "$(cat "$_ps/type" 2>/dev/null)" = Battery ] || continue
+            case "$(cat "$_ps/status" 2>/dev/null)" in Charging|Full) return 0 ;; esac
+        done
+        return 1
+    fi
+    [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ]
+}
 bat_baseline() { # 起算点：uptime 秒 电量
     b=$(bat_level); case "$b" in ''|*[!0-9]*) return 0 ;; esac
     echo "$(cut -d. -f1 /proc/uptime) $b" > $W/bat.start

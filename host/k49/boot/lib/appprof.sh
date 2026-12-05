@@ -95,8 +95,12 @@ appprof_fg() {
     ap_new=$(appprof_lines "$ap_spec" | grep -v '^KEEPALIVE=\|^BGSTOP=\|^OEC_\|^SLIM=')
     # 用户在全局里明确设过按页数全刷（settings.conf 里有 KFB_FLASH=...）：内置推荐不能盖掉用户的全局设置。
     # 用户自己给这个应用存的设置（u / ub）照旧生效。
-    if [ -n "$ap_new" ] && grep -q '^KFB_FLASH=' "$SYS/settings.conf" 2>/dev/null && [ "$(appprof_src "$ap_pkg")" = b ]; then
-        ap_new=$(printf '%s\n' "$ap_new" | grep -v '^KFB_FLASH=')
+    if [ -n "$ap_new" ] && [ "$(appprof_src "$ap_pkg")" = b ]; then
+        for _gk in KFB_FLASH KFB_SMOOTH KFB_CONTRAST KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_HOLD KFB_REAGL_MIN; do
+            if grep -q "^${_gk}=" "$SYS/settings.conf" 2>/dev/null; then
+                ap_new=$(printf '%s\n' "$ap_new" | grep -v "^${_gk}=")
+            fi
+        done
     fi
     ap_old=$(cat $SYS/settings.app 2>/dev/null)
     if [ "$ap_new" = "$ap_old" ]; then

@@ -105,7 +105,11 @@ final class BlocksHome {
         go(key);
     }
 
-    void go(int key) { Blocks.swipe(a, order(key) >= order(cur) ? Blocks.DIR_LEFT : Blocks.DIR_RIGHT, Blocks.KIND_PAGE); show(key); a.changed(); }
+    void go(int key) {
+        if (key < 10 && cur < 10) Blocks.swipe(a, order(key) >= order(cur) ? Blocks.DIR_LEFT : Blocks.DIR_RIGHT, Blocks.KIND_PAGE);
+        show(key);
+        a.changed();
+    }
     int current() { return cur < 0 ? HOME : cur; }
     int dp(int v) { return Ui.dp(a, v); }
 
@@ -1332,23 +1336,26 @@ final class BlocksHome {
         list.setPadding(lp4, lp4, lp4 + Blocks.shade(a), lp4 + Blocks.shade(a));
         String[][] rows = expert
             ? new String[][] {
-                { "☀ 显示与刷新", "亮度 · 刷新模式/波形 · 翻页动画 · 旋转 · 单应用优化" },
-                { "⇄ 网络与传书", "Wi-Fi · 蓝牙翻页器 · DNS · 网页传书 · 存储空间" },
-                { "⚡ 电源与交互", "自动休眠 · 回 Kindle · 开机直启 · 手势 · 输入法 · 时间" },
-                { "⊞ 桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 动画 · 壁纸" },
-                { "⚙ 系统与维护", "设备信息 · 性能与内存 · 系统更新 · 反馈 · 恢复" } }
+                { "显示与刷新（电子墨水中心）", "一键选场景（高清/均衡/极速）· 亮度 · 文字加黑 · 旋转 · 单应用优化" },
+                { "网络与传书", "Wi-Fi · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
+                { "电源与交互", "自动休眠 · 开机直启 · 回 Kindle · 手势 · 输入法 · 时间" },
+                { "桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 简洁模式 · 壁纸" },
+                { "系统与维护", "设备信息 · 性能与内存 · 系统更新 · 反馈 · 恢复" } }
             : new String[][] {
-                { "☀ 显示与刷新", "亮度 · 一键阅读场景（高清/均衡/极速）· 翻页动画 · 单应用优化" },
-                { "⇄ 网络与传书", "Wi-Fi 联网 · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
-                { "⚡ 电源与系统", "自动休眠 · 回 Kindle · 开机直启 · 输入法 · 检查更新" },
-                { "⊞ 桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 简洁模式" } };
+                { "显示与刷新（电子墨水中心）", "一键选场景（高清/均衡/极速）· 亮度 · 文字加黑 · 单应用优化" },
+                { "网络与传书", "Wi-Fi 联网 · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
+                { "电源与系统", "自动休眠 · 开机直启 · 回 Kindle · 输入法 · 检查更新" },
+                { "桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 简洁模式" } };
+        final Icons.Kind[] icons = expert
+            ? new Icons.Kind[] { Icons.Kind.SUN_L, Icons.Kind.WIFI, Icons.Kind.POWER, Icons.Kind.LAYOUT, Icons.Kind.GEAR }
+            : new Icons.Kind[] { Icons.Kind.SUN_L, Icons.Kind.WIFI, Icons.Kind.POWER, Icons.Kind.LAYOUT };
         final int[] keys = expert
             ? new int[] { S_DISPLAY, S_STORAGE, S_POWER, S_CARDS, S_ABOUT }
             : new int[] { S_DISPLAY, S_STORAGE, S_POWER, S_CARDS };
         for (int i = 0; i < rows.length; i++) {
             final int k = keys[i];
             if (i > 0) list.addView(Blocks.hair(a));
-            list.addView(Blocks.navRow(a, rows[i][0], rows[i][1], new View.OnClickListener() { @Override public void onClick(View v) { backTo = ME; go(k); } }));
+            list.addView(Blocks.navRow(a, icons[i], rows[i][0], rows[i][1], new View.OnClickListener() { @Override public void onClick(View v) { backTo = ME; go(k); } }));
         }
         content.addView(list, Blocks.gap(a, 4));
         pg.addView(paged(content), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));

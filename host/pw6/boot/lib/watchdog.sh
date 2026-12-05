@@ -25,7 +25,7 @@ diag_save() {
             _dc=$(cat "$_bp/capacity" 2>/dev/null)
             case "$_dc" in ''|*[!0-9]*) ;; *) [ "$_dc" -le 100 ] 2>/dev/null && { _dbat=$_dc; break; } ;; esac
         done
-        [ -n "$_dbat" ] || _dbat=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+        [ -n "$_dbat" ] || [ -r /sys/class/backlight/fp9967-bl0/brightness ] || _dbat=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
         echo "battery=$_dbat"
     } > $d/README.txt 2>/dev/null
     cp $LOG $d/veradroid.log 2>/dev/null

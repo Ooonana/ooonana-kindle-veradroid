@@ -24,16 +24,26 @@ status_bat_poke() {
 status_write() {
     status_bat_poke
     p=com.lab126.powerd
-    bat=$(lipc-get-prop $p battLevel 2>/dev/null)
-    chg=$(lipc-get-prop $p isCharging 2>/dev/null)
     _vt=; type vd_timeout >/dev/null 2>&1 && _vt="vd_timeout 5"
     _is_fp9967=0
     case "$(cat "$SYS/model" 2>/dev/null)" in ks3|ksc) _is_fp9967=1 ;; esac
     [ -r /sys/class/backlight/fp9967-bl0/brightness ] && _is_fp9967=1
     if [ "$_is_fp9967" = 1 ]; then
-        # KS3 / KSC (5.18+ / Linux 6.6): querying legacy powerd LIPC frontlight props causes powerd SIGSEGV & respawn ramp loop!
+        # KS3 / KSC (5.18+ / Linux 6.6): ANY legacy lipc-get-prop to com.lab126.powerd (battLevel/isCharging/flIntensity/screenSaverTimeout)
+        # can trigger powerd SIGSEGV & Upstart respawn (which resets fp9967 to 0 and ramps brightness up in a loop!).
+        # Read battery, charging, and 4-channel frontlight 100% from sysfs with ZERO powerd LIPC calls.
+        bat=; chg=0
+        for _ps in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
+            [ "$(cat "$_ps/type" 2>/dev/null)" = Battery ] || continue
+            _bc=$(cat "$_ps/capacity" 2>/dev/null)
+            case "$_bc" in [0-9]*) [ "$_bc" -le 100 ] && bat="$_bc" ;; esac
+            case "$(cat "$_ps/status" 2>/dev/null)" in Charging|Full) chg=1 ;; esac
+            [ -n "$bat" ] && break
+        done
         fl=; flmax=24; warm=
     else
+        bat=$(lipc-get-prop $p battLevel 2>/dev/null)
+        chg=$(lipc-get-prop $p isCharging 2>/dev/null)
         fl=$($_vt lipc-get-prop $p flIntensity 2>/dev/null)
         flmax=$($_vt lipc-get-prop $p flMaxIntensity 2>/dev/null)
         warm=$($_vt lipc-get-prop $p currentAmberLevel 2>/dev/null)
@@ -74,7 +84,11 @@ status_write() {
         case "$_wb:$_wm" in [0-9]*:[1-9]*) warm=$(( (_wb * 24 + _wm / 2) / _wm )) ;; esac
     fi
     wifi=$(wifi_state)
-    slp=$(lipc-get-prop $p screenSaverTimeout 2>/dev/null)
+    if [ "$_is_fp9967" = 1 ]; then
+        slp=
+    else
+        slp=$(lipc-get-prop $p screenSaverTimeout 2>/dev/null)
+    fi
     lan=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
     [ -n "$lan" ] || lan=$(ifconfig mlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
     [ -n "$lan" ] || lan=$(ifconfig mlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p')

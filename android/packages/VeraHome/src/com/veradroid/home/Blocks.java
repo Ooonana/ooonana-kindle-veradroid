@@ -384,13 +384,22 @@ final class Blocks {
         return t;
     }
 
-    /** 列表里一行可以点的条目：左对齐标题 + 小字说明，右边一个 ›（与普通设置行保持统一视觉层级）。 */
+    /** 列表里一行可以点的条目：可选左侧矢量图标 + 左对齐标题 + 小字说明，右边一个 ›。 */
     static LinearLayout navRow(Context c, String zh, String hint, View.OnClickListener l) {
+        return navRow(c, null, zh, hint, l);
+    }
+
+    static LinearLayout navRow(Context c, Icons.Kind icon, String zh, String hint, View.OnClickListener l) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(dp(c, 12), dp(c, 9), dp(c, 10), dp(c, 9));
         r.setMinimumHeight(dp(c, 56));
+        if (icon != null) {
+            LinearLayout.LayoutParams ilp = lp(dp(c, 22), dp(c, 22));
+            ilp.rightMargin = dp(c, 12);
+            r.addView(new Icons.IconView(c, icon), ilp);
+        }
         LinearLayout mid = new LinearLayout(c);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.LEFT);

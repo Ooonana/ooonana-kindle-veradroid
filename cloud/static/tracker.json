@@ -1,7 +1,7 @@
 {
   "updated_at": "2026-12-05",
   "summary": {
-    "fixed": 113,
+    "fixed": 117,
     "verifying": 0,
     "located": 4,
     "investigating": 6,
@@ -1365,6 +1365,46 @@
       "problem": "设置页分页割裂、层级重复、图标色彩不统一及动画设置偶发未即时生效",
       "status": "fixed",
       "note": "VeraHome 214 (2.0.14) 实现设置页连续分页、去重设置层级、统一单色墨水屏图标，并确保动画开关确定性即时生效。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-086",
+      "reporter": "Scribe Colorsoft 用户",
+      "source": "实机验证",
+      "device": "Scribe Colorsoft (KSC3 / KS3)",
+      "problem": "KS3 仍通过 LIPC 读取电量与背光状态，偶发触发 powerd SIGSEGV 导致亮度循环闪烁",
+      "status": "fixed",
+      "note": "PW6 2.0.23 在 status.sh / energy.sh / watchdog.sh 全面切换零 LIPC 的 sysfs 电量与状态读取，彻底消除 powerd SIGSEGV 亮度循环闪烁。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-087",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "全机型 / VeraHome 桌面",
+      "problem": "刷新率设置入口分散、全局 KFB_SMOOTH 刷新模式容易被内置 appprofiles 静默覆盖，以及图标精细度不足",
+      "status": "fixed",
+      "note": "PW6 2.0.23 / K49 2.10.19 / Legacy 0.9.24 + VeraHome 215 新增文石风格 E-Ink 中心与 Canvas 矢量图标，且 appprof.sh / settings.sh 不再静默覆盖用户全局 KFB_SMOOTH 刷新模式。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-088",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "VeraHome 桌面",
+      "problem": "设置页翻页与滑动仍有过渡动画，在墨水屏上造成多余残影与延迟",
+      "status": "fixed",
+      "note": "VeraHome 215 (2.0.15) 移除设置页翻页/滑动过渡动画，实现零动画瞬时切换。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-089",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "VeraDroid 应用商店",
+      "problem": "应用商店同一包名无法同时展示轻量版与新版，导致微信读书 1.9.7 与 2.1.2 无法共存选择",
+      "status": "fixed",
+      "note": "应用商店支持同应用多版本共存展示，微信读书 1.9.7 (37MB) 与 2.1.2 (122MB) 现均可见并可按需选择安装。",
       "updated_at": "2026-12-05"
     }
   ]

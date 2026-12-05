@@ -194,7 +194,7 @@ final class BlocksSettings {
         int max = HostLink.num(st, "lightmax", 24);
         int segs = Math.max(1, Math.min(24, max));
         if (HostLink.num(st, "haslight", 1) == 1) {
-            LinearLayout g = group(c, "☀ 屏幕光");
+            LinearLayout g = group(c, "屏幕光");
             Blocks.BlockBar cool = new Blocks.BlockBar(a, segs);
             cool.showValue();
             cool.setMax(max);
@@ -211,129 +211,68 @@ final class BlocksSettings {
             }
         }
         final boolean expert = UiMode.isExpert(a);
-        LinearLayout g = group(c, expert ? "◐ 刷新与画质" : "◐ 一键阅读场景");
+        LinearLayout g = group(c, "电子墨水中心 · 开箱即用");
         int sm = Math.max(0, Math.min(4, HostLink.num(cfg, "KFB_SMOOTH", 2)));
         if (pendingSmooth >= 0) {
             if (sm == pendingSmooth || android.os.SystemClock.uptimeMillis() - pendingSmoothAt > 3000L) pendingSmooth = -1;
             else sm = pendingSmooth;
         }
-        final int curSm = sm;
         LinearLayout smRow = new LinearLayout(a);
         smRow.setOrientation(LinearLayout.VERTICAL);
         smRow.setPadding(dp(12), dp(8), dp(10), dp(10));
-        if (!expert) {
-            // 小白模式：3 个直观场景预设（纯阅读高清 / 日常均衡 / 极速刷列表），开箱即最优，绝不出现复杂底层词
-            smRow.addView(Ui.text(a, "画面与流畅预设", 17, true));
-            TextView smHint = Ui.text(a, "选一项即自动配好刷新与去残影：纯阅读最清晰 · 日常均衡最省心 · 极速刷网页最跟手", 13, false);
-            smHint.setPadding(0, dp(3), 0, dp(8));
-            smRow.addView(smHint);
-            final int[] simpleMap = { 3, 2, 4 };
-            int simpleSel = sm == 3 ? 0 : (sm == 4 || sm == 1 ? 2 : 1);
-            smRow.addView(new Blocks.SegBar(a, new String[] { "纯阅读高清", "日常均衡（推荐）", "极速刷列表" }, simpleSel, new Blocks.SegBar.Listener() {
-                @Override public void onPick(int i) {
-                    int m = simpleMap[i];
-                    host("KFB_SMOOTH=" + m);
-                    UiMode.guide(a, UiMode.smoothEffect(m));
-                }
-            }), Blocks.match());
-            add(g, smRow);
-        } else {
-            smRow.addView(Ui.text(a, "刷新模式（全局）", 17, true));
-            smRow.addView(Blocks.cap(a, "Refresh mode · unified"));
-            TextView smHint = Ui.text(a, "高清最锐利 · 均衡推荐 · 快速快刷+自动补刷 · 极速 A2 最跟手+自动全清（单应用可覆盖）", 12, false);
-            smHint.setPadding(0, dp(2), 0, dp(6));
-            smRow.addView(smHint);
-            smRow.addView(new Blocks.SegBar(a, SMOOTH_L, sm, new Blocks.SegBar.Listener() {
-                @Override public void onPick(final int i) {
-                    boolean wasCustom = (curSm == 0);
-                    pendingSmooth = i;
-                    pendingSmoothAt = android.os.SystemClock.uptimeMillis();
-                    host("KFB_SMOOTH=" + i);
-                    UiMode.guide(a, UiMode.smoothEffect(i));
-                    // 切入或切出“自定义”时绕过旧缓存签名立刻重搭，使下方自定义刷新细项立即展开/收起；切入“自定义”后延迟重读真实值
-                    if (wasCustom != (i == 0)) {
-                        h.invalidate(BlocksHome.S_DISPLAY);
-                        h.show(BlocksHome.S_DISPLAY);
-                        a.changed();
-                        if (i == 0) {
-                            a.handler().postDelayed(new Runnable() {
-                                @Override public void run() {
-                                    if (!a.isFinishing() && h.current() == BlocksHome.S_DISPLAY) {
-                                        h.invalidate(BlocksHome.S_DISPLAY);
-                                        h.show(BlocksHome.S_DISPLAY);
-                                        a.changed();
-                                    }
-                                }
-                            }, 600);
-                        }
-                    }
-                }
-            }), Blocks.match());
-            add(g, smRow);
-            if (sm == 0) {
-                add(g, Blocks.row(a, "局部刷新方式", "仅自定义模式有效", new Blocks.Stepper(a, MODE_L, idx(MODE_V, cfg.get("KFB_MODE"), 0), new Blocks.Stepper.Listener() {
-                    @Override public void onStep(int i) { host("KFB_MODE=" + MODE_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_MODE", MODE_V[i], MODE_L[i])); } })));
-                if (cfg.containsKey("KFB_SCROLLDU")) {
-                    add(g, Blocks.row(a, "快速滑动", "拖动时先黑白快刷，停手补刷高清", toggle(HostLink.num(cfg, "KFB_SCROLLDU", 0) > 0, new Icons.Toggle.Listener() {
-                        @Override public void onToggle(boolean on) { host("KFB_SCROLLDU=" + (on ? 300 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_SCROLLDU", on ? "300" : "0", on ? "开" : "关")); } })));
-                }
-                add(g, Blocks.row(a, "极速 A2 滚动", "更高帧率拖动列表，停手自动清残影", toggle("1".equals(cfg.get("KFB_SCROLLWFM")), new Icons.Toggle.Listener() {
-                    @Override public void onToggle(boolean on) { host("KFB_SCROLLWFM=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_SCROLLWFM", on ? "1" : "0", on ? "开" : "关")); } })));
-                if (cfg.containsKey("KFB_REAGL_MIN")) {
-                    add(g, Blocks.row(a, "整页判定面积", "变化超过此比例走高清整页刷新", new Blocks.Stepper(a, REAGL_L, idx(REAGL_V, cfg.get("KFB_REAGL_MIN"), 1), new Blocks.Stepper.Listener() {
-                        @Override public void onStep(int i) { host("KFB_REAGL_MIN=" + REAGL_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_REAGL_MIN", REAGL_V[i], REAGL_L[i])); } })));
-                }
+        smRow.addView(Ui.text(a, "一键刷新模式（全局立即生效）", 17, true));
+        final String[] booxNames = { "高清阅读", "日常均衡", "极速滑屏", "超级极速" };
+        final int[] booxMap = { 3, 2, 1, 4 };
+        final String[] booxDesc = {
+            "【高清阅读 · 类似文石普通模式】16 级灰度最锐利，字迹如纸、几乎无残影；适合纯文字书、PDF 与论文。",
+            "【日常均衡 · 类似文石快速模式】清晰与流畅兼顾、翻页快且自动清残影；微信读书与漫画首选（推荐）。",
+            "【极速滑屏 · 类似文石极速模式】列表拖动和刷网页丝滑跟手，停手后自动补刷清晰文字。",
+            "【超级极速 · 类似文石 X 模式】A2 最高帧率刷新，适合高频滑动与动态页面，停手自动清残影。"
+        };
+        int booxSel = 1;
+        for (int bi = 0; bi < booxMap.length; bi++) if (booxMap[bi] == sm) { booxSel = bi; break; }
+        final TextView descView = Ui.text(a, booxDesc[booxSel], 13, false);
+        descView.setPadding(0, dp(4), 0, dp(8));
+        smRow.addView(descView);
+        smRow.addView(new Blocks.SegBar(a, booxNames, booxSel, new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
+                int m = booxMap[i];
+                pendingSmooth = m;
+                pendingSmoothAt = android.os.SystemClock.uptimeMillis();
+                descView.setText(booxDesc[i]);
+                host("KFB_SMOOTH=" + m);
+                VeraToast.show(a, "已切换：" + booxNames[i] + "（全局立即生效）");
+                UiMode.guide(a, booxDesc[i]);
             }
-            add(g, Blocks.row(a, "全刷周期", "每翻几页全屏闪刷彻底清残影", new Blocks.Stepper(a, FLASH_L, idx(FLASH_V, cfg.get("KFB_FLASH"), 4), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KFB_FLASH=" + FLASH_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_FLASH", FLASH_V[i], FLASH_L[i])); } })));
-        }
+        }), Blocks.match());
+        add(g, smRow);
+        add(g, Blocks.row(a, "文字加黑（对比度）", "让浅灰字更浓黑清晰（点中间可直选）", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); VeraToast.show(a, "已生效：文字加黑 → " + CONTRAST_L[i]); } })));
+        add(g, Blocks.row(a, "页面去灰底（漂白）", "把网页或书籍的淡灰底色漂成纯白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); VeraToast.show(a, "已生效：去灰底 → " + Panel.LIGHTF_L[i]); } })));
+        add(g, Blocks.row(a, "自动全刷防残影", "每翻几页自动全屏闪刷一次彻底清残影", new Blocks.Stepper(a, FLASH_L, idx(FLASH_V, cfg.get("KFB_FLASH"), 4), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { host("KFB_FLASH=" + FLASH_V[i]); VeraToast.show(a, "已生效：自动全刷 → " + FLASH_L[i]); } })));
         if (HostLink.num(st, "hascolor", 0) == 1) {
             final String[] colorL = { "黑白", "标准彩色", "鲜艳彩色" };
             final String[] colorV = { "0", "1", "2" };
-            add(g, Blocks.row(a, "彩色显示", "Kaleido 3 原生 4096 色（纯看文字可切黑白提速）", new Blocks.Stepper(a, colorL, idx(colorV, cfg.get("KFB_COLOR"), 1), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KFB_COLOR=" + colorV[i]); UiMode.guide(a, UiMode.keyEffect("KFB_COLOR", colorV[i], colorL[i])); } })));
+            add(g, Blocks.row(a, "彩色显示", "Kaleido 3 彩色显示（纯看文字可切黑白提速）", new Blocks.Stepper(a, colorL, idx(colorV, cfg.get("KFB_COLOR"), 1), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) { host("KFB_COLOR=" + colorV[i]); VeraToast.show(a, "已生效：彩色显示 → " + colorL[i]); } })));
         }
-        final boolean simple = Blocks.simpleMode(a);
-        LinearLayout advDisp = simple ? new LinearLayout(a) : null;
-        if (advDisp != null) advDisp.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout gAdv = simple ? group(advDisp, "⚙ 画质与刷新进阶") : g;
-        add(gAdv, Blocks.row(a, "对比度", "让浅字更黑", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_CONTRAST", CONTRAST_V[i], CONTRAST_L[i])); } })));
-        add(gAdv, Blocks.row(a, "浅色过滤", "把浅灰底漂白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_LIGHTF", Panel.LIGHTF_V[i], Panel.LIGHTF_L[i])); } })));
-        add(gAdv, Blocks.row(a, "深色加深", "把淡灰细字加黑", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) { host("KFB_DARKEN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_DARKEN", on ? "1" : "0", on ? "开" : "关")); } })));
-        add(g, Blocks.row(a, "反色（夜间）", "黑底白字显示", toggle("1".equals(cfg.get("KFB_INVERT")), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_INVERT", on ? "1" : "0", on ? "开" : "关")); } })));
-        add(g, Blocks.row(a, "立即整屏去残影", "全屏黑白闪刷一次彻底干净", Blocks.button(a, "去残影", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { HostLink.cmd("clear"); UiMode.guide(a, "已执行整屏刷新，残影已清除"); } })));
-        if (!"0".equals(HostLink.status(a).get("hasanim"))) {
-            boolean animExp = HostLink.animExperimental(a);
-            add(gAdv, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、自动前后页、跟随手势或固定方向（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
-                    String kv = "KFB_ANIM_MODE=" + ANIM_V[i];
-                    if (!"0".equals(ANIM_V[i]) && "0".equals(cfg.get("KFB_SWIPE"))) kv += "\nKFB_SWIPE=2";
-                    host(kv);
-                    VeraToast.show(a, "已生效：翻页动画 → " + ANIM_L[i]);
-                    UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", ANIM_V[i], ANIM_L[i]));
-                } })));
-        }
-        if (cfg.containsKey("KFB_IMG")) {
-            add(gAdv, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_IMG", on ? "25" : "0", on ? "开" : "关")); } })));
-        }
-        add(gAdv, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
-            @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_NEWWIN", on ? "1" : "0", on ? "开" : "关")); } })));
-        LinearLayout fg = group(c, "✦ 阅读字号与单应用优化");
+        add(g, Blocks.row(a, "反色（夜间模式）", "黑底白字显示，夜晚关灯阅读更护眼", toggle("1".equals(cfg.get("KFB_INVERT")), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启夜间反色" : "已关闭夜间反色"); } })));
+        add(g, Blocks.row(a, "立即整屏去残影", "手动全屏黑白闪刷一次，立刻清除所有残影", Blocks.button(a, "去残影", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { HostLink.cmd("clear"); VeraToast.show(a, "已执行整屏刷新"); } })));
+
+        LinearLayout fg = group(c, "阅读字号与单应用优化");
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
         add(fg, Blocks.row(a, "应用字号", "调整阅读器与软件文字大小（界面字号见「桌面与外观」）", new Blocks.Stepper(a, FONT_L, fi, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); VeraToast.show(a, "已生效：应用字号 → " + FONT_L[i]); UiMode.guide(a, "应用字号已设为「" + FONT_L[i] + "」：重新打开应用即可看到新字号"); } })));
-        add(fg, Blocks.navRow(a, "单应用优化", expert ? "给每个软件单独设刷新、缩放、弹窗黑边、取消惯性等 15 项" : "已内置常见阅读器推荐配置，点这里可单独微调某款软件", new View.OnClickListener() {
+            @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); VeraToast.show(a, "已生效：应用字号 → " + FONT_L[i]); } })));
+        add(fg, Blocks.navRow(a, "单应用独立优化", "想单独给某款 App 调刷新或字号点这里（不设则跟全局走）", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
-        LinearLayout rotParent = simple ? advDisp : c;
-        LinearLayout hw = group(rotParent, expert ? "⟳ 屏幕方向与硬件" : "⟳ 屏幕方向");
+
+        LinearLayout hw = group(c, "屏幕方向");
         final int[] curRot = { idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
         final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
         final Runnable[] doPickRot = new Runnable[1];
@@ -352,7 +291,6 @@ final class BlocksSettings {
                         .positive("确认切换", new Runnable() { @Override public void run() {
                             curRot[0] = target;
                             applyRotation(a, ROTATE_V[target]);
-                            UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", ROTATE_V[target], ROTATE_L[target]));
                         } }).show();
                     if (dlg != null) dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
                         @Override public void onCancel(android.content.DialogInterface d) { rotStep[0].set(curRot[0]); }
@@ -361,7 +299,7 @@ final class BlocksSettings {
                 } else {
                     curRot[0] = target;
                     applyRotation(a, val);
-                    UiMode.guide(a, UiMode.keyEffect("KFB_ROTATE", val, ROTATE_L[target]));
+                    VeraToast.show(a, "已切换为" + ROTATE_L[target]);
                 }
             }
         };
@@ -385,7 +323,7 @@ final class BlocksSettings {
             add(hw, Blocks.row(a, "重力自动翻转（0°↔180°）", "左右手翻转自动倒屏，实体翻页键同步对调", toggle(!"0".equals(cfg.get("KFB_AUTO_ROTATE")), new Icons.Toggle.Listener() {
                 @Override public void onToggle(boolean on) {
                     host("KFB_AUTO_ROTATE=" + (on ? "1" : "0"));
-                    UiMode.guide(a, on ? "已开启重力自动翻转（0°↔180°）" : "已关闭重力自动翻转");
+                    VeraToast.show(a, on ? "已开启重力自动翻转" : "已关闭重力自动翻转");
                 }
             })));
         }
@@ -393,20 +331,43 @@ final class BlocksSettings {
             add(hw, Blocks.row(a, "翻转实体翻页键", "对调上下实体翻页键（立即生效）", toggle("1".equals(cfg.get("PAGE_KEYS_SWAP")), new Icons.Toggle.Listener() {
                 @Override public void onToggle(boolean on) {
                     host("PAGE_KEYS_SWAP=" + (on ? "1" : "0"));
-                    UiMode.guide(a, on ? "已翻转实体翻页键方向" : "已恢复默认实体翻页键方向");
+                    VeraToast.show(a, on ? "已翻转实体翻页键" : "已恢复默认翻页键");
                 }
             })));
         }
+
+        // 所有底层/专业微调项统一折叠进「专业进阶调节」，默认不打扰日常使用
+        LinearLayout advDisp = new LinearLayout(a);
+        advDisp.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout gAdv = group(advDisp, "专业进阶调节");
+        if (!"0".equals(HostLink.status(a).get("hasanim"))) {
+            boolean animExp = HostLink.animExperimental(a);
+            add(gAdv, Blocks.row(a, animExp ? "阅读翻页动画（实验）" : "阅读翻页动画", "仅看书时生效，设置页绝不触发（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    String kv = "KFB_ANIM_MODE=" + ANIM_V[i];
+                    if (!"0".equals(ANIM_V[i]) && "0".equals(cfg.get("KFB_SWIPE"))) kv += "\nKFB_SWIPE=2";
+                    host(kv);
+                    VeraToast.show(a, "已生效：阅读翻页动画 → " + ANIM_L[i]);
+                } })));
+        }
+        add(gAdv, Blocks.row(a, "细字加深", "把很淡的细笔画额外加黑（可能略增锯齿）", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_DARKEN=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启细字加深" : "已关闭细字加深"); } })));
+        if (cfg.containsKey("KFB_IMG")) {
+            add(gAdv, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); VeraToast.show(a, on ? "已开启图片二次清晰刷新" : "已关闭图片二次清晰刷新"); } })));
+        }
+        add(gAdv, Blocks.row(a, "切软件时整屏清残影", "切换前台软件时首屏整屏闪刷一次", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启切软件整屏清残影" : "已关闭切软件整屏清残影"); } })));
         if (expert) {
-            add(hw, Blocks.row(a, "界面刷新节奏", "30 Hz 省电，60 Hz 更跟手（重启生效）", new Blocks.Stepper(a, HZ_L, idx(HZ_V, cfg.get("KFB_HZ"), 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KFB_HZ=" + HZ_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_HZ", HZ_V[i], HZ_L[i])); } })));
+            add(gAdv, Blocks.row(a, "界面刷新节奏", "30 Hz 省电，60 Hz 更跟手（重启生效）", new Blocks.Stepper(a, HZ_L, idx(HZ_V, cfg.get("KFB_HZ"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) { host("KFB_HZ=" + HZ_V[i]); VeraToast.show(a, "已设刷新节奏 → " + HZ_L[i] + "（重启生效）"); } })));
             if ("1".equals(cfg.get("WEBVIEW_ALT_OK"))) {
-                add(hw, Blocks.navRow(a, "实验性网页内核（Chromium 119）", "兼容性更好（支持现代网页），会多占内存，点此下载或切换", new View.OnClickListener() {
+                add(gAdv, Blocks.navRow(a, "实验性网页内核（Chromium 119）", "支持现代网页，会多占内存，点此下载或切换", new View.OnClickListener() {
                     @Override public void onClick(View v) { HostSettingsActivity.open(a, "webview"); } }));
             }
         }
-        if (advDisp != null) addCollapsibleAdvanced(c, "进阶设置", advDisp);
-        return shell(expert ? "System / display" : "Reading / display", expert ? "显示与刷新" : "阅读与显示", c);
+        addCollapsibleAdvanced(c, "专业进阶调节（翻页动画 / 60Hz / 波形）", advDisp);
+        return shell("E-Ink Center", "显示与刷新", c);
     }
 
     // ------------------------------------------------------------------ 电源、输入与系统
