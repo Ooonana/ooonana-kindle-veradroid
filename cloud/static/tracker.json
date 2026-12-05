@@ -1,6 +1,13 @@
 {
-  "updated_at": "2026-12-05 08:56 JST",
-  "summary": "覆盖 2026-11-07 至今小红书 1 群、2 群、群话题、私信、官网反馈（#FB-1～#FB-31）与社区论坛（#3～#27）的完整历史与实时 Bug 修复进度看板。",
+  "updated_at": "2026-12-05 09:10 JST",
+  "summary": {
+    "verifying": 0,
+    "investigating": 13,
+    "located": 5,
+    "in_progress": 4,
+    "fixed": 56,
+    "need_info": 4
+  },
   "stages": [
     {
       "key": "investigating",
@@ -40,6 +47,66 @@
     }
   ],
   "items": [
+    {
+      "id": "PR-52",
+      "reporter": "夏目 (wongdean)",
+      "source": "小红书 2群 / GitHub PR #52",
+      "device": "Kindle Basic 2026 (KT7)",
+      "problem": "Kindle 2026 实机适配：FBInk 10 个设备 ID、单冷光屏蔽暖光手势、Linux 5.15 子进程/uinput 兼容、过滤 1040% 假电池节点",
+      "status": "fixed",
+      "note": "PR #52 已无冲突合入主线 (ad80fd32)，KT7 回归测试全过，已随 PW6 2.0.13 / K49 2.10.9 / Legacy 0.9.13 正式发布上线",
+      "updated_at": "2026-12-05 09:10 JST"
+    },
+    {
+      "id": "XHS-0904-01",
+      "reporter": "颂歌",
+      "source": "小红书 2群",
+      "device": "Kindle Colorsoft (KC)",
+      "problem": "2.0.11 已解决 KC 每页闪黑可正常看书，但设置界面仍偶发屏幕内容破损/花屏",
+      "status": "investigating",
+      "note": "已确认每页闪黑修复生效；正在进一步排查设置界面局部刷新与 CFA 波形组合导致的内容破损",
+      "updated_at": "2026-12-05 09:06 JST"
+    },
+    {
+      "id": "XHS-0904-02",
+      "reporter": "Sssuperaoli",
+      "source": "小红书 2群",
+      "device": "Kindle 第七代 (5.12.2.2)",
+      "problem": "老机型安装包在 Kindle 第七代 (5.12.2.2) 上安装失败",
+      "status": "investigating",
+      "note": "正在核查 Kindle 7 (KT2) 5.12.2.2 机型白名单与 3.0.35 内核模块匹配情况",
+      "updated_at": "2026-12-05 09:06 JST"
+    },
+    {
+      "id": "XHS-0904-03",
+      "reporter": "废人一个",
+      "source": "小红书 1群",
+      "device": "KPW4 (5.18.1)",
+      "problem": "VeraDroid Mini 进度走到「正在准备 20%」后白屏",
+      "status": "located",
+      "note": "KPW4 纯 5.18.1 固件因亚马逊未放 GPL 内核源码暂缺 binder 模块；将在 Mini 安装器补齐前置内核检测提示",
+      "updated_at": "2026-12-05 09:06 JST"
+    },
+    {
+      "id": "XHS-0904-04",
+      "reporter": "🌀mosquito",
+      "source": "小红书 1群",
+      "device": "全机型",
+      "problem": "希望完整版 VeraDroid 也能支持「开机大树结束后直接进入 VeraDroid」（Direct-Boot）",
+      "status": "in_progress",
+      "note": "VeraDroid Mini 已验证通过三重防变砖 upstart 开机直进方案，计划反哺移植至完整版主线",
+      "updated_at": "2026-12-05 09:06 JST"
+    },
+    {
+      "id": "XHS-0904-05",
+      "reporter": "玉羹 / 危险の大头虾",
+      "source": "小红书 1群 / 2群",
+      "device": "VeraDroid Mini",
+      "problem": "Mini 版如何卸载、以及如何卸载 2.0+ 高版本微信读书降级到轻量旧版",
+      "status": "fixed",
+      "note": "Mini 已上线免命令行自动降级覆盖 (5ed2c17)，卸载与降级指引均已写入官网 /mini 使用文档",
+      "updated_at": "2026-12-05 09:06 JST"
+    },
     {
       "id": "VD-001",
       "reporter": "🦀🦀 / Yoyo / 南宴辞 / 土豆土豆 / 关展眉",

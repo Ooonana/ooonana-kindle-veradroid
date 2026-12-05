@@ -6,9 +6,17 @@
 # change：healthd 马上重读，面板 700 ms / 2.5 s 的复查就拿到新值。冻结时不写；uevent 属性太多的驱动（max77796，见 watchdog.sh）不写。
 status_bat_poke() {
     { [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ]; } && return 0
+    _sbp_st=
+    for sbp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
+        [ "$(cat $sbp_d/type 2>/dev/null)" = Battery ] && [ -r $sbp_d/status ] && { _sbp_st=1; break; }
+    done
     for sbp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
         [ "$(cat $sbp_d/type 2>/dev/null)" = Battery ] && [ -w $sbp_d/uevent ] || continue
         [ "$(wc -l < $sbp_d/uevent 2>/dev/null | tr -d " ")" -ge 28 ] 2>/dev/null && continue
+        _sbp_c=$(cat $sbp_d/capacity 2>/dev/null)
+        case "$_sbp_c" in ''|*[!0-9]*) _sbp_c= ;; esac
+        [ -n "$_sbp_c" ] && [ "$_sbp_c" -gt 100 ] 2>/dev/null && continue
+        [ -n "$_sbp_st" ] && [ ! -r $sbp_d/status ] && continue
         echo change > $sbp_d/uevent 2>/dev/null
     done
     return 0
@@ -18,9 +26,10 @@ status_write() {
     p=com.lab126.powerd
     bat=$(lipc-get-prop $p battLevel 2>/dev/null)
     chg=$(lipc-get-prop $p isCharging 2>/dev/null)
-    fl=$(vd_timeout 5 lipc-get-prop $p flIntensity 2>/dev/null)
-    flmax=$(vd_timeout 5 lipc-get-prop $p flMaxIntensity 2>/dev/null)
-    warm=$(vd_timeout 5 lipc-get-prop $p currentAmberLevel 2>/dev/null)
+    _vt=; type vd_timeout >/dev/null 2>&1 && _vt="vd_timeout 5"
+    fl=$($_vt lipc-get-prop $p flIntensity 2>/dev/null)
+    flmax=$($_vt lipc-get-prop $p flMaxIntensity 2>/dev/null)
+    warm=$($_vt lipc-get-prop $p currentAmberLevel 2>/dev/null)
     _has_fl=0
     if [ -n "$fl" ]; then
         _has_fl=1
@@ -46,7 +55,9 @@ status_write() {
         esac
     fi
     _has_warm=0
-    if [ -n "$warm" ]; then
+    if [ "${HAS_WARMTH:-1}" = 0 ]; then
+        warm=
+    elif [ -n "$warm" ]; then
         _has_warm=1
     elif [ -r /sys/class/backlight/fp9967-bl1/brightness ]; then
         _has_warm=1
