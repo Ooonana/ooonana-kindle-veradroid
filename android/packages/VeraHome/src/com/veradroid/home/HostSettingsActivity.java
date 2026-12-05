@@ -245,9 +245,9 @@ public class HostSettingsActivity extends Activity {
         section("通用显示与去残影");
         if (!"0".equals(HostLink.status(this).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(this);
-            stepper(animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "阅读翻页滑动方向，可关闭、跟随手势或固定单手翻页方向。",
-                "KFB_ANIM_MODE", new String[] { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
-                new String[] { "0", "1", "2", "3", "4", "5" }, "0", null);
+            stepper(animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "阅读翻页滑动方向，可关闭、自动前后页、跟随手势或固定单手翻页方向。",
+                "KFB_ANIM_MODE", new String[] { "关", "自动前后页", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
+                new String[] { "0", "6", "1", "2", "3", "4", "5" }, "0", null);
         }
         if (host.containsKey("KFB_IMG")) {
             stepper("图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度；关闭可消除翻页后图片二次刷新闪烁。",

@@ -31,16 +31,17 @@ VM_STYLE=bind   # legacy 也用挂载点（和 pw6 / k49 一样）：data/media/
 # （PW3 5.16 的会）。没有它时 Android 的 PackageManager 每次开机给 /data/user_de/0 打 user.serial 失败（getxattr ENOTSUP），
 # 当成“用户目录坏了”整个删掉——而 user_de/0 是指向 /data/data 的链接，于是所有应用的数据都被删光
 # （pw2-5122 模拟器实测：DownloadProvider 打不开数据库、android.process.media 反复崩溃、错误对话框挡住返回键）。
-LOOPOPT_BASE=rw,noatime
-LOOPOPT=rw,noatime,nodiratime,commit=60
-case "$(uname -r)" in 3.*) LOOPOPT_BASE=rw,noatime,user_xattr; LOOPOPT=rw,noatime,nodiratime,commit=60,user_xattr ;; esac
+LOOPOPT_PLAIN=rw
+LOOPOPT_BASE=rw,noatime,nodiratime
+LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60
+case "$(uname -r)" in 3.*) LOOPOPT_PLAIN=rw,user_xattr; LOOPOPT_BASE=rw,noatime,nodiratime,user_xattr; LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60,user_xattr ;; esac
 loop_mount() { # img dir
-    { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null; } && return 0
+    { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_PLAIN "$1" "$2" 2>/dev/null || mount -o loop "$1" "$2" 2>/dev/null; } && return 0
     for d in /dev/loop/[0-9]* /dev/loop[0-9]*; do
         [ -b "$d" ] || continue
         losetup "$d" >/dev/null 2>&1 && continue      # 已占用
         losetup "$d" "$1" 2>/dev/null || continue
-        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
+        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_PLAIN "$d" "$2" 2>/dev/null || mount -t ext4 "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_PLAIN "$d" "$2" 2>/dev/null || mount -t ext3 "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
         losetup -d "$d" 2>/dev/null
     done
     return 1

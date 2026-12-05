@@ -1113,7 +1113,7 @@ final class WebAdmin {
         DISPLAY.put("KFB_REAGL_MIN", new String[] { "30", "35", "50", "70", "85" });
         DISPLAY.put("KFB_CONTRAST", new String[] { "1.0", "1.3", "1.5", "1.6", "1.9", "2.0", "2.2", "2.5" });
         DISPLAY.put("KFB_FLASH", new String[] { "0", "1", "3", "6", "8", "10", "20" });
-        DISPLAY.put("KFB_ANIM_MODE", new String[] { "0", "1", "2", "3", "4", "5" });
+        DISPLAY.put("KFB_ANIM_MODE", new String[] { "0", "1", "2", "3", "4", "5", "6" });
         DISPLAY.put("KFB_INVERT", new String[] { "0", "1" });
         DISPLAY.put("KFB_DITHER", new String[] { "0", "1", "2", "3" });
         DISPLAY.put("KFB_LIGHTF", new String[] { "0", "1", "2", "3" });

@@ -74,7 +74,8 @@ public class ReaderActivity extends Activity {
     private int indent = 0, tapMode = 0;
     /** 点按翻页：0 左边四分之一上一页（Kindle）、1 全屏下一页、2 三栏（左上一页 / 中间菜单 / 右下一页） */
     static final String[] TAP_L = { "左边上一页", "全屏下一页", "三栏" };
-    private boolean minimal, bold;
+    private boolean minimal;
+    private int fontWeight; // 0=标准, 1=偏粗, 2=加粗
     private int provSavedPage = -1, provSavedTotal = 0;
     /** 方块风格（主页设置里选的界面风格）：点屏幕中间出上下两条工具栏，下面六个按钮各开一张设置单。 */
     private boolean blk;
@@ -328,13 +329,30 @@ public class ReaderActivity extends Activity {
         return "availH_" + dm.widthPixels + "x" + dm.heightPixels;
     }
 
+    private void applyFontWeight(android.graphics.Paint p, float textPx) {
+        if (fontWeight == 2) {
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            p.setStrokeWidth(0f);
+            p.setFakeBoldText(true);
+        } else if (fontWeight == 1) {
+            p.setFakeBoldText(false);
+            p.setStyle(android.graphics.Paint.Style.FILL_AND_STROKE);
+            p.setStrokeWidth(Math.max(0.6f, textPx * 0.025f));
+        } else {
+            p.setFakeBoldText(false);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            p.setStrokeWidth(0f);
+        }
+    }
+
     private Geometry geometry() {
         Geometry g = new Geometry();
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         g.tp = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         g.tp.setTypeface(typeface());
-        g.tp.setFakeBoldText(bold);
-        g.tp.setTextSize(textSize * dm.scaledDensity);
+        float px = textSize * dm.scaledDensity;
+        g.tp.setTextSize(px);
+        applyFontWeight(g.tp, px);
         g.w = Math.max(200, dm.widthPixels - 2 * dp(marginDp));
         // 正文区域高度：隐藏工具栏时正文占满整屏（默认 vmarginDp=32 -> 上边距 dp(34) 给状态栏，下边距 dp(30) 给页脚）。
         // 打开书时正文还没排版，先按屏幕高度算；排版后实际高度不一样才改（见 onCreate 里的监听），前后用的是同一个数。
@@ -342,7 +360,9 @@ public class ReaderActivity extends Activity {
         int topPad = dp(vmarginDp + 2), botPad = dp(Math.max(20, vmarginDp - 2));
         g.h = Math.max(240, viewH - topPad - botPad);
         g.al = align == 1 ? android.text.Layout.Alignment.ALIGN_CENTER : android.text.Layout.Alignment.ALIGN_NORMAL;
-        g.sig = textSize + "|" + lineSpacing + "|" + marginDp + "|" + align + "|" + fontPath + "|" + g.w + "x" + g.h + (bold ? "|B" : "") + (indent > 0 || paraSpacing > 0 ? "|" + indent + "|" + paraSpacing : "");
+        g.sig = textSize + "|" + lineSpacing + "|" + marginDp + "|" + align + "|" + fontPath + "|" + g.w + "x" + g.h
+            + (fontWeight == 2 ? "|B" : fontWeight == 1 ? "|W1" : "")
+            + (indent > 0 || paraSpacing > 0 ? "|" + indent + "|" + paraSpacing : "");
         g.indentPx = Math.round(indent * textSize * dm.scaledDensity);
         g.paraPx = Math.round(paraSpacing * textSize * dm.scaledDensity);
         g.lineSpacing = lineSpacing;
@@ -1969,7 +1989,8 @@ public class ReaderActivity extends Activity {
             paraSpacing = p.getFloat("para", 0.35f);
             indent = p.getInt("indent", 0);
             minimal = p.getBoolean("minimal", false);
-            bold = p.getBoolean("bold", false);
+            if (p.contains("fontWeight")) fontWeight = Math.max(0, Math.min(2, p.getInt("fontWeight", 0)));
+            else fontWeight = p.getBoolean("bold", false) ? 2 : 0;
             tapMode = p.getInt("tapmode", 0);
             bgMode = Math.max(0, Math.min(BG_L.length - 1, p.getInt("bg", 0)));
             bgImg = p.getString("bgimg", null);
@@ -1981,7 +2002,7 @@ public class ReaderActivity extends Activity {
         try {
             prefs().edit().putInt("size", textSize).putString("font", fontPath).putString("fontName", fontName)
                 .putFloat("line", lineSpacing).putInt("margin", marginDp).putInt("vmargin", vmarginDp).putInt("align", align)
-                .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putBoolean("bold", bold).putInt("tapmode", tapMode)
+                .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putBoolean("bold", fontWeight == 2).putInt("fontWeight", fontWeight).putInt("tapmode", tapMode)
                 .putInt("bg", bgMode).putString("bgimg", bgImg).putInt("reader_bg_alpha", bgAlpha).commit();
             Store.prefs(this, "home").edit().putString("reader_font_path", fontPath)
                 .putString("reader_font_name", fontName).commit();
@@ -2192,8 +2213,8 @@ public class ReaderActivity extends Activity {
     private void applyStyle() {
         if (content == null) return;
         content.setTypeface(typeface());
-        content.getPaint().setFakeBoldText(bold);
         content.setTextSize(textSize);
+        applyFontWeight(content.getPaint(), content.getTextSize());
         content.setLineSpacing(0, lineSpacing);
         content.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);          // 和 buildPages 的排版保持一致
         content.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
@@ -2345,12 +2366,13 @@ public class ReaderActivity extends Activity {
         box.addView(Ui.text(this, "粗细", 17, true));
         LinearLayout boldRow = new LinearLayout(this);
         boldRow.setOrientation(LinearLayout.HORIZONTAL);
-        boldRow.addView(Ui.button(this, "常规", 14, !bold, new View.OnClickListener() {
-            @Override public void onClick(View v) { if (bold) { bold = false; saveStyle(); rebuildKeepPosition(); } d.dismiss(); }
-        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        boldRow.addView(Ui.button(this, "加粗", 14, bold, new View.OnClickListener() {
-            @Override public void onClick(View v) { if (!bold) { bold = true; saveStyle(); rebuildKeepPosition(); } d.dismiss(); }
-        }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final String[] wLabels = { "标准", "偏粗", "加粗" };
+        for (int wi = 0; wi < wLabels.length; wi++) {
+            final int wVal = wi;
+            boldRow.addView(Ui.button(this, wLabels[wi], 14, fontWeight == wi, new View.OnClickListener() {
+                @Override public void onClick(View v) { if (fontWeight != wVal) { fontWeight = wVal; saveStyle(); rebuildKeepPosition(); } d.dismiss(); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
         box.addView(boldRow);
 
         box.addView(Ui.text(this, "行距", 17, true));
@@ -2797,8 +2819,8 @@ public class ReaderActivity extends Activity {
         for (int i = 0; i < sizes.length; i++) sizes[i] = String.valueOf(14 + i * 2);
         sheetRow("字号", "Font size", new Blocks.Stepper(this, sizes, Math.max(0, Math.min(13, (textSize - 14) / 2)), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { setTextSize(14 + i * 2); } }));
-        sheetRow("粗细", "Font weight", new Blocks.Stepper(this, new String[] { "常规", "加粗" }, bold ? 1 : 0, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { bold = (i == 1); saveStyle(); rebuildKeepPosition(); } }).wrap());
+        sheetRow("粗细", "Font weight", new Blocks.Stepper(this, new String[] { "标准", "偏粗", "加粗" }, fontWeight, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { fontWeight = i; saveStyle(); rebuildKeepPosition(); } }).wrap());
         TextView imp = Ui.text(this, "导入字体：把 .ttf / .otf 放进内部存储的 Fonts 文件夹（或用传书网页上传），这里就会多出来。", 12, false);
         imp.setPadding(0, dp(6), 0, 0);
         sheetBox.addView(imp, Blocks.match());

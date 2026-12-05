@@ -157,8 +157,8 @@ if [ "$(cat $W/mode 2>/dev/null)" = chroot ] || hostns; then
     type hostnet_fix_rules >/dev/null 2>&1 && hostnet_fix_rules 2>/dev/null || true
     rm -f $W/mode
 fi
-# Unmount any WeRead/app tmpfs xlog mounts before unmounting $R/$SYS so umount never hits EBUSY
-awk '$3 == "tmpfs" && $2 ~ /\/files\/xlog$/ { print length($2), $2 }' /proc/mounts | sort -rn | while read -r _ m; do
+# Unmount ALL WeRead/app tmpfs mounts under $SYS/data/data/com.tencent.weread.eink/* before unmounting $R/$SYS so umount never hits EBUSY
+awk -v wr="$SYS/data/data/com.tencent.weread.eink/" '$3 == "tmpfs" && (index($2, wr) == 1 || $2 ~ /\/files\/xlog$/) { print length($2), $2 }' /proc/mounts | sort -rn | while read -r _ m; do
     umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
 done
 # 容器里的挂载随命名空间消失；外面只有 $R 自己的只读绑定
@@ -173,7 +173,8 @@ kmsg "container mounts released"
 [ -f "$VD/boot/lib/appprof.sh" ] && . "$VD/boot/lib/appprof.sh" && appprof_density_scrub >> $LOG 2>&1
 # the Kindle's own /mnt/base-us loop back to buffered I/O also on a stale-state stop (a crashed run must not leave it in
 # direct mode: the next start would see dio=1 already, not record it, and never restore it)
-[ -n "$STALE" ] && { rm -f $W/wifi.idleoff; loopdio_restore 2>/dev/null || true; lmk_kernel_restore 2>/dev/null || true; ksm_restore 2>/dev/null || true; swapfile_off 2>/dev/null || true; rm -rf $W/kfb; storage_umount; exit 0; }
+[ -n "$STALE" ] && { rm -f $W/wifi.idleoff; cpu_gov_tune_restore 2>/dev/null || true; loopdio_restore 2>/dev/null || true; lmk_kernel_restore 2>/dev/null || true; ksm_restore 2>/dev/null || true; swapfile_off 2>/dev/null || true; rm -rf $W/kfb; storage_umount; exit 0; }
+cpu_gov_tune_restore 2>/dev/null || true
 readahead_restore 2>/dev/null || true
 loopdio_restore 2>/dev/null || true
 swapfile_off 2>/dev/null || true

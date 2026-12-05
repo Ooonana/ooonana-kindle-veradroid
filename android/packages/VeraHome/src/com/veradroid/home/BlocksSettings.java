@@ -37,8 +37,8 @@ final class BlocksSettings {
     static final String[] TIME_V = { "auto", "24", "12" };
     static final String[] MODE_L = { "均衡", "灰度最准", "最快", "自动" };
     static final String[] MODE_V = { "0", "1", "2", "3" };
-    static final String[] ANIM_L = { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
-    static final String[] ANIM_V = { "0", "1", "2", "3", "4", "5" };
+    static final String[] ANIM_L = { "关", "自动前后页", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
+    static final String[] ANIM_V = { "0", "6", "1", "2", "3", "4", "5" };
     static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°（充电口在右）", "倒竖 180°", "横屏 270°（充电口在左）" };
     static final String[] ROTATE_V = { "0", "90", "180", "270" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };

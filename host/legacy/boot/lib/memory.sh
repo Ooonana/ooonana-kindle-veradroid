@@ -93,6 +93,14 @@ heap_fix() {
                 && t "heap limit raised to 256m/512m (was 128m)"
         fi
     fi
+    _prop dalvik.vm.usejit true
+    _prop dalvik.vm.usejitprofiles true
+    _prop dalvik.vm.jitthreshold 1500
+    if [ -n "$mt" ] && [ "$mt" -lt 700000 ]; then
+        _prop dalvik.vm.jitmaxsize 4m
+    else
+        _prop dalvik.vm.jitmaxsize 8m
+    fi
     model_prop_fix "$f"
 }
 
@@ -121,6 +129,8 @@ model_prop_fix() {
         oa1) mp_name="Kindle Oasis" ;;
         kv)  mp_name="Kindle Voyage" ;;
         kt4) mp_name="Kindle" ;;
+        kt3) mp_name="Kindle 8" ;;
+        kt2) mp_name="Kindle 7" ;;
         *)   mp_name="Kindle (VeraDroid)" ;;
     esac
     mp_cur=$(sed -n 's/^ro\.product\.model=//p' "$mp_f" | head -1)
@@ -164,7 +174,12 @@ heap_values() {
 zram_algo_lz4() {
     _za_f=${1:-/sys/block/zram0}/comp_algorithm
     [ -w "$_za_f" ] || return 0
-    for _za_a in zstd lz4 lzo; do
+    if lowmem_ram 2>/dev/null; then
+        _za_list="zstd lz4 lzo"
+    else
+        _za_list="lz4 zstd lzo"
+    fi
+    for _za_a in $_za_list; do
         if grep -qw "$_za_a" "$_za_f" 2>/dev/null; then
             echo "$_za_a" > "$_za_f" 2>/dev/null && break
         fi
@@ -310,6 +325,52 @@ cpu_gov_restore() {
     done
     rm -f $W/cpu_gov.state
     t "cpu_gov restored -> $prev"
+}
+# CPU governor burst tuning (ondemand / interactive): save originals in $W/cpu_gov_tune.orig, restore on stop/sleep.
+cpu_gov_tune() {
+    [ -f "$W/cpu_gov_tune.orig" ] && return 0
+    _cgt_tmp="$W/cpu_gov_tune.orig.tmp"
+    : > "$_cgt_tmp"
+    _cgt_n=0
+    _cgt_apply() {
+        [ -w "$1" ] || return 0
+        _cgt_old=$(cat "$1" 2>/dev/null)
+        [ -n "$_cgt_old" ] || return 0
+        if echo "$2" > "$1" 2>/dev/null; then
+            printf '%s\t%s\n' "$1" "$_cgt_old" >> "$_cgt_tmp"
+            _cgt_n=$((_cgt_n + 1))
+        fi
+    }
+    for _cgt_d in /sys/devices/system/cpu/cpufreq/ondemand /sys/devices/system/cpu/cpu0/cpufreq/ondemand; do
+        [ -d "$_cgt_d" ] || continue
+        _cgt_apply "$_cgt_d/up_threshold" 55
+        _cgt_apply "$_cgt_d/sampling_down_factor" 4
+        _cgt_apply "$_cgt_d/io_is_busy" 1
+        break
+    done
+    for _cgt_d in /sys/devices/system/cpu/cpufreq/interactive /sys/devices/system/cpu/cpu0/cpufreq/interactive; do
+        [ -d "$_cgt_d" ] || continue
+        _cgt_apply "$_cgt_d/go_hispeed_load" 60
+        _cgt_apply "$_cgt_d/min_sample_time" 80000
+        _cgt_apply "$_cgt_d/timer_rate" 20000
+        break
+    done
+    if [ "$_cgt_n" -gt 0 ]; then
+        mv -f "$_cgt_tmp" "$W/cpu_gov_tune.orig"
+        t "cpu_gov_tune: tuned $_cgt_n governor parameter(s)"
+    else
+        rm -f "$_cgt_tmp"
+    fi
+    return 0
+}
+cpu_gov_tune_restore() {
+    [ -f "$W/cpu_gov_tune.orig" ] || return 0
+    while IFS="$(printf '\t')" read -r _cgt_p _cgt_v; do
+        [ -n "$_cgt_p" ] && [ -w "$_cgt_p" ] && echo "$_cgt_v" > "$_cgt_p" 2>/dev/null || true
+    done < "$W/cpu_gov_tune.orig"
+    rm -f "$W/cpu_gov_tune.orig"
+    t "cpu_gov_tune: restored governor parameters"
+    return 0
 }
 
 # 存储预读：Kindle 把 eMMC 和 loop 设备的 read_ahead_kb 设成 4（每次缺页只读一页）。Android 的应用是几十到一百多 MB 的

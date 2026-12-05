@@ -23,6 +23,8 @@ kindle_code() { ks=$( { tr -cd '0-9A-Za-z' </proc/usid; } 2>/dev/null); case "$k
 kindle_name() {
     case "$1" in
         D4|5A|D5|D6|D7|D8|F2|17|60|F4|F9|62|61|5F) echo "PaperWhite 2" ;;
+        C6|DD) echo "入门款 7 代（KT2）" ;;
+        0K9|0KA) echo "入门款 8 代（KT3）" ;;
         13|54|2A|4F|52|53) echo "Voyage" ;;
         0G1|0G2|0G4|0G5|0G6|0G7|0KB|0KC|0KD|0KE|0KF|0KG|0LK|0LL) echo "PaperWhite 3" ;;
         0GC|0GD|0GR|0GS|0GT|0GU) echo "Oasis 1" ;;

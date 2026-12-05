@@ -49,6 +49,8 @@ __attribute__((used)) static const char vd_shim_tag[] = "vdshim: ashmem prot mas
 static volatile unsigned char fakefd[MAXFD];
 /* prot mask per fd, only for regions whose file mode we may not change (owned by another uid): 0 = not recorded */
 static volatile unsigned char fdprot[MAXFD];
+/* last monotonic second an app-uid fd performed a real fsync/fdatasync (0 = none) */
+static volatile long last_sync_sec[MAXFD];
 static inline int is_fake(int fd) { return fd >= 0 && fd < MAXFD && fakefd[fd]; }
 static inline void set_fake(int fd, int on)
 {
@@ -163,7 +165,7 @@ int __openat_2(int dirfd, const char *path, int flags) { return do_openat(dirfd,
 int close(int fd)
 {
     set_fake(fd, 0);
-    if (fd >= 0 && fd < MAXFD) fdprot[fd] = 0;
+    if (fd >= 0 && fd < MAXFD) { fdprot[fd] = 0; last_sync_sec[fd] = 0; }
     return (int)syscall(__NR_close, fd);
 }
 
@@ -182,14 +184,14 @@ int dup(int fd)
 int dup2(int fd, int fd2)
 {
     int n = (int)syscall(__NR_dup2, fd, fd2);
-    if (n >= 0 && n != fd) { set_fake(n, is_fake(fd)); copy_prot(fd, n); }
+    if (n >= 0 && n != fd) { set_fake(n, is_fake(fd)); copy_prot(fd, n); if (n < MAXFD) last_sync_sec[n] = 0; }
     return n;
 }
 
 int dup3(int fd, int fd2, int flags)
 {
     int n = (int)syscall(__NR_dup3, fd, fd2, flags);
-    if (n >= 0) { set_fake(n, is_fake(fd)); copy_prot(fd, n); }
+    if (n >= 0) { set_fake(n, is_fake(fd)); copy_prot(fd, n); if (n < MAXFD) last_sync_sec[n] = 0; }
     return n;
 }
 
@@ -606,11 +608,23 @@ static int fastio_skip_fd(int fd)
     return skip;
 }
 
+static int fastio_coalesce_app_fd(int fd)
+{
+    if (fd < 0 || fd >= MAXFD || getuid() < 10000) return 0;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    long now = (long)ts.tv_sec;
+    long prev = last_sync_sec[fd];
+    if (prev > 0 && now >= prev && now - prev < 5) return 1;
+    last_sync_sec[fd] = now > 0 ? now : 1;
+    return 0;
+}
+
 int fsync(int fd)
 {
     int m = fastio_mode();
     if (m == FASTIO_ALL) return fastio_check_fd(fd);
-    if (m == FASTIO_SELECTIVE && fastio_skip_fd(fd)) return fastio_check_fd(fd);
+    if (m == FASTIO_SELECTIVE && (fastio_skip_fd(fd) || fastio_coalesce_app_fd(fd))) return fastio_check_fd(fd);
     static int (*real_fn)(int);
     if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
     if (real_fn) return real_fn(fd);
@@ -621,7 +635,7 @@ int fdatasync(int fd)
 {
     int m = fastio_mode();
     if (m == FASTIO_ALL) return fastio_check_fd(fd);
-    if (m == FASTIO_SELECTIVE && fastio_skip_fd(fd)) return fastio_check_fd(fd);
+    if (m == FASTIO_SELECTIVE && (fastio_skip_fd(fd) || fastio_coalesce_app_fd(fd))) return fastio_check_fd(fd);
     static int (*real_fn)(int);
     if (!real_fn) real_fn = (int (*)(int))dlsym(RTLD_NEXT, "fdatasync");
     if (real_fn) return real_fn(fd);

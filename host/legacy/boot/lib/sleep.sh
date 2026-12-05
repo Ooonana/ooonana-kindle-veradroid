@@ -259,6 +259,7 @@ sleep_apply_body() { # saver | active
             fi
         fi
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
+        type cpu_gov_tune_restore >/dev/null 2>&1 && cpu_gov_tune_restore 2>/dev/null || true
         if [ "${sv:-0}" != 1 ] && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; then
             screensaver_show; sv=1
         fi
@@ -269,6 +270,7 @@ sleep_apply_body() { # saver | active
         sleep_test_note sleep.ok ;;
     active)
         type cpu_gov_restore >/dev/null 2>&1 && cpu_gov_restore 2>/dev/null || true
+        type cpu_gov_tune >/dev/null 2>&1 && cpu_gov_tune 2>/dev/null || true
         echo active > $W/sleep.cur
         if [ "$sa_cur" != saver ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/saver_nofreeze ] && [ ! -f $X/ctl/sleep ] && [ "$(freezer_state)" = THAWED ]; then
             return 0

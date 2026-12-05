@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-05 19:40 JST",
+  "updated_at": "2026-12-05 21:15 JST",
   "summary": {
-    "fixed": 102,
+    "fixed": 105,
     "verifying": 0,
-    "located": 6,
+    "located": 4,
     "investigating": 6,
-    "in_progress": 1,
+    "in_progress": 0,
     "need_info": 8
   },
   "stages": [
@@ -243,9 +243,9 @@
       "source": "小红书 1群",
       "device": "KO2 (VeraDroid Mini)",
       "problem": "旧版微信读书强制更新弹窗弹出后无法取消，且下拉面板无法呼出",
-      "status": "located",
-      "note": "旧版微读强制更新弹窗需先缓存书后关闭 Wi-Fi 规避（官网 /mini#faq 已说明）；将检查 MiniPanelActivity 在全屏模态窗上的拉起优先级",
-      "updated_at": "2026-12-05 14:58 JST"
+      "status": "fixed",
+      "note": "PW6 2.0.21 / K49 2.10.17 / Legacy 0.9.22 + VeraHome 213 & Mini v0.2.1 已通过 Dual-QEMU 回归验证并发布上线：MiniPanelActivity 支持在全屏模态弹窗之上置顶呼出。",
+      "updated_at": "2026-12-05 21:15 JST"
     },
     {
       "id": "XHS-1454-04",
@@ -643,9 +643,9 @@
       "source": "2群 / 群话题",
       "device": "全机型",
       "problem": "希望翻页动画能随「上一页 / 下一页」自动切换滑动方向",
-      "status": "in_progress",
-      "note": "正在结合点击区域与按键方向实现双向翻页动画，排入下一波 VeraHome",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "PW6 2.0.21 / K49 2.10.17 / Legacy 0.9.22 + VeraHome 213 & Mini v0.2.1 已通过 Dual-QEMU 回归验证并发布上线：阅读器支持随上一页/下一页自动切换双向翻页动画。",
+      "updated_at": "2026-12-05 21:15 JST"
     },
     {
       "id": "VD-014",
@@ -683,9 +683,9 @@
       "source": "1群",
       "device": "全机型",
       "problem": "本机书库内置阅读器希望增加字体粗细调节，漫画模式减少频繁闪烁",
-      "status": "located",
-      "note": "已明确阅读器字重参数与漫画局部刷新调优方案，排入下一波体验更新",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "PW6 2.0.21 / K49 2.10.17 / Legacy 0.9.22 + VeraHome 213 & Mini v0.2.1 已通过 Dual-QEMU 回归验证并发布上线：阅读器新增三档字体粗细调节，漫画模式调优为 KFB_FLASH=15 减少频繁闪烁。",
+      "updated_at": "2026-12-05 21:15 JST"
     },
     {
       "id": "VD-018",

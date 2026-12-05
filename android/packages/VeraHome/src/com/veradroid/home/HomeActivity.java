@@ -102,8 +102,8 @@ public class HomeActivity extends Activity {
     private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
     private static final String[] SETTLE_L = { "关", "快（40 毫秒）", "标准（120 毫秒）", "强（250 毫秒）" };
     private static final String[] SETTLE_V = { "0", "40", "120", "250" };
-    private static final String[] ANIM_L = { "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" };
-    private static final String[] ANIM_V = { "1", "2", "3", "4", "5", "0" };
+    private static final String[] ANIM_L = { "自动前后页", "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" };
+    private static final String[] ANIM_V = { "6", "1", "2", "3", "4", "5", "0" };
     private static final String[] ANIM_STEP_L = { "快（6 步）", "标准（12 步）", "慢（24 步）" };
     private static final String[] ANIM_STEP_V = { "6", "12", "24" };
     private static final String[] ONOFF_L = { "关", "开" };

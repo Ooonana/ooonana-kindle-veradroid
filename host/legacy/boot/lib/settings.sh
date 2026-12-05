@@ -136,13 +136,20 @@ model_sub() {
                 027|02A|02E|02F) _ms=pw2 ;;
                 01A|01B|025|026|047|048) _ms=kv ;;
                 051|052|053|054|055|056) _ms=kt2 ;;
+                091|092|093|094|095|096) _ms=kt3 ;;
                 067|068|13G) _ms=pw3 ;;
                 078|079|07F) _ms=oa1 ;;
             esac
             if [ -z "$_ms" ]; then
+                _ms_mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)
                 if grep -q 'Name="fsr_keypad"' /proc/bus/input/devices 2>/dev/null; then _ms=kv
-                elif grep -qi 'zforce' /proc/bus/input/devices 2>/dev/null; then _ms=kt2
-                else case "$(fb_short_side)" in 600) _ms=kt2 ;; 758) _ms=pw2 ;; 1072) _ms=pw3 ;; esac; fi
+                elif grep -qi 'zforce' /proc/bus/input/devices 2>/dev/null; then
+                    if [ -n "$_ms_mt" ] && [ "$_ms_mt" -ge 350000 ] 2>/dev/null; then _ms=kt3; else _ms=kt2; fi
+                else case "$(fb_short_side)" in
+                    600) if [ -n "$_ms_mt" ] && [ "$_ms_mt" -ge 350000 ] 2>/dev/null; then _ms=kt3; else _ms=kt2; fi ;;
+                    758) _ms=pw2 ;;
+                    1072) _ms=pw3 ;;
+                esac; fi
             fi ;;
         4.1.*)
             case "$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)" in

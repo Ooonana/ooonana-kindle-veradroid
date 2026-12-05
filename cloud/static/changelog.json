@@ -1,6 +1,22 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.21",
+    "k49_version": "2.10.17",
+    "legacy_version": "0.9.22",
+    "title": "VeraDroid 2.0.21（PW6 2.0.21 / 其他机型 2.10.17 / 老机型 0.9.22 + VeraHome 213）：史诗级流畅度引擎（Mini 0.2.0 涡轮增压回迁）、VD-013 智能前后页翻页动画、VD-017 内置阅读器三档字重与漫画减闪、KT3 机型预备",
+    "items": [
+      "超流畅引擎 C 级翻页零延迟快路径（veradroid-epd）：在 FIFO settle 合并循环与 show_page() 中为输入后 800 ms 内的离散整页刷新新增快速通道（受 turn_quiet_ms == 0 保护，显式 KFB_TURNHOLD 动画翻页仍正常合并），跳过人工 settle / pace / hold_ms 等待实现 0 ms 延迟直出。",
+      "超流畅引擎应用态 fsync 5 秒按 FD 合并（libvdshim.so）：在 KFB_FASTIO=1 选择性模式下对应用 UID（>= 10000）的同一文件描述符实现 5 秒内 fsync/fdatasync 合并（close/dup2/dup3 自动清零状态），大幅缓解微信读书等 SQLite 高频落盘卡顿，同时保持 root / system_server / installd（< 10000）、syncfs() 与 KFB_FASTIO=0 100% 原始行为不变。",
+      "超流畅引擎大内存机型 ZRAM lz4 优先（pw6 / k49 / legacy）：memory.sh 的 zram_algo_lz4() 针对 >= 700 MB 设备（PW6 / Colorsoft / KPW5 / KS3 等）优先选择 lz4（再回退 zstd / lzo）以获得 3–4 倍更低换入换出延迟，512 MB 低内存机型继续保留 zstd 优先确保最高压缩率。",
+      "回迁 Mini 0.2.0 流畅度涡轮引擎与 C 级按键/轻敲瞬时升频：veradroid-input 在实体翻页键（ptkeys_read）与边框双击（tap_read）中也立即触发 CPU 瞬时升频（boost_begin + boost_until）；系统镜像（veradroid-sys.img）优先以 noatime,nodiratime,barrier=0,commit=60 快速挂载并逐级回退；微信读书扩展至 6 目录 tmpfs（files/{xlog:8m,tlog:2m,bugly:2m,beacon:2m,mars:2m} + code_cache:2m）并在 stop.sh 卸载 $SYS 前完整清理避免 EBUSY；新增 weread_cache_guard 启动时自动将超过 60 MB 的图片/HTTP 缓存裁剪至 40 MB 以下（绝不触碰数据库、登录态与书籍）；开启 ART JIT（usejit/usejitprofiles/jitthreshold=1500/jitmaxsize 4m/8m）与 CPU 调速器突发参数调优（ondemand/interactive，休眠及退出时自动恢复原值）。",
+      "新增智能前后页翻页动画模式（VD-013，VeraHome 2.0.13 / 213）：veradroid-input 新增 emit_tap_dir()（左侧 1/3 点击回翻/右滑、右侧 2/3 点击下翻/左滑，水平/垂直滑动按方向，实体翻页键与边框双击同步发送方向提示），覆盖快速轻点（PENDING）、常规放行（PASS）与无手势直通路径；veradroid-epd 扩展 anim_mode 至 0..6，新增模式 6「自动前后页」（仅水平左右滑动，同步支持 MTK 硬件滑动与 i.MX 软件分条滑动）；VeraHome 设置页与 Web 管理后台同步新增「自动前后页」选项。",
+      "内置阅读器升级三档字体粗细并降低漫画类应用闪烁频率（VD-017，VeraHome 2.0.13 / 213）：ReaderActivity 将原二档加粗升级为「标准 / 偏粗（FILL_AND_STROKE 微描边）/ 加粗（fakeBold）」三档字重，向后兼容旧 bold 偏好并在方块设置页、经典 Aa 弹窗与分页签名中生效；appprofiles.conf（pw6 / k49 / legacy 三端完全同步）将腾讯动漫、哔哩哔哩漫画、快看漫画、Tachiyomi/Mihon、Perfect Viewer 与 Easy xkcd 调整为 KFB_FLASH=15（漫画类同步设置 KFB_SMOOTH=2），显著减少连续看漫时的整屏黑闪。",
+      "预备 Kindle 8（KT3）机型档案（XHS-1128-01）：新增 host/legacy/models/kt3.conf（512 MB / 160 dpi / 无前光），在 legacy 的 settings.sh（model_sub）、tester.sh（kindle_name）与 memory.sh（model_prop_fix）中补齐 KT2 / KT3 硬件与机型名称识别。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.20",
     "k49_version": "2.10.16",
     "legacy_version": "0.9.21",

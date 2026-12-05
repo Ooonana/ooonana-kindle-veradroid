@@ -12,16 +12,17 @@ SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系�
 [ -f "$VD/boot/lib/media.sh" ] && . "$VD/boot/lib/media.sh"
 # 有的机型（KT6，eink-emulator 实测）loop 节点只有 /dev/loop/N，没有 /dev/loopN，`mount -o loop` 找不到空闲设备。
 # 先试 mount -o loop，不行就自己挑一个空闲节点用 busybox losetup 绑定。
-LOOPOPT_BASE=rw,noatime
-LOOPOPT=rw,noatime,nodiratime,commit=60
-case "$(uname -r)" in 3.*) LOOPOPT_BASE=rw,noatime,user_xattr; LOOPOPT=rw,noatime,nodiratime,commit=60,user_xattr ;; esac
+LOOPOPT_PLAIN=rw
+LOOPOPT_BASE=rw,noatime,nodiratime
+LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60
+case "$(uname -r)" in 3.*) LOOPOPT_PLAIN=rw,user_xattr; LOOPOPT_BASE=rw,noatime,nodiratime,user_xattr; LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60,user_xattr ;; esac
 loop_mount() { # img dir
-    { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null; } && return 0
+    { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_PLAIN "$1" "$2" 2>/dev/null || mount -o loop "$1" "$2" 2>/dev/null; } && return 0
     for d in /dev/loop/[0-9]* /dev/loop[0-9]*; do
         [ -b "$d" ] || continue
         losetup "$d" >/dev/null 2>&1 && continue      # 已占用
         losetup "$d" "$1" 2>/dev/null || continue
-        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
+        { mount -t ext4 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext4 -o $LOOPOPT_PLAIN "$d" "$2" 2>/dev/null || mount -t ext4 "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_BASE "$d" "$2" 2>/dev/null || mount -t ext3 -o $LOOPOPT_PLAIN "$d" "$2" 2>/dev/null || mount -t ext3 "$d" "$2" 2>/dev/null; } && return 0   # 3.0 内核只有 ext3
         losetup -d "$d" 2>/dev/null
     done
     return 1
