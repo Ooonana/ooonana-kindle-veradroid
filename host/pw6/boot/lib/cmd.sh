@@ -27,22 +27,34 @@ status_patch() {
     sed "s/^$1=.*/$1=$2/" "$X/ctl/status" > "$X/ctl/status.tmp.$_sp" 2>/dev/null && mv -f "$X/ctl/status.tmp.$_sp" "$X/ctl/status"
 }
 # audit r108 #5: cmd_listen is one thread; a lipc call that hangs (powerd busy right after wake / long power press) used to stop every command for good, so each call is bounded (vd_timeout 5).
-# KS3 / KSC 双通道背光 sysfs 兜底：powerd lipc 不可用或回读不匹配时直接写 fp9967-bl*
-fl_fp9967_write() { # $1 = 档位(0..max), $2 = 最大档位(默认24), $3... = backlight 目录名
-    _fw_v=$1; _fw_top=${2:-24}; shift 2
+# KS3 / KSC 四通道背光 sysfs 兜底：bl0/bl3 为冷光、bl1/bl2 为暖光，按 (light, warmth) 联动计算；light=0 时四通道全灭
+fl_fp9967_apply() { # $1 = light(0..max), $2 = max(默认24), $3 = warmth(0..24)
+    _fw_l=$1; _fw_top=${2:-24}; _fw_w=${3:-0}
     [ "$_fw_top" -gt 0 ] 2>/dev/null || _fw_top=24
+    case "$_fw_l" in ''|*[!0-9]*) _fw_l=0 ;; esac
+    case "$_fw_w" in ''|*[!0-9]*) _fw_w=0 ;; esac
+    [ "$_fw_l" -gt "$_fw_top" ] && _fw_l=$_fw_top
+    [ "$_fw_w" -gt 24 ] && _fw_w=24
     _fw_ok=0
-    for _fw_n in "$@"; do
+    for _fw_n in fp9967-bl0 fp9967-bl1 fp9967-bl2 fp9967-bl3; do
         _fw_d="/sys/class/backlight/$_fw_n"
         [ -w "$_fw_d/brightness" ] || continue
         _fw_m=$(cat "$_fw_d/max_brightness" 2>/dev/null)
-        case "$_fw_m" in ''|*[!0-9]*|0) _fw_m=255 ;; esac
-        if [ "$_fw_v" -le 0 ] 2>/dev/null; then
+        case "$_fw_m" in ''|*[!0-9]*|0) _fw_m=2047 ;; esac
+        if [ "$_fw_l" -le 0 ]; then
             _fw_s=0
-        elif [ "$_fw_v" -ge "$_fw_top" ] 2>/dev/null; then
-            _fw_s=$_fw_m
         else
-            _fw_s=$(( (_fw_v * _fw_m + _fw_top / 2) / _fw_top ))
+            _fw_tot=$(( (_fw_l * _fw_m + _fw_top / 2) / _fw_top ))
+            case "$_fw_n" in
+                fp9967-bl1|fp9967-bl2)
+                    # Warm channels scale with both brightness and warmth (0..24)
+                    _fw_s=$(( (_fw_tot * _fw_w + 12) / 24 )) ;;
+                *)
+                    # Cool channels scale with brightness and inverse warmth (keep >=15% floor at max warmth if light>0)
+                    _fw_cw=$(( 24 - (_fw_w * 20 / 24) ))
+                    _fw_s=$(( (_fw_tot * _fw_cw + 12) / 24 )) ;;
+            esac
+            [ "$_fw_s" -gt "$_fw_m" ] && _fw_s=$_fw_m
         fi
         echo "$_fw_s" > "$_fw_d/brightness" 2>/dev/null && _fw_ok=1
     done
@@ -68,9 +80,11 @@ light_set() {
         ks3|ksc)
             ls_max=$(vd_timeout 5 lipc-get-prop $ls_p flMaxIntensity 2>/dev/null)
             case "$ls_max" in ''|*[!0-9]*|0) ls_max=24 ;; esac
-            if fl_fp9967_write "$1" "$ls_max" fp9967-bl0 fp9967-bl3; then
+            ls_w=$(vd_timeout 5 lipc-get-prop $ls_p currentAmberLevel 2>/dev/null)
+            case "$ls_w" in ''|*[!0-9]*) ls_w=$(sed -n 's/^warmth=//p' "$X/ctl/status" 2>/dev/null | head -n 1) ;; esac
+            if fl_fp9967_apply "$1" "$ls_max" "${ls_w:-0}"; then
                 ls_got=$1
-                t "light $1: applied via fp9967-bl0/bl3 sysfs fallback"
+                t "light $1: applied via fp9967 4-ch sysfs fallback (warmth=${ls_w:-0})"
             fi ;;
         esac
     fi
@@ -88,9 +102,13 @@ warmth_set() {
     if [ "$ws_ok" = 0 ] || [ -z "$ws_got" ] || [ "$ws_got" != "$1" ]; then
         case "${MODEL_ID:-$(cat "$SYS/model" 2>/dev/null)}" in
         ks3|ksc)
-            if fl_fp9967_write "$1" 24 fp9967-bl1 fp9967-bl2; then
+            ws_l=$(vd_timeout 5 lipc-get-prop $ws_p flIntensity 2>/dev/null)
+            case "$ws_l" in ''|*[!0-9]*) ws_l=$(sed -n 's/^light=//p' "$X/ctl/status" 2>/dev/null | head -n 1) ;; esac
+            ws_max=$(vd_timeout 5 lipc-get-prop $ws_p flMaxIntensity 2>/dev/null)
+            case "$ws_max" in ''|*[!0-9]*|0) ws_max=24 ;; esac
+            if fl_fp9967_apply "${ws_l:-0}" "$ws_max" "$1"; then
                 ws_got=$1
-                t "warmth $1: applied via fp9967-bl1/bl2 sysfs fallback"
+                t "warmth $1: applied via fp9967 4-ch sysfs fallback (light=${ws_l:-0})"
             fi ;;
         esac
     fi

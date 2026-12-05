@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 容器：unshare 出 mount / UTS / IPC / net / PID 命名空间，在新命名空间里把 $R 变成根（pivot_root）并执行 /init。
-# 实测见 docs/survey-analysis-pw6.md 第 9.2 节。net 命名空间里默认只有 lo（网络由 slirp4netns 另行接入，尚未实现）。
+# net 命名空间里默认只有 lo（网络由 slirp4netns 另行接入，尚未实现）。
 
 # 触摸屏（fts_ts）、翻页键（kindle-input-pt）的事件节点；名字认不出来就按多点触摸的 ABS 位图找
 input_find() {   # $1 = 设备名（正则）
@@ -172,7 +172,13 @@ display_stop() {
 # 4.1.15（PW4 / 入门款 2019 / Oasis 3）有命名空间，但没有 tun：slirp4netns 给不了容器网络，单独的 net 命名空间就是断网。
 # 这时也走这条路（挂载命名空间 + hostnet，和 3.0 同一套，模拟器里 PW3 / PW4 都验证过），不开 PID 命名空间。
 # Oasis 2（4.1.15，固件 5.16）连 PID 命名空间都没有。kmod_load 在这之前，tun 模块要是加载了 /dev/net/tun 就在。
-hostns() { [ ! -e /proc/self/ns/pid ] || [ ! -e /dev/net/tun ]; }
+hostns() {
+    [ -e "$VD/test-hostns" ] && return 0
+    [ ! -e /proc/self/ns/pid ] || [ ! -e /proc/self/ns/net ] && return 0
+    [ -c /dev/net/tun ] && return 1
+    command -v modprobe >/dev/null 2>&1 && modprobe tun 2>/dev/null || true
+    [ ! -c /dev/net/tun ]
+}
 # legacy（3.0.35：PW2 / PW3 / Voyage / Oasis 1/2 …）：没有 PID / UTS / IPC / net 命名空间，但挂载命名空间（CLONE_NEWNS）有，
 # 而且默认私有传播。所以 unshare -m 开私有挂载命名空间，在里面 pivot_root（和有命名空间的机型同一套），挂载不会漏到
 # Kindle 上；直接 chroot 时系统里读到的文件路径带着宿主前缀，zygote 的描述符检查全部失败（PW3 模拟器实测）。
@@ -373,7 +379,7 @@ sysbin_wrap_mount() {   # 容器里（run_in_ns），/dev 的 tmpfs 建好之后
     #   dex2oat：应用自己（DexClassLoader / 插件框架）编 /data 下的代码时只做 verify-at-runtime，不用 speed；
     #   cmd：应用自己跑的 "cmd package compile ..."（自己给自己强制重编）不执行。
     # 真的程序复制到 /dev/vdbin（不能 bind：Android init 把根设成 shared，后面绑在 /system/bin/dex2oat 上的包装会传播到
-    # 同一个 peer 的 bind 上，包装 exec 自己死循环；PW6 实测）。SYSBIN_WRAP=off 关掉。
+    # 同一个 peer 的 bind 上，包装 exec 自己死循环；测试机实测）。SYSBIN_WRAP=off 关掉。
     [ "${SYSBIN_WRAP:-on}" = off ] && return 0
     for sw_n in dex2oat cmd; do
         [ -f $VD/boot/$sw_n-wrap.sh ] && [ -x $R/system/bin/$sw_n ] || continue
@@ -392,7 +398,7 @@ sysbin_wrap_mount() {   # 容器里（run_in_ns），/dev 的 tmpfs 建好之后
 # CLOCK_REALTIME_ALARM / CLOCK_BOOTTIME_ALARM，要 CAP_WAKE_ALARM；7.1 的 zygote 不给 system_server 这个权限（8.0 才加），
 # timerfd_create 返回 EPERM，AlarmManager 退回“Falling back to a handler”：所有闹钟改用一个按 uptime 计时的 Handler 消息，
 # 非唤醒和唤醒闹钟共用一条消息、后排的把前面的顶掉，休眠的时间也不算。结果：TIME_TICK 晚几分钟到几小时才到
-# （PW6 实测：TIME_TICK 过期 22 分钟还没发，下一条唤醒闹钟在 10 小时后），状态栏和应用里的时钟停着（1.00 用户反馈“时间还是不对”），
+# （测试机：TIME_TICK 过期 22 分钟还没发，下一条唤醒闹钟在 10 小时后），状态栏和应用里的时钟停着（1.00 用户反馈“时间还是不对”），
 # 应用的定时任务也一样。镜像修好之前（android/small-patches.py），开机前把这个库的副本改两处再绑上去：
 #   1. 时钟表 {REALTIME_ALARM, REALTIME, BOOTTIME_ALARM, BOOTTIME, MONOTONIC, REALTIME} 里的两个 *_ALARM 换成不要权限的
 #      REALTIME / BOOTTIME（休眠时不叫醒 Kindle：休眠归 Kindle 的 powerd；醒来后照样马上到期）；
@@ -432,7 +438,7 @@ alarmfix_mount() {     # 容器里（run_in_ns），/dev 的 tmpfs 建好之后�
 # 的 netlink 和周期 timerfd（CLOCK_BOOTTIME_ALARM）用 EPOLLWAKEUP 挂在 epoll 上。Android 冻结（屏保、返回 Kindle）后下一条
 # 电池 uevent / 定时器到期就把内核唤醒源（[timerfd] / NETLINK / eventpoll）激活，只有 healthd 下一次 epoll_wait 才放开，
 # 冻着就一直挂着：powerd 每次进休眠都在 1 ms 内被打回（"System out of suspend"、"Repeated_unknown_wakeup"），整夜不休眠
-# （用户诊断：uptime 和墙上时间一样走，电流 41-56 mA）。PW6 实测冻结 1 秒后 [timerfd] 唤醒源就一直 active 到解冻。
+# （用户诊断：uptime 和墙上时间一样走，电流 41-56 mA）。测试机实测冻结 1 秒后 [timerfd] 唤醒源就一直 active 到解冻。
 # 修法：bin/vdnocap（tools/vdnocap）绑到 /sbin/healthd 上，去掉 CAP_BLOCK_SUSPEND / CAP_WAKE_ALARM 再 exec 原来的 healthd
 # （原文件绑到 /dev/vdlib/healthd.real）：内核对没有 CAP_BLOCK_SUSPEND 的进程悄悄去掉 EPOLLWAKEUP，ALARM 定时器建不起来，
 # healthd 只靠 uevent 更新电量。不能对整个容器去掉：zygote 给 system_server capset CAP_BLOCK_SUSPEND，失败就中止。
@@ -460,7 +466,7 @@ container_start() {
     [ -d "$X" ] && type settings_publish >/dev/null 2>&1 && settings_publish
     hosts_prepare         # 容器 /etc/hosts：屏蔽 RDelivery/RConfig 热更新域名
     fstrim_defuse
-    appdata_owner_fix      # VeraHome 的数据目录属主需和 packages.list 一致，否则 installd 不让它有数据目录
+    appdata_owner_fix      # VeraHome 的数据目录属主要和 packages.list 一致，否则 installd 不让它有数据目录
     type saver_tree_fix >/dev/null 2>&1 && saver_tree_fix     # 屏保文件夹 / 转换缓存的主人（桌面 uid 变了、被 root 动过），saver.sh
     docs_snapshot         # 开机完成后 after_boot 拿它核对 Kindle 书库（docs_verify）
     type media_snapshot >/dev/null 2>&1 && media_snapshot   # 同样记下 VeraDroid-Media 各目录的文件个数（media_verify）
@@ -603,6 +609,7 @@ run_in_ns() {
     [ -n "$KEYS" ]  && { touch $R/dev/input/event1; mount --bind "$KEYS" $R/dev/input/event1; }
     [ -n "$PTKEYS" ] && [ -z "$KEYS" ] && { touch $R/dev/input/event2; mount --bind "$PTKEYS" $R/dev/input/event2; }   # 仅在 veradroid-input 未启用时回退直绑翻页键
     [ -n "$KFB_BTKEYS" ] && [ -c "$KFB_BTKEYS" ] && { touch $R/dev/input/event3; mount --bind "$KFB_BTKEYS" $R/dev/input/event3; }   # 蓝牙翻页器桥 veradroid-btkeys（bt.sh）
+    [ -n "$KFB_STYLUS" ] && [ -c "$KFB_STYLUS" ] && { touch $R/dev/input/event4; mount --bind "$KFB_STYLUS" $R/dev/input/event4; }   # Wacom/EMR 手写笔（KS3/Scribe，input.sh）
     mount --bind $X $R/dev/kfb
     # 墨水屏：系统里的显示后端直接写 Kindle 的帧缓冲、发刷新
     [ -e /dev/fb0 ] && { touch $R/dev/fb0; mount --bind /dev/fb0 $R/dev/fb0; }
@@ -645,7 +652,7 @@ run_in_ns() {
     done
     # BatteryStatsService 的 KernelWakelockReader 每隔几分钟读 /proc/wakelocks 或 /d/wakeup_sources（/d -> /sys/kernel/debug）；
     # 文件不存在会触发 KernelWakelockReader Slog.wtf，0 字节空文件又会触发 BatteryStatsImpl "All kernel wakelocks had time of zero / were set stale"
-    # Slog.wtf（用户诊断实证：dropbox 积压百余份 wtf）。先 rw 挂载 tmpfs 写入表头+1 条静态占位记录再 remount ro（busybox mount 不支持 ro->remount,rw），双路彻底静音且保持宿主 debugfs 隔离。
+    # Slog.wtf（用户诊断 实证：dropbox 积压百余份 wtf）。先 rw 挂载 tmpfs 写入表头+1 条静态占位记录再 remount ro（busybox mount 不支持 ro->remount,rw），双路彻底静音且保持宿主 debugfs 隔离。
     if [ -d $R/sys/kernel/debug ]; then
         if mount -t tmpfs -o rw,size=4k tmpfs $R/sys/kernel/debug; then
             if [ ! -e /proc/wakelocks ]; then

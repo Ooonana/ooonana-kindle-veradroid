@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.20",
+    "k49_version": "2.10.16",
+    "legacy_version": "0.9.21",
+    "title": "VeraDroid 2.0.20（PW6 2.0.20 / 其他机型 2.10.16 / 老机型 0.9.21 + VeraHome 212）：Kindle Scribe 3（6.6 内核）无网自动回退 hostnet、Wacom EMR 手写笔透传与四通道背光全灭修复",
+    "items": [
+      "修复 Kindle Scribe 3（KS3，Linux 6.6.77-lab126 无 CONFIG_TUN 内核）进入 VeraDroid 后完全断网、应用商店同步失败（XHS-1846-01，VeraHome 2.0.12 / 212）：container.sh 的 hostns() 新增 /proc/self/ns/net 与 /dev/net/tun 检测（先尝试 modprobe tun），缺失时自动切换至 hostnet 模式（netd-hostnet + ethernet-service-hostnet.jar）；network.sh 的 wifi_dev() 优先读取 /proc/net/route 默认路由网卡并兼容 mlan0，net_start() 对缺失 /etc/resolv.conf 软链安全回退并在 slirp4netns 失败时记录尾部日志；status.sh 与 settings.sh 同步兼容 mlan0；VeraHome 212 的 StoreActivity 同步异常改用 reason(e) 输出清晰中文诊断。",
+      "新增 Kindle Scribe / Scribe 3（wacom_i2c）EMR 手写笔透传支持（XHS-1846-02）：input.sh 新增 input_find_stylus() 匹配 wacom/emr/stylus/digitizer（严格排除 kindle-input-pt 与常规触控屏）并提供 sysfs BTN_TOOL_PEN + EV_ABS 兜底探测，自动 chmod 666 并导出 KFB_STYLUS；container.sh 在容器启动时将 $KFB_STYLUS 绑定挂载到 /dev/input/event4 供 Android 原生识别压感手写笔。",
+      "修复 Kindle Scribe 3 / Colorsoft（KS3 / KSC）四通道背光控制异常（XHS-1901-01）：host/pw6/boot/lib/cmd.sh 重构 fl_fp9967_apply() 联动计算冷光（fp9967-bl0/bl3）与暖光（fp9967-bl1/bl2）四路 sysfs 亮度，确保亮度设为 0 时冷暖四通道全部熄灭，且关灯状态下调节色温（warmth）不再误点亮暖光 LED。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.19",
     "k49_version": "2.10.15",
     "legacy_version": "0.9.20",

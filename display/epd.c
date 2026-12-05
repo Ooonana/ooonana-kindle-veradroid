@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * veradroid-epd: e-ink display bridge for VeraDroid.
  *
@@ -83,8 +84,7 @@
  *     STATS                   log the refresh counters
  *     QUIT
  * NEVER send EPDC_FLAG_SCRLL_START/MID/END (0x60/0x20/0x40) to hwtcon_v2: on a real PW6 one START + MID + END sequence
- * left the driver's dispatch thread stuck for good (every later update timed out after 5 s, only a reboot cleared it;
- * docs/official-source-review.md 1.1). Nothing in this file sets flags other than SKIP_CFA / dithering / swipe.
+ * left the driver's dispatch thread stuck for good (every later update timed out after 5 s, only a reboot cleared it). Nothing in this file sets flags other than SKIP_CFA / dithering / swipe.
  * While <ctl>/sleep exists, updates are dropped (the Kindle screensaver is on screen).
  *
  * <shm> is a file of 2 pages of RGBX8888 (created here if it does not exist).
@@ -95,7 +95,7 @@
  *                        [--vw <visible width>] [--pwrdown <ms>] [--skip-cfa 0|1] [--pace 0|1] [--clean <ms>]
  *                        [--lightf 0..3] [--darken 0|1]
  *
- * Waveforms (checked against Amazon's GPL kernel sources, docs/official-source-review.md):
+ * Waveforms (checked against Amazon's GPL kernel sources):
  *   MediaTek hwtcon (PW5/KT5/KT6/Scribe/PW6/Colorsoft, drivers/misc/mediatek/hwtcon_v2):
  *     DU(1) fast 2-level; GC16(2) with PARTIAL is turned by the driver into GC16_PARTIAL(10); GL16(3);
  *     REAGL = GLR16(4): the driver's own page-turn choice is GLR16 + UPDATE_MODE_FULL (hwtcon_extra_feature.c), and
@@ -233,7 +233,7 @@ static long long flash_t0 = 0;           /* when the flip that reached the count
    ripple, a key after a key) waited 120 ms more. Now, when the frames of the batch name their rows (P n y0 y1, from
    hwcomposer.kindle) and those rows are less than a fifth of the screen, the first merge window is settle_first ms; when
    another frame comes inside it, or the change is large (a scroll, an animation, a page), the full settle_ms is used.
-   Measured on PW6 (mode 3, KFB_SETTLE 120): a small change 200 ms after a refresh, frame -> panel done 432 -> 350 ms. */
+   Measured on a test PW6 (mode 3, KFB_SETTLE 120): a small change 200 ms after a refresh, frame -> panel done 432 -> 350 ms. */
 static int settle_first = 40;
 /* Burst fast mode (SCROLLDU <ms>, --scroll-du; 0 = off, the default): while large frames keep coming (a scroll or drag:
    a large frame within flip_gap_ms of the previous one) they go out with DU (1-bit, ~134 ms on a PW6) instead of
@@ -243,7 +243,7 @@ static int settle_first = 40;
 static int burst_du_ms = 0;
 static int burst_dirty = 0;
 static int g_burst = 0;              /* set while the frame being drawn is a continuation of a burst */
-/* Touch scroll mode (SCROLL from veradroid-input, SCROLLDELAY, SCROLLSTYLE; the Onyx Boox way, docs/boox-host.md).
+/* Touch scroll mode (SCROLL from veradroid-input, SCROLLDELAY, SCROLLSTYLE).
    Guessing a scroll from frame timing (SCROLLDU) only switches to DU after the second large frame and cannot tell a
    scroll from a page turn. veradroid-input knows: a single finger that moved past the touch slop is dragging, so it
    sends SCROLL 1 then, and SCROLL 0 when the finger goes up. While the finger drags - and while the fling that follows
@@ -253,10 +253,10 @@ static int g_burst = 0;              /* set while the frame being drawn is a con
    during which the app drew nothing (a tap that wobbled, a reader that turns its page on the lift) leaves scroll mode
    at the lift, so the page that follows keeps its normal waveform. Style 2 (per app, opt-in): nothing is drawn during
    the drag, the newest picture goes out once after it. */
-static int scroll_delay_ms = 500;    /* 0 = SCROLL hints are ignored; 500 measured on PW6 (docs/boox-host.md) */
+static int scroll_delay_ms = 500;    /* 0 = SCROLL hints are ignored; 500 measured on a test PW6 */
 static int scroll_style = 1;
 static void set_rt(int prio, const char *who);
-static int scroll_a2 = 0;    /* SCROLLWFM 1 / --scroll-a2 1: touch-scroll frames go out as A2 instead of DU (docs/follow-finger.md) */
+static int scroll_a2 = 0;    /* SCROLLWFM 1 / --scroll-a2 1: touch-scroll frames go out as A2 instead of DU */
 static int scroll_on = 0, scroll_frames = 0, scroll_dirty = 0, g_scroll = 0, scroll_raw_y8 = 0;
 static long long scroll_t_on = 0, scroll_t_off = 0, scroll_last = 0;
 static unsigned long n_scroll_frames = 0, n_scroll_clean = 0, n_scroll_held = 0;
@@ -444,7 +444,7 @@ static int hold_pct = 3;
    (晋江 7.1.9: ~6 frames 80 ms apart) start the turn with a strip along the left or right edge (the new page, or its shadow,
    coming in: 136x1696 at x 1120), then the full page, then sometimes the shadow leaving and the header / page number.
    The first frame after a quiet moment used to go out at once (a tap must answer quickly), so every turn was a DU strip,
-   a REAGL page and one or two small refreshes: 2-8 refreshes, ~1 s (PW6, KFB_MODE 3). Now a first frame whose change is
+   a REAGL page and one or two small refreshes: 2-8 refreshes, ~1 s (a test PW6, KFB_MODE 3). Now a first frame whose change is
    such an edge strip (nearly the full height and at most 2/5 of the width, touching the left or right edge - or the same
    turned for top / bottom) is held; every frame that follows replaces it, and the newest picture is drawn once no frame
    came for anim_quiet_ms (at most anim_max_ms after the first). Drawers and menus that slide in from an edge are merged
@@ -496,7 +496,7 @@ static inline int clean_delay_ms(void) { return clean_ms > 0 ? clean_ms : (ui_mo
 /* REAGL <pct> / --reagl-min: in the balanced mode a frame whose changed area is at least this share of the screen is drawn
    with REAGL (16 grays, cleans ghosts, 205 ms on a PW6) instead of DU (2 levels, 134 ms, leaves the old picture shining
    through when it replaces text: the "ghost under the pulled-down panel"). 85 = the old rule (only near-full-screen changes);
-   35 since fix/epd-flash: a page turn (35 % = page_pct) gets one 16-gray REAGL instead of 1-bit DU strips (PW6, 多看 at a large
+   35 since fix/epd-flash: a page turn (35 % = page_pct) gets one 16-gray REAGL instead of 1-bit DU strips (a test PW6, 多看 at a large
    font: DU strips 412 ms tap -> panel done, REAGL 426 ms). */
 static int reagl_min = 35;
 /* HINT <ms> <pct>: for the next <ms>, frames that change at least <pct> % of the screen use REAGL (one shot, from VeraHome when
@@ -650,7 +650,7 @@ static void on_sig(int s) { (void)s; quit = 1; }
    hardware dithering adds nothing there: the filtered areas are flat white, their diffs vanish and they stop counting
    towards the "large change" that picks REAGL / the KFB_FLASH page count. */
 static const int lightf_t[4] = { 256, 235, 220, 200 };
-/* Text edges (2026-11-20, community "画质 + 跟随 still a little jagged"; fb captures of a test page on PW6, docs/text-sharpness.md):
+/* Text edges (2026-11-20, community "画质 + 跟随 still a little jagged"; fb captures of a test page on a test device, docs/text-sharpness.md):
    the anti-aliased edge of a glyph is a ramp of grays, and the panel keeps 16 of them. Two things in this curve cut that
    ramp off:
    - the light filter was a hard cut on every pixel: the light half of every glyph's edge (source >= threshold) became
@@ -3396,7 +3396,7 @@ static int cmd_paint(const char *shm, const char *fifo, int page, int variant)
 
 /* --rt <prio>: SCHED_FIFO at this priority (1..20), SCHED_RESET_ON_FORK so the programs we start do not inherit it.
    On two cores the app drawing a scroll keeps both busy and this program waited 4-12 ms per frame in the run queue
-   (docs/follow-finger.md). Failure (no CAP_SYS_NICE, RT budget 0) is only logged. 0 = back to normal scheduling. */
+  . Failure (no CAP_SYS_NICE, RT budget 0) is only logged. 0 = back to normal scheduling. */
 static void set_rt(int prio, const char *who)
 {
     static int cur = 0;           /* 0 = normal scheduling; a later call with 0 goes back to it */

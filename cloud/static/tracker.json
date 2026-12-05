@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-05 18:30 JST",
+  "updated_at": "2026-12-05 19:40 JST",
   "summary": {
-    "fixed": 99,
+    "fixed": 102,
     "verifying": 0,
     "located": 6,
     "investigating": 6,
@@ -48,6 +48,36 @@
   ],
   "items": [
     {
+      "id": "XHS-1901-01",
+      "reporter": "诊断 #392",
+      "source": "小红书群 + 诊断 #392",
+      "device": "Kindle Scribe 3 / Colorsoft (KS3 / KSC)",
+      "problem": "KS3 四通道背光 fp9967-bl0..3 联动修复：light=0 全灭、warmth 不在关灯时亮起",
+      "status": "fixed",
+      "note": "PW6 2.0.20 / K49 2.10.16 / Legacy 0.9.21 + VeraHome 212 已发布上线：host/pw6/boot/lib/cmd.sh 重构 fl_fp9967_apply() 联动计算冷光（fp9967-bl0/bl3）与暖光（fp9967-bl1/bl2）四通道亮度，确保 light=0 全灭且关灯调 warmth 不误点亮暖光。",
+      "updated_at": "2026-12-05 19:40 JST"
+    },
+    {
+      "id": "XHS-1846-01",
+      "reporter": "诊断 #392",
+      "source": "小红书群 + 诊断 #392",
+      "device": "Kindle Scribe 3 (KS3, Linux 6.6.77-lab126)",
+      "problem": "KS3（6.6 内核缺少 /dev/net/tun）进入 VeraDroid 后完全断网、应用商店同步失败",
+      "status": "fixed",
+      "note": "PW6 2.0.20 / K49 2.10.16 / Legacy 0.9.21 + VeraHome 212 已发布上线：hostns() 增加 /proc/self/ns/net 与 /dev/net/tun 检测自动回退 hostnet，network.sh/status.sh/settings.sh 兼容默认路由与 mlan0，StoreActivity 改用 reason(e) 清晰展示网络错误。",
+      "updated_at": "2026-12-05 19:40 JST"
+    },
+    {
+      "id": "XHS-1846-02",
+      "reporter": "诊断 #392",
+      "source": "小红书群 + 诊断 #392",
+      "device": "Kindle Scribe / Scribe 3 (wacom_i2c)",
+      "problem": "Kindle Scribe / KS3 原生 Wacom EMR 手写笔在 Android 中无法使用",
+      "status": "fixed",
+      "note": "PW6 2.0.20 / K49 2.10.16 / Legacy 0.9.21 + VeraHome 212 已发布上线：input.sh 新增 input_find_stylus()（名称匹配 + sysfs BTN_TOOL_PEN/EV_ABS 兜底）并导出 KFB_STYLUS，container.sh 自动绑挂至 /dev/input/event4。",
+      "updated_at": "2026-12-05 19:40 JST"
+    },
+    {
       "id": "XHS-1740-01",
       "reporter": "杨律 / 大豆芽跑黑了 / 诊断 #373",
       "source": "小红书 3群 + 诊断 #373",
@@ -84,7 +114,7 @@
       "device": "国内网络下载",
       "problem": "国内直连下载 130 MB Mini 整包速度跌至 2 KB/s（剩余 19 小时），官网偶发打不开",
       "status": "located",
-      "note": "已查明：源站服务器负载正常（0.61）但 Cloudflare Free 节点回源偶发限速且国内线路抖动；Mini r9/r10 已加 25s 低速熔断提示离线包，建议增设国内加速镜像/网盘离线分流",
+      "note": "已查明：源站负载正常（0.61）但 Cloudflare Free 节点回源偶发限速且国内线路抖动；Mini r9/r10 已加 25s 低速熔断提示离线包，建议增设国内加速镜像/网盘离线分流",
       "updated_at": "2026-12-05 17:43 JST"
     },
     {

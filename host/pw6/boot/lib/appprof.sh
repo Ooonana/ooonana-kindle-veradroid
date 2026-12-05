@@ -314,7 +314,7 @@ appprof_oec() {
 # 内置表里的 DENSITY（多看）交给镜像按进程换，还是照旧由宿主换全局密度。ro.vd.oec=2 起的镜像才交给镜像：
 # ro.vd.oec=1（1.00 的 pw6-a8ffca4）只换了 Resources / Display，进程的默认密度（ActivityThread.mCurDefaultDisplayDpi ->
 # DisplayMetrics.DENSITY_DEVICE、Bitmap 的默认密度）还是 300。多看把正文画进按默认密度建的 Bitmap、再贴到 376 的画布上：
-# 整页放大 376 / 300 = 1.25 倍，下面几行压到页脚、出了屏幕（PW6 实测；1.00 用户反馈“多看排版有问题”）。
+# 整页放大 376 / 300 = 1.25 倍，下面几行压到页脚、出了屏幕（测试机实测；1.00 用户反馈“多看排版有问题”）。
 # 这种镜像上带 DENSITY 的内置规则仍由宿主换全局密度（和 0.99 一样：density.apps 有它、appoec 里不带 DENSITY），其它 OEC_* 照旧。
 # 用户自己在“应用优化”里选的 OEC_DPI 照旧给镜像（宿主的全局切换只认内置表）。
 appprof_oec_density() {

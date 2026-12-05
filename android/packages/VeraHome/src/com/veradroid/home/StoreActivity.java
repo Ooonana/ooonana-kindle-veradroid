@@ -340,7 +340,7 @@ public class StoreActivity extends Activity {
                             if (ti > 0) tcnt[ti]++;
                         }
                     }
-                } catch (Exception e) { err = e.getMessage(); }
+                } catch (Exception e) { err = reason(e); }
                 final java.util.Map<String, Integer> instMap = err == null ? snapshotInstalled(getApplicationContext()) : null;
                 final String fe = err;
                 ui.post(new Runnable() { @Override public void run() {

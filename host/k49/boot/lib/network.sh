@@ -20,7 +20,12 @@ net_setup() {
 #   auto = 平时保持省电；传书开着（端口转发在）或 Wi-Fi 上正在大量收数据（下载、同步书）时临时关掉，
 #          闲下来 1 分钟后恢复。判断只读 /sys 里网卡的收包字节数，看门狗每一轮（20 秒）看一次。
 # 只恢复我们自己关掉的（$W/wifi.ps 标记）：用户或 Kindle 本来就关着省电时不去动它。
-wifi_dev() { for d in wlan0 eth0; do [ -d /sys/class/net/$d ] && { echo $d; return 0; }; done; echo wlan0; }
+wifi_dev() {
+    _wd=$(awk '$2=="00000000" && $1!="lo" {print $1; exit}' /proc/net/route 2>/dev/null)
+    [ -n "$_wd" ] && [ -d "/sys/class/net/$_wd" ] && { echo "$_wd"; return 0; }
+    for d in wlan0 mlan0 eth0; do [ -d /sys/class/net/$d ] && { echo $d; return 0; }; done
+    echo wlan0
+}
 wifi_ps_state() { # 输出 on / off / 空（读不到）
     d=$(wifi_dev)
     if command -v iw >/dev/null 2>&1; then
@@ -84,7 +89,7 @@ wifi_ps_tick() {
 hostnet_write() {
     dev=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
     gw=$(ip route 2>/dev/null | awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
-    [ -n "$dev" ] || dev=wlan0
+    [ -n "$dev" ] || dev=$(wifi_dev)
     addr=$(ip -4 addr show dev "$dev" 2>/dev/null | awk '$1 == "inet" { print $2; exit }')
     {
         echo "iface=$dev"
@@ -120,14 +125,19 @@ net_start() {
     rm -f $W/slirp.sock $W/slirp.log   # 旧日志也删：重启 slirp 时下面的等待会先读到上一个 slirp 的 "sent tapfd"（还没被截断），当成已经起来
     # 演示系统没有 DHCP 客户端，用 --configure 直接配好；真的 Android 自己 DHCP（slirp 发 .15）
     CONF=; [ -f $R/.demo ] && CONF=--configure
-    target=$(readlink -f /etc/resolv.conf)
+    target=$(readlink -f /etc/resolv.conf 2>/dev/null)
+    [ -n "$target" ] && [ -e "$target" ] || target=/etc/resolv.conf
     unshare -m sh -c "{ mount --make-rprivate / 2>/dev/null || true; } &&
-        { [ -e '$target' ] && mount --bind $W/resolv.conf '$target'; true; } &&
+        { [ -n '$target' ] && [ -e '$target' ] && mount --bind $W/resolv.conf '$target' 2>/dev/null || true; } &&
         exec $SLIRP --mtu=1500 --cidr=$NET.0/24 $CONF --api-socket $W/slirp.sock $P eth0" > $W/slirp.log 2>&1 &
     echo $! > $W/slirp.pid
     # 每 0.1 秒看一次（以前 0.5 秒：平均白等 0.25 秒），最多仍是 10 秒
     i=0; while [ $i -lt 100 ] && ! grep -q 'sent tapfd' $W/slirp.log 2>/dev/null; do usleep 100000; i=$((i + 1)); done
-    t "net: slirp4netns $(grep -q 'sent tapfd' $W/slirp.log && echo up || echo 'NOT up'): $(tail -1 $W/slirp.log)"
+    if grep -q 'sent tapfd' $W/slirp.log 2>/dev/null; then
+        t "net: slirp4netns up: $(tail -1 $W/slirp.log 2>/dev/null)"
+    else
+        t "net: slirp4netns NOT up: $(tail -n 5 $W/slirp.log 2>/dev/null | tr '\n' ' ')"
+    fi
 }
 
 # ---- 网络自愈（fix/1105-net-resume，2026-11-21 社区：KT6“待机一夜回来网络没了、一直转圈，退出再进才好”，

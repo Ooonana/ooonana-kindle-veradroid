@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.app.Activity;
@@ -577,7 +578,7 @@ public class HomeActivity extends Activity {
 
     /**
      * 现在显示的是哪种风格（showMain 记下）。在别处换了风格（盖在应用上面的设置页 SettingsActivity，或者传书网页）时，
-     * 这个桌面还是老样子，要等进程重启才换（真机实测：从面板“全部设置”换成方块，回到桌面还是经典）。回到前台时对一下，不一样就按新风格重搭。
+     * 这个桌面还是老样子，要等进程重启才换（测试机实测：从面板“全部设置”换成方块，回到桌面还是经典）。回到前台时对一下，不一样就按新风格重搭。
      */
     private String shownStyle;
     private static String styleName(boolean blocksOn) { return blocksOn ? "blocks" : "classic"; }
@@ -2424,7 +2425,7 @@ public class HomeActivity extends Activity {
                 localChoice(list, "壁纸深浅", "20% 最淡，文字最清楚；原图最深。", "wallpaperdim", DIM_L, 0, 2);
                 localChoice(list, "卡片遮盖（方块风格）", "方块风格的首页上，卡片怎么盖住壁纸。实心白卡片：卡片里是白纸，文字最清楚，壁纸只在卡片之间露出来；半透明、通透：卡片里也透出一点壁纸。", Blocks.WALLCARD_KEY, Blocks.WALLCARD_L, 0, 0);
                 action(list, "不用壁纸", "回到白底。图片文件不会被删掉。", "去掉", new View.OnClickListener() {
-                    // 先问一句：这个按钮在设置页中间，翻页 / 点下一行时一下误触就把壁纸去掉了（真机实测）
+                    // 先问一句：这个按钮在设置页中间，翻页 / 点下一行时一下误触就把壁纸去掉了（测试机实测）
                     @Override public void onClick(View v) { confirm("不用壁纸？", "主页回到白底。图片文件不会被删掉，之后可以在“桌面壁纸”里重新选。", new Runnable() {
                         @Override public void run() { Theme.clearWallpaper(); themeVer = Theme.version(); wallApplied = ""; say("已移除桌面壁纸"); showSettings(); changed(); } }); }
                 });

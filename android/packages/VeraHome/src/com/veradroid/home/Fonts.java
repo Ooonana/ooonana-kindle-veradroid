@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.content.Context;
@@ -39,7 +40,7 @@ final class Fonts {
     /**
      * 正文 / 粗体角色要不要“描粗”（Skia 的 fake bold，画字时每一笔加一圈）。只有一种字重的字体（选的系统字体、
      * 没有华文黑体时的 DroidSansFallback）靠它变粗。Typeface.create(tf, BOLD) 在 7.1 上对这种从文件读的字体并不总会描粗
-     * （真机实测正文没变粗），所以直接在画笔上开。
+     * （真机上实测正文没变粗），所以直接在画笔上开。
      */
     private static volatile boolean bodyFake, boldFake;
     private static volatile boolean lastRealCjk;
