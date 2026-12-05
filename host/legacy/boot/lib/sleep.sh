@@ -148,6 +148,7 @@ saver_exit_check() {
 # 现在放到脱离的后台进程里，低优先级、同一时间只跑一个，关键路径上一点 IO 都不碰。
 sleep_test_note() { # sleep.ok | wake.ok
     type tset >/dev/null 2>&1 && type test_on >/dev/null 2>&1 && test_on || return 0
+    [ -f "$TDIR/selftest.done" ] && [ -n "$(tget wake.ok)" ] && return 0
     case "$1" in
     sleep.ok) [ -f $W/saver_frozen ] || return 0 ;;
     wake.ok) [ -n "$(tget sleep.ok)" ] || return 0 ;;

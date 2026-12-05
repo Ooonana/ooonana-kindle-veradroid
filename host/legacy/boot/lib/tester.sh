@@ -165,6 +165,12 @@ test_watch() {
             if [ -f $W/booted ]; then
                 b=$(cat $W/booted 2>/dev/null); tset boot.s $(( ${b:-$now} - t0 )); tset boot.result PASS
                 tlog "boot completed after $(( ${b:-$now} - t0 ))s"
+                if [ -f $TDIR/selftest.done ] || [ -f $TRES ]; then
+                    touch $TDIR/selftest.done 2>/dev/null
+                    tlog "selftest already completed previously: skipping snapshot and notice"
+                    rm -f $W/test.t0
+                    return 0
+                fi
                 sleep 20                       # 让 after_boot 的第一波设置先做完
                 p=$(cat $W/pid 2>/dev/null)
                 sp=$(cat /tmp/veradroid-stop.pid 2>/dev/null)
@@ -174,6 +180,7 @@ test_watch() {
                     return 0
                 fi
                 test_selftest; test_snapshot boot; test_report
+                touch $TDIR/selftest.done 2>/dev/null
                 test_notice
                 rm -f $W/test.t0
                 return 0

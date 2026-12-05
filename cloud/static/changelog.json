@@ -3,6 +3,17 @@
     "date": "2026-12-05",
     "version": "2.0.16",
     "k49_version": "2.10.12",
+    "legacy_version": "0.9.17",
+    "title": "VeraDroid 老机型 0.9.17：消除每次开机重复弹出「实验机型自检已完成」与后台自检卡顿",
+    "items": [
+      "修复老机型（KO2 / KO3 / KPW4 / KPW3 / KPW2 / KV / KO1 / KT4 等）每次启动都会重复弹出「实验机型自检已完成」阻塞弹窗，并在打开微信读书/番茄小说时于后台跑全量 logcat/dmesg 抓取导致卡顿的问题（XHS-1415-01）：host/legacy/boot/lib/tester.sh 记录 selftest.done（且对已有 TEST-RESULT.txt 的存量用户直接生效），自检与弹窗仅首次开机执行一次。",
+      "优化老机型唤醒速度：host/legacy/boot/lib/sleep.sh 在首轮休眠/唤醒验证完成后不再于每次屏保唤醒时遍历书库清单并调用全局 sync。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
+    "version": "2.0.16",
+    "k49_version": "2.10.12",
     "legacy_version": "0.9.16",
     "title": "VeraDroid 2.0.16（PW6 2.0.16 / 其他机型 2.10.12 / 老机型 0.9.16）：社区 PR #53 MTK 硬件 swipe/局刷去二次闪烁与 KO2/KO3/OA1 左手持握倒置修复",
     "items": [

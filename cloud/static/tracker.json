@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-05 14:05 JST",
+  "updated_at": "2026-12-05 14:39 JST",
   "summary": {
-    "fixed": 80,
+    "fixed": 81,
     "verifying": 0,
-    "located": 6,
+    "located": 5,
     "investigating": 6,
-    "in_progress": 2,
-    "need_info": 4
+    "in_progress": 4,
+    "need_info": 6
   },
   "stages": [
     {
@@ -47,6 +47,46 @@
     }
   ],
   "items": [
+    {
+      "id": "XHS-1415-01",
+      "reporter": "yagn_fhfdhg / 玉羹",
+      "source": "小红书 2群 + 诊断 #355",
+      "device": "KO2 / KO3 / 老机型 (Legacy)",
+      "problem": "老机型每次启动 VeraDroid 都会反复弹出「实验机型自检已完成」阻塞弹窗，并在打开微信读书/番茄小说时于后台跑全量 logcat/dmesg 抓取导致卡顿",
+      "status": "fixed",
+      "note": "Legacy 0.9.17 (4bf97b38) 已通过 PW3-5162 回归验证并发布上线：自检与弹窗仅首次开机执行一次（对已有 TEST-RESULT.txt 的存量用户直接静默跳过），且屏保唤醒不再重复扫描书库与 sync",
+      "updated_at": "2026-12-05 14:39 JST"
+    },
+    {
+      "id": "XHS-1415-02",
+      "reporter": "momo / Meizi / 36斤的小柯基 / 小红薯jndc5842",
+      "source": "小红书 1/2/3群 + 反馈 #33–#35",
+      "device": "KO3 / KPW4 / KPW5 (VeraDroid Mini)",
+      "problem": "早期 Mini 版本打开微信读书书籍卡死闪退/白屏，且旧版本无法在应用内一键升级到 r7 流畅版",
+      "status": "in_progress",
+      "note": "r7 已根治 5 大卡顿源（真机 PW3 诊断 #356 验证开机 28s）；正在开发 Mini v0.1.0-r8 控制面板「一键在线升级」按钮，免重装直接无损升到最新",
+      "updated_at": "2026-12-05 14:22 JST"
+    },
+    {
+      "id": "XHS-1415-03",
+      "reporter": "蚂蚁牙黑",
+      "source": "小红书 1群",
+      "device": "KO1 (Oasis 1)",
+      "problem": "已越狱 KO1 点击安装脚本第一步即提示无法安装",
+      "status": "need_info",
+      "note": "KO1（3.0.x 内核）已在 Legacy 安装包允许列表且有真机成功案例；疑似误用了新款机型安装脚本或未安装 sh_integration，待补充报错截图确认",
+      "updated_at": "2026-12-05 14:22 JST"
+    },
+    {
+      "id": "XHS-1415-04",
+      "reporter": "ko2",
+      "source": "小红书 1群",
+      "device": "KO2 (Oasis 2)",
+      "problem": "安装旧版 1.9.7 APK 后多次重启仍卡在黑屏",
+      "status": "need_info",
+      "note": "请使用官网 /mini 页面的一键修复与诊断上传脚本（VeraDroid-Mini-Repair.sh）解除黑屏并上传诊断日志以便精确定位",
+      "updated_at": "2026-12-05 14:22 JST"
+    },
     {
       "id": "XHS-1236-01",
       "reporter": "你的避雷针",
@@ -183,9 +223,9 @@
       "source": "小红书 2群",
       "device": "VeraDroid Mini",
       "problem": "Mini 面板希望支持在线一键更新（免数据线），并关注首次装包等待提示、翻页动画与字体补充",
-      "status": "located",
-      "note": "已纳入 VeraDroid Mini 下一版规划（MiniPanel 在线更新入口 + 清晰装包耗时说明 + 可选自定义字体目录）",
-      "updated_at": "2026-12-05 10:26 JST"
+      "status": "in_progress",
+      "note": "正在开发 Mini v0.1.0-r8：在控制面板（MiniPanelActivity）加入「一键在线更新」，自动拉取最新启动脚本与 MiniStub，保留用户数据与微信读书登录态",
+      "updated_at": "2026-12-05 14:22 JST"
     },
     {
       "id": "XHS-1024-03",
