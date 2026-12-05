@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.app.Notification;
@@ -627,7 +626,7 @@ final class Panel {
             }
         }
         else if ("clear".equals(id)) {
-            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
+            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影（文石的“刷新”也是这样等）
             finish();
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
@@ -688,12 +687,16 @@ final class Panel {
         handler.postDelayed(new Runnable() { @Override public void run() { WebAdmin.saveScreenshot(ctx, true); } }, 800);
     }
 
-    /** “显示”：墨水屏相关的显示设置。全部即时生效。 */
+    /** “显示”：真·文石 BOOX 电子墨水中心，4 档一键模式与设置页完全同步，全部即时生效。 */
+    private static final String[] BOOX_SMOOTH_V = { "3", "2", "1", "4" };
     private void buildDisplay(LinearLayout p) {
-        mode = new Seg(ctx, new String[] { "均衡", "灰度最准", "最快" }, 15, new Seg.Listener() {
-            @Override public void onPick(int i) { lastModeSetAt = android.os.SystemClock.uptimeMillis(); HostLink.settings("KFB_SMOOTH=0\nKFB_MODE=" + MODE_V[i] + "\n"); }
+        mode = new Seg(ctx, new String[] { "高清阅读", "日常均衡", "极速滑屏", "超级极速" }, 15, new Seg.Listener() {
+            @Override public void onPick(int i) {
+                lastModeSetAt = android.os.SystemClock.uptimeMillis();
+                HostLink.settings("KFB_SMOOTH=" + BOOX_SMOOTH_V[i] + "\n");
+            }
         });
-        p.addView(labeled("刷新方式", mode, 76));
+        p.addView(labeled("刷新模式", mode, 76));
         flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) { HostLink.settings("KFB_FLASH=" + FLASH_V[i] + "\n"); }
         });
@@ -728,7 +731,7 @@ final class Panel {
         p.addView(two);
         p.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1));
         p.addView(Ui.rule(ctx, 1, Color.BLACK));
-        // 每个应用单独一套显示效果：针对打开面板前正在用的那个应用
+        // 每个应用单独一套显示效果（文石的“应用优化”）：针对打开面板前正在用的那个应用
         p.addView(nav("当前应用的优化", "刷新、全刷、对比度、字号，只对这一个应用生效", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String pkg = Cleaner.foregroundApp(ctx);
@@ -891,7 +894,7 @@ final class Panel {
         lightfOn = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_LIGHTF", 0)));
         if (lightfOn > 0) lightfLast = lightfOn;
         paintToggles();
-        if (mode != null && nowMs - lastModeSetAt > 3000L) pick(mode, MODE_V, cfg.get("KFB_MODE"), 0);
+        if (mode != null && nowMs - lastModeSetAt > 3000L) pick(mode, BOOX_SMOOTH_V, cfg.get("KFB_SMOOTH"), 1);
         if (flash != null) pick(flash, FLASH_V, cfg.get("KFB_FLASH"), 0);
         String c = cfg.get("KFB_CONTRAST");
         contrastIdx = nearest(CONTRAST, c, 1);

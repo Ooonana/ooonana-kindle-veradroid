@@ -6,6 +6,9 @@
 # change：healthd 马上重读，面板 700 ms / 2.5 s 的复查就拿到新值。冻结时不写；uevent 属性太多的驱动（max77796，见 watchdog.sh）不写。
 status_bat_poke() {
     { [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ]; } && return 0
+    # KS3 / KSC (bd718xx-power / Linux 6.6): writing 'change' to power_supply/*/uevent crashes powerd with SIGSEGV (2ms later),
+    # causing Upstart respawn -> FL_Open(0) -> brightness ramp loop on every panel pull-down! healthd updates natively on KS3.
+    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && return 0
     _sbp_st=
     for sbp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
         [ "$(cat $sbp_d/type 2>/dev/null)" = Battery ] && [ -r $sbp_d/status ] && { _sbp_st=1; break; }

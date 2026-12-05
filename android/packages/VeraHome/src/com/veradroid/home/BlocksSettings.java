@@ -111,17 +111,35 @@ final class BlocksSettings {
         return l;
     }
 
-    /** 一个分组：黑底标题条 + 外框，里面的行用细线隔开；打 split 标让 PageScrollView 按行连续铺满每页不留大段空洞。 */
+    /** 一个分组：黑底标题条（支持反白矢量图标）+ 外框，里面的行用细线隔开；打 split 标让 PageScrollView 按行连续铺满每页不留大段空洞。 */
     private LinearLayout group(LinearLayout content, String title) {
+        return group(content, null, title);
+    }
+
+    private LinearLayout group(LinearLayout content, Icons.Kind icon, String title) {
         LinearLayout g = new LinearLayout(a);
         g.setOrientation(LinearLayout.VERTICAL);
         g.setTag("split");
         g.setBackground(Blocks.frame(a));
         int st = Blocks.stroke(a), sh = Blocks.shade(a);
         g.setPadding(st, st, st + sh, st + sh);
-        g.addView(Blocks.header(a, title));
+        g.addView(Blocks.header(a, icon, title));
         content.addView(g, Blocks.gap(a, content.getChildCount() == 0 ? 4 : 10));
         return g;
+    }
+
+    private LinearLayout segRow(String title, String hint, String[] labels, int sel, Blocks.SegBar.Listener l) {
+        LinearLayout r = new LinearLayout(a);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setPadding(dp(12), dp(8), dp(10), dp(10));
+        r.addView(Ui.text(a, title, 16, true));
+        if (hint != null && hint.length() > 0) {
+            TextView h = Ui.text(a, hint, 12, false);
+            h.setPadding(0, dp(2), 0, dp(6));
+            r.addView(h);
+        }
+        r.addView(new Blocks.SegBar(a, labels, sel, l), Blocks.match());
+        return r;
     }
 
     private void add(LinearLayout g, View row) {
@@ -194,7 +212,7 @@ final class BlocksSettings {
         int max = HostLink.num(st, "lightmax", 24);
         int segs = Math.max(1, Math.min(24, max));
         if (HostLink.num(st, "haslight", 1) == 1) {
-            LinearLayout g = group(c, "屏幕光");
+            LinearLayout g = group(c, Icons.Kind.SUN_L, "屏幕光");
             Blocks.BlockBar cool = new Blocks.BlockBar(a, segs);
             cool.showValue();
             cool.setMax(max);
@@ -211,7 +229,7 @@ final class BlocksSettings {
             }
         }
         final boolean expert = UiMode.isExpert(a);
-        LinearLayout g = group(c, "电子墨水中心 · 开箱即用");
+        LinearLayout g = group(c, Icons.Kind.EYE, "电子墨水中心 · 开箱即用");
         int sm = Math.max(0, Math.min(4, HostLink.num(cfg, "KFB_SMOOTH", 2)));
         if (pendingSmooth >= 0) {
             if (sm == pendingSmooth || android.os.SystemClock.uptimeMillis() - pendingSmoothAt > 3000L) pendingSmooth = -1;
@@ -246,12 +264,22 @@ final class BlocksSettings {
             }
         }), Blocks.match());
         add(g, smRow);
-        add(g, Blocks.row(a, "文字加黑（对比度）", "让浅灰字更浓黑清晰（点中间可直选）", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); VeraToast.show(a, "已生效：文字加黑 → " + CONTRAST_L[i]); } })));
-        add(g, Blocks.row(a, "页面去灰底（漂白）", "把网页或书籍的淡灰底色漂成纯白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); VeraToast.show(a, "已生效：去灰底 → " + Panel.LIGHTF_L[i]); } })));
-        add(g, Blocks.row(a, "自动全刷防残影", "每翻几页自动全屏闪刷一次彻底清残影", new Blocks.Stepper(a, FLASH_L, idx(FLASH_V, cfg.get("KFB_FLASH"), 4), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { host("KFB_FLASH=" + FLASH_V[i]); VeraToast.show(a, "已生效：自动全刷 → " + FLASH_L[i]); } })));
+        add(g, segRow("文字加黑（对比度）", "点一下直选，让淡灰字变浓黑更像纸书",
+            new String[] { "柔和", "标准", "偏黑", "浓黑", "超黑" },
+            idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); VeraToast.show(a, "已生效：文字加黑 → " + CONTRAST_L[i]); }
+            }));
+        add(g, segRow("页面去灰底（漂白）", "把网页或书籍的淡灰/米黄底色漂白成纯白",
+            new String[] { "关闭", "轻度", "中度", "强力" },
+            idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); VeraToast.show(a, "已生效：去灰底 → " + Panel.LIGHTF_L[i]); }
+            }));
+        final String[] qFlashL = { "关", "3 页", "6 页", "10 页", "20 页" };
+        final String[] qFlashV = { "0", "3", "6", "10", "20" };
+        add(g, segRow("自动全刷防残影", "每翻几页自动全屏闪刷彻底清残影",
+            qFlashL, idx(qFlashV, cfg.get("KFB_FLASH"), 2), new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) { host("KFB_FLASH=" + qFlashV[i]); VeraToast.show(a, "已生效：自动全刷 → " + qFlashL[i]); }
+            }));
         if (HostLink.num(st, "hascolor", 0) == 1) {
             final String[] colorL = { "黑白", "标准彩色", "鲜艳彩色" };
             final String[] colorV = { "0", "1", "2" };
@@ -263,7 +291,7 @@ final class BlocksSettings {
         add(g, Blocks.row(a, "立即整屏去残影", "手动全屏黑白闪刷一次，立刻清除所有残影", Blocks.button(a, "去残影", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("clear"); VeraToast.show(a, "已执行整屏刷新"); } })));
 
-        LinearLayout fg = group(c, "阅读字号与单应用优化");
+        LinearLayout fg = group(c, Icons.Kind.FONT, "阅读字号与单应用优化");
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
@@ -272,7 +300,7 @@ final class BlocksSettings {
         add(fg, Blocks.navRow(a, "单应用独立优化", "想单独给某款 App 调刷新或字号点这里（不设则跟全局走）", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
 
-        LinearLayout hw = group(c, "屏幕方向");
+        LinearLayout hw = group(c, Icons.Kind.REFRESH, "屏幕方向");
         final int[] curRot = { idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
         final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
         final Runnable[] doPickRot = new Runnable[1];
@@ -339,7 +367,7 @@ final class BlocksSettings {
         // 所有底层/专业微调项统一折叠进「专业进阶调节」，默认不打扰日常使用
         LinearLayout advDisp = new LinearLayout(a);
         advDisp.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout gAdv = group(advDisp, "专业进阶调节");
+        LinearLayout gAdv = group(advDisp, Icons.Kind.SLIDERS, "专业进阶调节");
         if (!"0".equals(HostLink.status(a).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(a);
             add(gAdv, Blocks.row(a, animExp ? "阅读翻页动画（实验）" : "阅读翻页动画", "仅看书时生效，设置页绝不触发（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {

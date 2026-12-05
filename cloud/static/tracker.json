@@ -1,7 +1,7 @@
 {
   "updated_at": "2026-12-05",
   "summary": {
-    "fixed": 117,
+    "fixed": 120,
     "verifying": 0,
     "located": 4,
     "investigating": 6,
@@ -1405,6 +1405,36 @@
       "problem": "应用商店同一包名无法同时展示轻量版与新版，导致微信读书 1.9.7 与 2.1.2 无法共存选择",
       "status": "fixed",
       "note": "应用商店支持同应用多版本共存展示，微信读书 1.9.7 (37MB) 与 2.1.2 (122MB) 现均可见并可按需选择安装。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-090",
+      "reporter": "Scribe Colorsoft 用户",
+      "source": "实机验证",
+      "device": "Scribe Colorsoft (KS3 / KSC3)",
+      "problem": "写入 power_supply/*/uevent change 事件在 fp9967 机型上触发 powerd parse_uevent SIGSEGV 崩溃",
+      "status": "fixed",
+      "note": "PW6 2.0.24 在 status.sh / watchdog.sh 中对 fp9967 机型跳过 power_supply/*/uevent change 写入，彻底避免 powerd parse_uevent SIGSEGV。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-091",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "全机型 / Colorsoft 彩墨",
+      "problem": "彩墨屏纯黑白页面刷新偏慢、快速滚动后残影清理滞后，以及快捷面板与 E-Ink 中心 4 模式不同步",
+      "status": "fixed",
+      "note": "PW6 2.0.24 / K49 2.10.20 / Legacy 0.9.25 + VeraHome 216 在 epd.c 新增 BOOX Kaleido 3 自动黑白快路径与 240ms BSR 滚停清残影，并在 Panel.java 同步 4 模式 E-Ink 中心。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-092",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "VeraHome 桌面",
+      "problem": "二级设置页图标风格不统一，对比度/字体加黑/全刷频率调节需要多层弹窗点击",
+      "status": "fixed",
+      "note": "VeraHome 216 (2.0.16) 为二级设置页统一绘制 Canvas 矢量图标，并将对比度、字体加黑、全刷频率升级为一键分段条 (SegBar) 控制。",
       "updated_at": "2026-12-05"
     }
   ]

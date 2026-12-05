@@ -342,6 +342,7 @@ wd_guard() {
 # 没冻结时每 BAT_POKE_S 秒（默认 60，和 healthd 原来插着电时的周期一样）、刚解冻马上，给电池写一条 change uevent，healthd 照常重读
 # 并广播；不用定时器、不挂唤醒源，冻结时不发（休眠不受影响）。
 bat_poke_tick() {
+    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && return 0
     bp_now=$(cut -d. -f1 ${BAT_UPTIME:-/proc/uptime})
     [ $((bp_now - ${BAT_POKE_T:-0})) -ge ${BAT_POKE_S:-180} ] || return 0
     BAT_POKE_T=$bp_now

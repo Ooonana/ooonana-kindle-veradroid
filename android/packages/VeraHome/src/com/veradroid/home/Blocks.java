@@ -258,6 +258,25 @@ final class Blocks {
         return t;
     }
 
+    static View header(Context c, Icons.Kind icon, String zh) {
+        if (icon == null) return header(c, zh);
+        LinearLayout bar = new LinearLayout(c);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(Color.BLACK);
+        bar.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
+        Icons.IconView iv = new Icons.IconView(c, icon);
+        iv.setInverted(true);
+        LinearLayout.LayoutParams ilp = lp(dp(c, 16), dp(c, 16));
+        ilp.rightMargin = dp(c, 6);
+        bar.addView(iv, ilp);
+        TextView t = Ui.text(c, zh, 15, true);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        bar.addView(t);
+        return bar;
+    }
+
     /** 竖排的卡片：2 像素直角黑框。 */
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);

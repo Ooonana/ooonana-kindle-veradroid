@@ -492,7 +492,7 @@ static int cl_x0, cl_y0, cl_x1, cl_y1, cl_valid = 0;   /* panel area last drawn 
 static long long cl_last = 0;
 static int g_cleaning = 0;
 static inline int clean_active(void) { return clean_ms > 0 || burst_dirty || ui_mode == 2; }
-static inline int clean_delay_ms(void) { return clean_ms > 0 ? clean_ms : (ui_mode == 2 ? 1200 : burst_du_ms); }
+static inline int clean_delay_ms(void) { return clean_ms > 0 ? clean_ms : (ui_mode == 2 ? 320 : burst_du_ms); }
 /* REAGL <pct> / --reagl-min: in the balanced mode a frame whose changed area is at least this share of the screen is drawn
    with REAGL (16 grays, cleans ghosts, 205 ms on a PW6) instead of DU (2 levels, 134 ms, leaves the old picture shining
    through when it replaces text: the "ghost under the pulled-down panel"). 85 = the old rule (only near-full-screen changes);
@@ -1695,9 +1695,35 @@ static void qp_note(const uint8_t *buf, int x, int y, int w, int h, int full, in
 static long long qp_at(void) { long long d = qp_last + qpass_ms; return d > qp_done + QP_GAP_MS ? d : qp_done + QP_GAP_MS; }
 
 /* returns: 0=refreshed, 1=skipped (panel untouched), <0=error */
+/* Fast chroma detector for Kaleido 3 / Colorsoft (BOOX-style auto B&W fast path):
+   samples every 8th pixel; returns 1 if >= 0.4% of sampled pixels have real chroma (max-min >= 24).
+   Pure B&W text pages (e.g. WeRead) skip slow WFM_GLRC16 and flip at full B&W REAGL speed. */
+static int region_has_chroma(const uint8_t *rgba, int stride_px, int w, int h)
+{
+    if (!rgba || w <= 0 || h <= 0) return 0;
+    long n = 0, ch = 0;
+    for (int j = 0; j < h; j += 8) {
+        const uint8_t *row = rgba + (size_t)j * stride_px * 4;
+        for (int i = (j & 7); i < w; i += 8) {
+            const uint8_t *p = row + (size_t)i * 4;
+            int r = p[0], g = p[1], b = p[2];
+            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            n++;
+            if (mx - mn >= 24) ch++;
+        }
+    }
+    return n > 0 && ch * 250 >= n;
+}
+
 static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, int w, int h, int mode)
 {
     int use_color = rgba_buf != NULL;
+    int bw_fast_cfa = 0;
+    if (use_color && mode != M_FULL && !region_has_chroma(rgba_buf, w, w, h)) {
+        use_color = 0;
+        bw_fast_cfa = 1;
+    }
     /* inverted (see set_wfm): the clean-up / quality pass exist to re-drive what is already there with 16 grays, which only
        a FULL update does - and FULL flashes an inverted (black) page. Skip them; the picture is already on the panel. */
     if ((g_invert || g_dark_frame) && !use_color && !g_color_bpp32 && (mode == M_CLEAN || mode == M_QPASS)) return 1;
@@ -1715,9 +1741,16 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     else if ((g_burst || g_scroll) && mode == M_AUTO && ui_mode != 2) aw = WFM_DU;   /* burst / touch scroll: DU now, 16-gray pass later */
     else if (img_gray_pct > 0 && mode == M_AUTO && ui_mode == 0 && aw == WFM_DU && w >= 48 && h >= 48 && !g_cleaning &&
              gray_share(buf, w, h) >= img_gray_pct) aw = WFM_GL16;         /* a picture: 16 grays instead of a 1-bit dot pattern */
-    if (color_active() && aw == WFM_DU && mode == M_AUTO && !g_scroll && ui_mode != 2) aw = WFM_GLRC16;
-    set_wfm(&c, mode, aw);
-    if (color_active()) c.dithering_mode = HWD_PASSTHROUGH;
+    if (use_color && aw == WFM_DU && mode == M_AUTO && !g_scroll && ui_mode != 2) aw = WFM_GLRC16;
+    if (bw_fast_cfa) {
+        int saved_cfa = g_cfa;
+        g_cfa = 1;
+        set_wfm(&c, mode, aw);
+        g_cfa = saved_cfa;
+    } else {
+        set_wfm(&c, mode, aw);
+    }
+    if (use_color) c.dithering_mode = HWD_PASSTHROUGH;
     /* Compute img_box() once and reuse for both text_no_dither and qp_note */
     int ib_done = 0, ib_nt = 0, ib_x0 = 0, ib_y0 = 0, ib_x1 = 0, ib_y1 = 0;
     if (c.dithering_mode != HWD_PASSTHROUGH) {
@@ -1732,7 +1765,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     }
     int anim = (g_cleaning || g_scroll || g_noanim) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll is never animated */
     long long t0 = now_ms();
-    int color_du_skip = color_active() && c.wfm_mode == WFM_DU;
+    int color_du_skip = (color_active() && c.wfm_mode == WFM_DU) || bw_fast_cfa;
     if (g_cfa || g_rawmtk || color_du_skip) c.no_refresh = true;
     static uint8_t *mono_buf = NULL;
     static size_t mono_cap = 0;
