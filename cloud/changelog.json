@@ -1,6 +1,19 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.19",
+    "k49_version": "2.10.15",
+    "legacy_version": "0.9.20",
+    "title": "VeraDroid 2.0.19（PW6 2.0.19 / 其他机型 2.10.15 / 老机型 0.9.20 + VeraHome 211）：512 MB 微信读书 :seg 防 ANR、按页全刷设置立即生效、换系统字体防白屏、老机型第 2 次起免弹自检",
+    "items": [
+      "修复 512 MB 机型微信读书 2.1.2 开书时 :seg 分词子进程抢内存触发 ANR（XHS-1740-01）：appslim.sh 支持清单第 4 列 @lowmem 条件标记（仅 <700 MB 低内存机型生效），appslim.conf 为微信读书追加 SegmentService @lowmem 并同步 7 个信鸽/小米/华为推送后台组件，1 GB 机型保留完整分词功能。",
+      "修复「每隔 N 页全刷（KFB_FLASH）」修改后在阅读器中不生效（XHS-1740-02，VeraHome 2.0.11 / 211）：appprof.sh 改为只要用户在全局设置过 KFB_FLASH 即覆盖内置应用档案（每应用手动设置仍优先）；settings_apply 修改 KFB_FLASH 时立即为当前前台应用重建 settings.app；epd.c 放宽 page_like() 翻页纵向判定区间至 22%/78%（rows >= 40% H）并将默认 FLIPINPUT 放宽至 2000 ms；下拉快捷面板同步补齐 10 页 / 20 页选项。",
+      "修复更换系统字体后重启白屏（XHS-1740-03，VeraHome 2.0.11 / 211）：container.sh 的 sysfont_ok 拦截 Android 7.1 FreeType 2.6 不兼容的可变字体/CFF2（fvar/CFF2 表），sysfont_prepare 保留 .ttf/.otf/.ttc 扩展名并为 .ttc 输出 index=\"0\"，在 sans-serif 家族中保留 Roboto-Regular.ttf 兜底；sysfont_mount 确保 vdfont 目录 755 及字体全局可读（不可读时回退复制到 tmpfs 644）；VeraHome 在字体商店与设置保存前新增 Fonts.validateRender() 真实试渲染校验，拦住损坏或可变字体并弹窗提示。",
+      "老机型实验自检（tester.sh）新增 run.n >= 2 兜底判断：即使手动删除 TEST-RESULT.txt，第 2 次及以后启动也不再弹出自检完成提示。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.18",
     "k49_version": "2.10.14",
     "legacy_version": "0.9.19",

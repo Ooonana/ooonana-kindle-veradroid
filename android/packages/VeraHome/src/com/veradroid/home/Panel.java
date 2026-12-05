@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.app.Notification;
@@ -150,7 +149,7 @@ final class Panel {
 
     private static final String[] CONTRAST = { "1.0", "1.3", "1.6", "1.9", "2.2" };
     private static final String[] MODE_V = { "0", "1", "2" };
-    private static final String[] FLASH_V = { "0", "1", "3", "6", "8" };   // 8 是宿主默认值，必须在表里
+    private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };   // 8 是宿主默认值，必须在表里
     private static final int[] SLEEP_S = { 300, 600, 1800, 3600 };
     private static final float[] FONT_S = { AppFont.VALUES[1], AppFont.VALUES[2], AppFont.VALUES[3], AppFont.VALUES[4] };
 
@@ -627,7 +626,7 @@ final class Panel {
             }
         }
         else if ("clear".equals(id)) {
-            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
+            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影（文石的“刷新”也是这样等）
             finish();
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
@@ -688,13 +687,13 @@ final class Panel {
         handler.postDelayed(new Runnable() { @Override public void run() { WebAdmin.saveScreenshot(ctx, true); } }, 800);
     }
 
-    /** “显示”：墨水屏相关的显示设置。全部即时生效。 */
+    /** “显示”：文石 E-Ink 中心那一类东西。全部即时生效。 */
     private void buildDisplay(LinearLayout p) {
         mode = new Seg(ctx, new String[] { "均衡", "灰度最准", "最快" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) { lastModeSetAt = android.os.SystemClock.uptimeMillis(); HostLink.settings("KFB_SMOOTH=0\nKFB_MODE=" + MODE_V[i] + "\n"); }
         });
         p.addView(labeled("刷新方式", mode, 76));
-        flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页" }, 15, new Seg.Listener() {
+        flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) { HostLink.settings("KFB_FLASH=" + FLASH_V[i] + "\n"); }
         });
         p.addView(labeled("整屏刷新", flash, 76));
@@ -728,7 +727,7 @@ final class Panel {
         p.addView(two);
         p.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1));
         p.addView(Ui.rule(ctx, 1, Color.BLACK));
-        // 每个应用单独一套显示效果：针对打开面板前正在用的那个应用
+        // 每个应用单独一套显示效果（文石的“应用优化”）：针对打开面板前正在用的那个应用
         p.addView(nav("当前应用的优化", "刷新、全刷、对比度、字号，只对这一个应用生效", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String pkg = Cleaner.foregroundApp(ctx);

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.content.Context;
@@ -40,7 +39,7 @@ final class Fonts {
     /**
      * 正文 / 粗体角色要不要“描粗”（Skia 的 fake bold，画字时每一笔加一圈）。只有一种字重的字体（选的系统字体、
      * 没有华文黑体时的 DroidSansFallback）靠它变粗。Typeface.create(tf, BOLD) 在 7.1 上对这种从文件读的字体并不总会描粗
-     * （真机上实测正文没变粗），所以直接在画笔上开。
+     * （真机实测正文没变粗），所以直接在画笔上开。
      */
     private static volatile boolean bodyFake, boldFake;
     private static volatile boolean lastRealCjk;
@@ -108,29 +107,73 @@ final class Fonts {
 
     static Typeface typeface(Context c) { load(c); return cached; }
 
+    static final String INVALID_FONT_MSG = "该字体不兼容当前系统（可能为可变字体或格式损坏），已阻止启用以防白屏";
+
+    /**
+     * 实际用当前系统的 FreeType/Skia 渲染一小段文字，提前拦住可变字体（fvar/CFF2）或损坏字体，避免设为系统字体后整机白屏。
+     */
+    static boolean validateRender(File f) {
+        if (f == null || !f.isFile() || !f.canRead() || f.length() < 16384) return false;
+        android.graphics.Bitmap bm = null;
+        try {
+            Typeface tf = Typeface.createFromFile(f);
+            if (tf == null) return false;
+            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            p.setTypeface(tf);
+            p.setTextSize(24f);
+            p.setColor(android.graphics.Color.BLACK);
+            android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+            if (fm == null) return false;
+            float h = fm.descent - fm.ascent;
+            if (Float.isNaN(h) || Float.isInfinite(h) || h <= 4f || h >= 120f) return false;
+            bm = android.graphics.Bitmap.createBitmap(96, 48, android.graphics.Bitmap.Config.ARGB_8888);
+            bm.eraseColor(android.graphics.Color.WHITE);
+            android.graphics.Canvas cv = new android.graphics.Canvas(bm);
+            float baseline = 24f - (fm.ascent + fm.descent) * 0.5f;
+            if (Float.isNaN(baseline) || Float.isInfinite(baseline) || baseline < 4f || baseline > 44f) baseline = 32f;
+            cv.drawText("中Aa0", 4f, baseline, p);
+            int[] px = new int[96 * 48];
+            bm.getPixels(px, 0, 96, 0, 0, 96, 48);
+            for (int i = 0; i < px.length; i++) {
+                if ((px[i] & 0x00FFFFFF) != 0x00FFFFFF) return true;
+            }
+            return false;
+        } catch (Throwable e) {
+            android.util.Log.w("VeraHome", "validateRender failed for " + f + ": " + e);
+            return false;
+        } finally {
+            if (bm != null) bm.recycle();
+        }
+    }
+
     /**
      * 换系统字体（设置里的“系统字体”和字体商店都走这里）：桌面 / 设置 / 阅读器一起换；开着“应用到所有应用”时
      * 告诉宿主（SYSTEM_FONT），和宿主现在用着的不一样就问要不要重启 Android。path = null：回到系统默认。
      */
-    static void setSystem(final android.app.Activity a, String path, String name) {
+    static boolean setSystem(final android.app.Activity a, String path, String name) {
         if (path != null) {
             String base = new File(path).getName();
             if (path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0 || path.indexOf('\0') >= 0
                     || base.length() == 0 || base.indexOf('\n') >= 0 || base.indexOf('\r') >= 0 || base.indexOf('/') >= 0) {
                 VeraToast.show(a, "字体文件名无效");
-                return;
+                return false;
+            }
+            if (!validateRender(new File(path))) {
+                VeraToast.show(a, INVALID_FONT_MSG);
+                return false;
             }
         }
         android.content.SharedPreferences prefs = Store.prefs(a, "home");
         prefs.edit().putString("system_font_path", path).putString("system_font_name", name)
             .putString("reader_font_path", path).putString("reader_font_name", name).commit();
         Store.prefs(a, "reader").edit().putString("font", path).putString("fontName", name).commit();
-        if (!prefs.getBoolean("system_font_all", true)) return;
+        if (!prefs.getBoolean("system_font_all", true)) return true;
         HostLink.settings("SYSTEM_FONT=" + (path == null ? "default" : path) + "\n");
         String live = HostLink.kv(HostLink.KFB + "settings").get("SYSTEM_FONT_LIVE");
-        if ((path == null ? "" : path).equals(live == null ? "" : live)) return;
+        if ((path == null ? "" : path).equals(live == null ? "" : live)) return true;
         new VeraDialog.Builder(a).title("重启 Android").message("需要重启 Android 才能让其他应用也用这个字体（约 15 秒）。桌面和阅读器已经换好了。")
             .negative("稍后", null).positive("现在重启", new Runnable() { @Override public void run() { HostLink.cmd("restart"); } }).show();
+        return true;
     }
 
     /** 只换阅读器的正文字体（阅读器自己的设置里存的那一份也改掉，不然它还用上次选的）。path = null：系统默认。 */

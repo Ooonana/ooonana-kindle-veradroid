@@ -1,9 +1,9 @@
 {
-  "updated_at": "2026-12-05 17:30 JST",
+  "updated_at": "2026-12-05 18:30 JST",
   "summary": {
-    "fixed": 96,
+    "fixed": 99,
     "verifying": 0,
-    "located": 5,
+    "located": 6,
     "investigating": 6,
     "in_progress": 1,
     "need_info": 8
@@ -47,6 +47,46 @@
     }
   ],
   "items": [
+    {
+      "id": "XHS-1740-01",
+      "reporter": "杨律 / 大豆芽跑黑了 / 诊断 #373",
+      "source": "小红书 3群 + 诊断 #373",
+      "device": "KPW4 (512 MB, 微信读书 2.1.2)",
+      "problem": "512 MB 机型打开微信读书 2.1.2 书籍时偶发卡死/闪退",
+      "status": "fixed",
+      "note": "PW6 2.0.19 / K49 2.10.15 / Legacy 0.9.20 + VeraHome 211 与 Mini r11 已通过 Dual-QEMU 回归验证并发布上线：appslim.sh 新增 @lowmem 条件标记（仅 <700 MB 低内存机型生效），自动禁用微信读书 :seg 分词子进程（SegmentService）并精简 7 个推送组件，1 GB 机型保留完整功能。",
+      "updated_at": "2026-12-05 18:30 JST"
+    },
+    {
+      "id": "XHS-1740-02",
+      "reporter": "球球球",
+      "source": "小红书 3群",
+      "device": "全机型",
+      "problem": "设置的全刷页数（自动全刷间隔）不生效",
+      "status": "fixed",
+      "note": "PW6 2.0.19 / K49 2.10.15 / Legacy 0.9.20 + VeraHome 211 与 Mini r11 已通过 Dual-QEMU 回归验证并发布上线：appprof.sh 全局 KFB_FLASH 覆盖内置应用档案、settings_apply 修改后立即重建当前前台应用 settings.app，epd.c 放宽 page_like 翻页判定区间并补齐下拉面板 10/20 页选项。",
+      "updated_at": "2026-12-05 18:30 JST"
+    },
+    {
+      "id": "XHS-1740-03",
+      "reporter": "✨小狗眼睛亮晶晶",
+      "source": "小红书 2群",
+      "device": "KPW3",
+      "problem": "切换部分系统字体会白屏加载不出字（仅思源宋正常），且 2.1.2 缓存暴涨导致 4GB 机型报存储空间不足",
+      "status": "fixed",
+      "note": "PW6 2.0.19 / K49 2.10.15 / Legacy 0.9.20 + VeraHome 211 与 Mini r11 已通过 Dual-QEMU 回归验证并发布上线：container.sh 拦截 Android 7.1 不兼容的可变字体/CFF2、保留原始扩展名与 Roboto 兜底并修复 vdfont 权限，VeraHome 换字体前新增真实试渲染校验。",
+      "updated_at": "2026-12-05 18:30 JST"
+    },
+    {
+      "id": "XHS-1740-04",
+      "reporter": "你的避雷针 / scalpel / 飞妈之尾 / 杨律",
+      "source": "小红书 2群 / 3群",
+      "device": "国内网络下载",
+      "problem": "国内直连下载 130 MB Mini 整包速度跌至 2 KB/s（剩余 19 小时），官网偶发打不开",
+      "status": "located",
+      "note": "已查明：源站服务器负载正常（0.61）但 Cloudflare Free 节点回源偶发限速且国内线路抖动；Mini r9/r10 已加 25s 低速熔断提示离线包，建议增设国内加速镜像/网盘离线分流",
+      "updated_at": "2026-12-05 17:43 JST"
+    },
     {
       "id": "XHS-1645-01",
       "reporter": "颂歌",

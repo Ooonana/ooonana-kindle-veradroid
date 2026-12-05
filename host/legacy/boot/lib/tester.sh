@@ -15,7 +15,7 @@ VD=${VD:-/mnt/base-us/veradroid}     # 看护进程是单独起的 sh：这时 V
 TDIR=$VD/test
 TRES=$VD/TEST-RESULT.txt
 TLOG=/tmp/veradroid-test.log
-# 序列号里的机型代码 → 机型名（只用于日志和测试报告，不用于判断装哪个包）。数据：公开资料整理的机型代码表
+# 序列号里的机型代码 → 机型名（只用于日志和测试报告，不用于判断装哪个包）。数据：docs/prior-art.md 1.2 的合并表
 # （KindleTool kindle_tool.h + FBInk + KOReader 的事实）。规则同 FBInk：老格式序列号（B 或 9 开头）取第 3–4 位，否则取第 4–6 位。
 # 3XE（Scribe 2）不在任何上游表里，是我们自己补的。以前只认 B 开头：9 开头的 PaperWhite 2（如 905A…，代码 5A）被当成
 # 新格式取了第 4–6 位，测试报告里写成“未知（代码 A22）”（2026-11-16 用户测试报告 T-905A，主板 027 / fb 758 / 256 MB）。
@@ -165,9 +165,10 @@ test_watch() {
             if [ -f $W/booted ]; then
                 b=$(cat $W/booted 2>/dev/null); tset boot.s $(( ${b:-$now} - t0 )); tset boot.result PASS
                 tlog "boot completed after $(( ${b:-$now} - t0 ))s"
-                if [ -f $TDIR/selftest.done ] || [ -f $TRES ]; then
+                _rn=$(tget run.n)
+                if [ -f $TDIR/selftest.done ] || [ -f $TRES ] || [ "${_rn:-0}" -ge 2 ] 2>/dev/null; then
                     touch $TDIR/selftest.done 2>/dev/null
-                    tlog "selftest already completed previously: skipping snapshot and notice"
+                    tlog "selftest already completed previously (run=${_rn:-?}): skipping snapshot and notice"
                     rm -f $W/test.t0
                     return 0
                 fi

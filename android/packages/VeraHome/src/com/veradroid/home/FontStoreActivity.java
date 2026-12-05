@@ -438,7 +438,11 @@ public class FontStoreActivity extends Activity {
     }
 
     private void useSystem(Item it) {
-        Fonts.setSystem(this, it.local.getAbsolutePath(), it.name);
+        if (!Fonts.validateRender(it.local)) {
+            VeraToast.show(this, Fonts.INVALID_FONT_MSG);
+            return;
+        }
+        if (!Fonts.setSystem(this, it.local.getAbsolutePath(), it.name)) return;
         VeraToast.show(this, "系统字体已设为 " + it.name);
         if (JOB_ID.get() < 0) jobMsg = null;
         tabsRender(); render();      // 列表用新字体重画一次（标题等下次打开再换）
