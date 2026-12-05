@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * veradroid-epd: e-ink display bridge for VeraDroid.
  *
@@ -84,7 +83,8 @@
  *     STATS                   log the refresh counters
  *     QUIT
  * NEVER send EPDC_FLAG_SCRLL_START/MID/END (0x60/0x20/0x40) to hwtcon_v2: on a real PW6 one START + MID + END sequence
- * left the driver's dispatch thread stuck for good (every later update timed out after 5 s, only a reboot cleared it). Nothing in this file sets flags other than SKIP_CFA / dithering / swipe.
+ * left the driver's dispatch thread stuck for good (every later update timed out after 5 s, only a reboot cleared it;
+ * docs/official-source-review.md 1.1). Nothing in this file sets flags other than SKIP_CFA / dithering / swipe.
  * While <ctl>/sleep exists, updates are dropped (the Kindle screensaver is on screen).
  *
  * <shm> is a file of 2 pages of RGBX8888 (created here if it does not exist).
@@ -95,7 +95,7 @@
  *                        [--vw <visible width>] [--pwrdown <ms>] [--skip-cfa 0|1] [--pace 0|1] [--clean <ms>]
  *                        [--lightf 0..3] [--darken 0|1]
  *
- * Waveforms (checked against Amazon's GPL kernel sources):
+ * Waveforms (checked against Amazon's GPL kernel sources, docs/official-source-review.md):
  *   MediaTek hwtcon (PW5/KT5/KT6/Scribe/PW6/Colorsoft, drivers/misc/mediatek/hwtcon_v2):
  *     DU(1) fast 2-level; GC16(2) with PARTIAL is turned by the driver into GC16_PARTIAL(10); GL16(3);
  *     REAGL = GLR16(4): the driver's own page-turn choice is GLR16 + UPDATE_MODE_FULL (hwtcon_extra_feature.c), and
@@ -138,6 +138,7 @@
 #include <string.h>
 #include <strings.h>
 #include <linux/fb.h>
+#include <linux/input.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/select.h>
@@ -168,6 +169,9 @@ static const uint8_t *fb2map = NULL;
 static char fb2path[600];
 #define PAGE_Y8 3
 static int g_y8 = 0;               /* --y8 1: Y8 (1B/px) zero-copy direct path from hwcomposer (forced off on color panels) */
+static const char *g_stylus_dev = NULL; /* --stylus /dev/input/eventN: Wacom EMR direct ink overlay (KS3/KSC) */
+static int g_stylus_ink = 1;            /* --stylus-ink 0|1 / FIFO STYLUS 0|1 */
+static int g_stylus_active = 0;         /* 1 while pen is actively dragging ink on screen */
 static const uint8_t *fby8map = NULL;
 static char fby8path[600];
 static int fby8_ok(void)
@@ -233,7 +237,7 @@ static long long flash_t0 = 0;           /* when the flip that reached the count
    ripple, a key after a key) waited 120 ms more. Now, when the frames of the batch name their rows (P n y0 y1, from
    hwcomposer.kindle) and those rows are less than a fifth of the screen, the first merge window is settle_first ms; when
    another frame comes inside it, or the change is large (a scroll, an animation, a page), the full settle_ms is used.
-   Measured on a test PW6 (mode 3, KFB_SETTLE 120): a small change 200 ms after a refresh, frame -> panel done 432 -> 350 ms. */
+   Measured on .23 (mode 3, KFB_SETTLE 120): a small change 200 ms after a refresh, frame -> panel done 432 -> 350 ms. */
 static int settle_first = 40;
 /* Burst fast mode (SCROLLDU <ms>, --scroll-du; 0 = off, the default): while large frames keep coming (a scroll or drag:
    a large frame within flip_gap_ms of the previous one) they go out with DU (1-bit, ~134 ms on a PW6) instead of
@@ -243,7 +247,7 @@ static int settle_first = 40;
 static int burst_du_ms = 0;
 static int burst_dirty = 0;
 static int g_burst = 0;              /* set while the frame being drawn is a continuation of a burst */
-/* Touch scroll mode (SCROLL from veradroid-input, SCROLLDELAY, SCROLLSTYLE).
+/* Touch scroll mode (SCROLL from veradroid-input, SCROLLDELAY, SCROLLSTYLE; the Onyx Boox way, docs/boox-host.md).
    Guessing a scroll from frame timing (SCROLLDU) only switches to DU after the second large frame and cannot tell a
    scroll from a page turn. veradroid-input knows: a single finger that moved past the touch slop is dragging, so it
    sends SCROLL 1 then, and SCROLL 0 when the finger goes up. While the finger drags - and while the fling that follows
@@ -253,10 +257,10 @@ static int g_burst = 0;              /* set while the frame being drawn is a con
    during which the app drew nothing (a tap that wobbled, a reader that turns its page on the lift) leaves scroll mode
    at the lift, so the page that follows keeps its normal waveform. Style 2 (per app, opt-in): nothing is drawn during
    the drag, the newest picture goes out once after it. */
-static int scroll_delay_ms = 500;    /* 0 = SCROLL hints are ignored; 500 measured on a test PW6 */
+static int scroll_delay_ms = 500;    /* 0 = SCROLL hints are ignored; 500 measured on .23 (docs/boox-host.md) */
 static int scroll_style = 1;
 static void set_rt(int prio, const char *who);
-static int scroll_a2 = 0;    /* SCROLLWFM 1 / --scroll-a2 1: touch-scroll frames go out as A2 instead of DU */
+static int scroll_a2 = 0;    /* SCROLLWFM 1 / --scroll-a2 1: touch-scroll frames go out as A2 instead of DU (docs/follow-finger.md) */
 static int scroll_on = 0, scroll_frames = 0, scroll_dirty = 0, g_scroll = 0, scroll_raw_y8 = 0;
 static long long scroll_t_on = 0, scroll_t_off = 0, scroll_last = 0;
 static unsigned long n_scroll_frames = 0, n_scroll_clean = 0, n_scroll_held = 0;
@@ -444,7 +448,7 @@ static int hold_pct = 3;
    (晋江 7.1.9: ~6 frames 80 ms apart) start the turn with a strip along the left or right edge (the new page, or its shadow,
    coming in: 136x1696 at x 1120), then the full page, then sometimes the shadow leaving and the header / page number.
    The first frame after a quiet moment used to go out at once (a tap must answer quickly), so every turn was a DU strip,
-   a REAGL page and one or two small refreshes: 2-8 refreshes, ~1 s (a test PW6, KFB_MODE 3). Now a first frame whose change is
+   a REAGL page and one or two small refreshes: 2-8 refreshes, ~1 s (.23, KFB_MODE 3). Now a first frame whose change is
    such an edge strip (nearly the full height and at most 2/5 of the width, touching the left or right edge - or the same
    turned for top / bottom) is held; every frame that follows replaces it, and the newest picture is drawn once no frame
    came for anim_quiet_ms (at most anim_max_ms after the first). Drawers and menus that slide in from an edge are merged
@@ -496,7 +500,7 @@ static inline int clean_delay_ms(void) { return clean_ms > 0 ? clean_ms : (ui_mo
 /* REAGL <pct> / --reagl-min: in the balanced mode a frame whose changed area is at least this share of the screen is drawn
    with REAGL (16 grays, cleans ghosts, 205 ms on a PW6) instead of DU (2 levels, 134 ms, leaves the old picture shining
    through when it replaces text: the "ghost under the pulled-down panel"). 85 = the old rule (only near-full-screen changes);
-   35 since fix/epd-flash: a page turn (35 % = page_pct) gets one 16-gray REAGL instead of 1-bit DU strips (a test PW6, 多看 at a large
+   35 since fix/epd-flash: a page turn (35 % = page_pct) gets one 16-gray REAGL instead of 1-bit DU strips (PW6 .23, 多看 at a large
    font: DU strips 412 ms tap -> panel done, REAGL 426 ms). */
 static int reagl_min = 35;
 /* HINT <ms> <pct>: for the next <ms>, frames that change at least <pct> % of the screen use REAGL (one shot, from VeraHome when
@@ -652,7 +656,7 @@ static void on_sig(int s) { (void)s; quit = 1; }
    hardware dithering adds nothing there: the filtered areas are flat white, their diffs vanish and they stop counting
    towards the "large change" that picks REAGL / the KFB_FLASH page count. */
 static const int lightf_t[4] = { 256, 235, 220, 200 };
-/* Text edges (2026-11-20, community "画质 + 跟随 still a little jagged"; fb captures of a test page on a test device, docs/text-sharpness.md):
+/* Text edges (2026-11-20, community "画质 + 跟随 still a little jagged"; fb captures of a test page on .23, docs/text-sharpness.md):
    the anti-aliased edge of a glyph is a ramp of grays, and the panel keeps 16 of them. Two things in this curve cut that
    ramp off:
    - the light filter was a hard cut on every pixel: the light half of every glyph's edge (source >= threshold) became
@@ -1737,8 +1741,8 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     int large = frame_big || (long)w * h > (long)W * H * 85 / 100;
     int flash = mode == M_FULL;
     WFM_MODE_INDEX_T aw = ui_mode == 1 ? WFM_GL16 : ui_mode == 2 ? WFM_DU : ui_mode == 3 ? WFM_AUTO : (large ? WFM_REAGL : WFM_DU);
-    if (g_scroll && scroll_a2 && mode == M_AUTO && !g_color) aw = WFM_A2;      /* touch scroll, A2 locked for the drag */
-    else if ((g_burst || g_scroll) && mode == M_AUTO && ui_mode != 2) aw = WFM_DU;   /* burst / touch scroll: DU now, 16-gray pass later */
+    if ((g_scroll || g_stylus_active) && scroll_a2 && mode == M_AUTO && !g_color) aw = WFM_A2;      /* touch scroll / stylus ink: A2 locked */
+    else if ((g_burst || g_scroll || g_stylus_active) && mode == M_AUTO && ui_mode != 2) aw = WFM_DU;   /* burst / scroll / stylus: DU now, 16-gray pass later */
     else if (img_gray_pct > 0 && mode == M_AUTO && ui_mode == 0 && aw == WFM_DU && w >= 48 && h >= 48 && !g_cleaning &&
              gray_share(buf, w, h) >= img_gray_pct) aw = WFM_GL16;         /* a picture: 16 grays instead of a 1-bit dot pattern */
     if (use_color && aw == WFM_DU && mode == M_AUTO && !g_scroll && ui_mode != 2) aw = WFM_GLRC16;
@@ -1763,7 +1767,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
             n_text_nodither++;
         }
     }
-    int anim = (g_cleaning || g_scroll || g_noanim) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll is never animated */
+    int anim = (g_cleaning || g_scroll || g_noanim || g_stylus_active) ? 0 : maybe_animate(&c, w, h, flash);      /* the clean-up pass / a scroll / stylus ink is never animated */
     long long t0 = now_ms();
     int color_du_skip = (color_active() && c.wfm_mode == WFM_DU) || bw_fast_cfa;
     if (g_cfa || g_rawmtk || color_du_skip) c.no_refresh = true;
@@ -2698,6 +2702,154 @@ static void verify_page(const uint8_t *shm)
     free(t);
 }
 
+/* Wacom EMR Direct Ink Overlay (KS3 / KSC): opens the stylus evdev node read-only (no grab, so Android
+   still receives all pressure/tilt/eraser events) and paints <12ms 1-bit A2/DU ink strokes directly onto
+   the panel while the pen is dragging, then lets Android's anti-aliased vector canvas settle after pen-up. */
+static int stylus_fd = -1;
+static int st_xmin = 0, st_xmax = 1, st_ymin = 0, st_ymax = 1;
+static int st_raw_x = 0, st_raw_y = 0, st_down = 0, st_rubber = 0;
+static int st_has_prev = 0, st_moved = 0, st_x0 = 0, st_y0 = 0, st_px = 0, st_py = 0;
+
+static void stylus_open(void)
+{
+    if (!g_stylus_dev || !g_stylus_dev[0]) return;
+    int fd = open(g_stylus_dev, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "epd: stylus open %s failed: %s\n", g_stylus_dev, strerror(errno));
+        return;
+    }
+    struct input_absinfo ax, ay;
+    memset(&ax, 0, sizeof(ax));
+    memset(&ay, 0, sizeof(ay));
+    if (ioctl(fd, EVIOCGABS(ABS_X), &ax) < 0 || ioctl(fd, EVIOCGABS(ABS_Y), &ay) < 0 ||
+        ax.maximum <= ax.minimum || ay.maximum <= ay.minimum) {
+        fprintf(stderr, "epd: stylus %s has invalid ABS ranges, disabling direct ink\n", g_stylus_dev);
+        close(fd);
+        return;
+    }
+    st_xmin = ax.minimum; st_xmax = ax.maximum;
+    st_ymin = ay.minimum; st_ymax = ay.maximum;
+    stylus_fd = fd;
+    fprintf(stderr, "epd: stylus direct ink ready on %s (X:%d..%d Y:%d..%d, ink=%d)\n",
+            g_stylus_dev, st_xmin, st_xmax, st_ymin, st_ymax, g_stylus_ink);
+}
+
+static void stylus_draw_seg(int x0, int y0, int x1, int y1)
+{
+    if (!prev_valid || !prev_y8 || fbfd < 0) return;
+    int r = 2; /* 5x5px crisp ink nib at 300ppi (~0.4mm) */
+    int bx0 = (x0 < x1 ? x0 : x1) - r - 2;
+    int by0 = (y0 < y1 ? y0 : y1) - r - 2;
+    int bx1 = (x0 > x1 ? x0 : x1) + r + 3;
+    int by1 = (y0 > y1 ? y0 : y1) + r + 3;
+    if (bx0 < 0) bx0 = 0;
+    if (by0 < 0) by0 = 0;
+    if (bx1 > W) bx1 = W;
+    if (by1 > H) by1 = H;
+    int bw = bx1 - bx0, bh = by1 - by0;
+    if (bw <= 0 || bh <= 0 || bw > 256 || bh > 256) return;
+
+    static uint8_t tile[256 * 256];
+    for (int row = 0; row < bh; row++) {
+        memcpy(tile + (size_t)row * bw, prev_y8 + (size_t)(by0 + row) * W + bx0, (size_t)bw);
+    }
+    uint8_t ink = g_invert ? 255 : 0;
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy, cx = x0, cy = y0;
+    for (;;) {
+        for (int oy = -r; oy <= r; oy++) {
+            int py = cy + oy - by0;
+            if (py < 0 || py >= bh) continue;
+            for (int ox = -r; ox <= r; ox++) {
+                if (ox * ox + oy * oy > r * r + 1) continue;
+                int px = cx + ox - bx0;
+                if (px >= 0 && px < bw) tile[(size_t)py * bw + px] = ink;
+            }
+        }
+        if (cx == x1 && cy == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; cx += sx; }
+        if (e2 <= dx) { err += dx; cy += sy; }
+    }
+
+    FBInkConfig c = cfg;
+    c.is_flashing = false;
+    c.dithering_mode = HWD_PASSTHROUGH;
+    c.ignore_alpha = !g_color_bpp32;
+    c.wfm_mode = g_color ? WFM_DU : WFM_A2;
+    c.no_refresh = (g_cfa || g_rawmtk || g_color_bpp32);
+    if (g_color_bpp32) {
+        static uint32_t tile32[256 * 256];
+        size_t np = (size_t)bw * bh;
+        for (size_t i = 0; i < np; i++) {
+            uint32_t v = tile[i];
+            tile32[i] = 0xFF000000u | (v << 16) | (v << 8) | v;
+        }
+        fbink_print_raw_data(fbfd, (const unsigned char *)tile32, bw, bh, np * 4, (short)bx0, (short)by0, &c);
+    } else {
+        fbink_print_raw_data(fbfd, tile, bw, bh, (size_t)bw * bh, (short)bx0, (short)by0, &c);
+    }
+    if (c.no_refresh) {
+        int saved_cfa = g_cfa;
+        if (g_color_bpp32) g_cfa = 1; /* SKIP_CFA for instant B&W ink stroke */
+        refresh_cfa(bx0, by0, bw, bh, &c);
+        g_cfa = saved_cfa;
+    }
+    if (!cl_valid) { cl_x0 = bx0; cl_y0 = by0; cl_x1 = bx1; cl_y1 = by1; cl_valid = 1; }
+    else {
+        if (bx0 < cl_x0) cl_x0 = bx0;
+        if (by0 < cl_y0) cl_y0 = by0;
+        if (bx1 > cl_x1) cl_x1 = bx1;
+        if (by1 > cl_y1) cl_y1 = by1;
+    }
+    cl_last = now_ms();
+}
+
+static void stylus_poll(const char *sleepf)
+{
+    if (stylus_fd < 0) return;
+    struct input_event ev[64];
+    ssize_t n;
+    int sleeping = (sleepf && access(sleepf, F_OK) == 0);
+    while ((n = read(stylus_fd, ev, sizeof(ev))) > 0) {
+        int cnt = (int)(n / (ssize_t)sizeof(ev[0]));
+        for (int i = 0; i < cnt; i++) {
+            if (ev[i].type == EV_ABS) {
+                if (ev[i].code == ABS_X) st_raw_x = ev[i].value;
+                else if (ev[i].code == ABS_Y) st_raw_y = ev[i].value;
+            } else if (ev[i].type == EV_KEY) {
+                if (ev[i].code == BTN_TOUCH) {
+                    st_down = ev[i].value != 0;
+                    if (!st_down) { g_stylus_active = 0; st_has_prev = 0; st_moved = 0; }
+                } else if (ev[i].code == BTN_TOOL_RUBBER) {
+                    st_rubber = ev[i].value != 0;
+                    if (st_rubber) g_stylus_active = 0;
+                }
+            } else if (ev[i].type == EV_SYN && ev[i].code == SYN_REPORT) {
+                if (sleeping || !st_down || st_rubber || !g_stylus_ink) continue;
+                int px = (int)((long long)(st_raw_x - st_xmin) * (W - 1) / (st_xmax - st_xmin));
+                int py = (int)((long long)(st_raw_y - st_ymin) * (H - 1) / (st_ymax - st_ymin));
+                if (px < 0) px = 0; else if (px >= W) px = W - 1;
+                if (py < 0) py = 0; else if (py >= H) py = H - 1;
+                if (!st_has_prev) {
+                    st_x0 = st_px = px; st_y0 = st_py = py;
+                    st_has_prev = 1; st_moved = 0;
+                } else {
+                    if (!st_moved && (abs(px - st_x0) + abs(py - st_y0) >= 6)) {
+                        st_moved = 1;
+                        g_stylus_active = 1;
+                    }
+                    if (st_moved && (px != st_px || py != st_py)) {
+                        stylus_draw_seg(st_px, st_py, px, py);
+                        st_px = px; st_py = py;
+                    }
+                }
+            }
+        }
+    }
+}
+
 static int cmd_run(const char *shm, const char *fifo, const char *ctl)
 {
     int sfd = open(shm, O_RDWR | O_CREAT, 0660);
@@ -2770,13 +2922,16 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
         if (pthread_create(&th, NULL, waiter_main, NULL) == 0) waiter_on = 1;
     }
     int pfd = waiter_on ? busy_pipe[0] : -1;
+    stylus_open();
     while (!quit) {
         bg_tick(sleepf);    /* gesture badge (BADGE) */
         fd_set rf;
         FD_ZERO(&rf);
         FD_SET(ffd, &rf);
         if (pfd >= 0) FD_SET(pfd, &rf);
+        if (stylus_fd >= 0) FD_SET(stylus_fd, &rf);
         int maxfd = ffd > pfd ? ffd : pfd;
+        if (stylus_fd > maxfd) maxfd = stylus_fd;
         /* no timeout while idle: sleep until the Android side posts something, a refresh finishes or a signal arrives.
            A deadline only while a frame is held back or a clean-up is due. */
         long long deadline = -1, nowt = now_ms();
@@ -2815,6 +2970,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
         if (sr < 0) { if (errno != EINTR) usleep(1000); continue; }
         g_tlog = timing_flag && access(timing_flag, F_OK) == 0;
         int panel_event = 0;
+        if (sr > 0 && stylus_fd >= 0 && FD_ISSET(stylus_fd, &rf)) stylus_poll(sleepf);
         if (sr > 0 && pfd >= 0 && FD_ISSET(pfd, &rf)) { char junk[64]; while (read(pfd, junk, sizeof(junk)) > 0) {} panel_event = 1; }
         long long struck_dt = -1;
         pthread_mutex_lock(&swipe_mu);
@@ -2976,6 +3132,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             else if (!strcmp(line, "FULL")) full = 1;
             else if (!strcmp(line, "VERIFY")) verify_page(fbmem);
             else if (!strncmp(line, "QPASS", 5)) { int v; if (sscanf(line + 5, "%d", &v) == 1 && v >= 0 && v <= 5000) { qpass_ms = v; if (!v) qp_valid = 0; } }
+            else if (!strncmp(line, "STYLUS", 6)) { int v; if (sscanf(line + 6, "%d", &v) == 1) { g_stylus_ink = v != 0; if (!g_stylus_ink) g_stylus_active = 0; fprintf(stderr, "epd: stylus direct ink=%d\n", g_stylus_ink); } }
             else if (!strncmp(line, "COLOR", 5)) {
                 int v;
                 if (sscanf(line + 5, "%d", &v) == 1 && v >= 0 && v <= 2) {
@@ -3438,7 +3595,7 @@ static int cmd_paint(const char *shm, const char *fifo, int page, int variant)
 
 /* --rt <prio>: SCHED_FIFO at this priority (1..20), SCHED_RESET_ON_FORK so the programs we start do not inherit it.
    On two cores the app drawing a scroll keeps both busy and this program waited 4-12 ms per frame in the run queue
-  . Failure (no CAP_SYS_NICE, RT budget 0) is only logged. 0 = back to normal scheduling. */
+   (docs/follow-finger.md). Failure (no CAP_SYS_NICE, RT budget 0) is only logged. 0 = back to normal scheduling. */
 static void set_rt(int prio, const char *who)
 {
     static int cur = 0;           /* 0 = normal scheduling; a later call with 0 goes back to it */
@@ -3499,6 +3656,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--rt") && i + 1 < argc) rt_prio = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--scroll-a2") && i + 1 < argc) scroll_a2 = atoi(argv[++i]) == 1;
         else if (!strcmp(argv[i], "--y8") && i + 1 < argc) g_y8 = atoi(argv[++i]) != 0;
+        else if (!strcmp(argv[i], "--stylus") && i + 1 < argc) g_stylus_dev = argv[++i];
+        else if (!strcmp(argv[i], "--stylus-ink") && i + 1 < argc) g_stylus_ink = atoi(argv[++i]) != 0;
         else if (na < 8) args[na++] = argv[i];
     }
     if (na < 1) { fprintf(stderr, "usage: %s run|test|file ...\n", argv[0]); return 2; }

@@ -97,7 +97,6 @@ final class Blocks {
                 case MotionEvent.ACTION_DOWN:
                     armed = true;
                     Perf.touch(e);
-                    if (anim(view.getContext()) == 2) invert(view, true);
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (e.getX() < -slop || e.getY() < -slop || e.getX() > view.getWidth() + slop || e.getY() > view.getHeight() + slop) { armed = false; invert(view, false); }

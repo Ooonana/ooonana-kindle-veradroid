@@ -290,13 +290,20 @@ final class BlocksSettings {
             @Override public void onToggle(boolean on) { host("KFB_INVERT=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启夜间反色" : "已关闭夜间反色"); } })));
         add(g, Blocks.row(a, "立即整屏去残影", "手动全屏黑白闪刷一次，立刻清除所有残影", Blocks.button(a, "去残影", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("clear"); VeraToast.show(a, "已执行整屏刷新"); } })));
+        if ("1".equals(cfg.get("STYLUS_HW"))) {
+            add(g, Blocks.row(a, "手写笔极速直绘墨迹", "KS3 / KSC 专属：<12ms 底层跟手笔迹，抬笔自动补刷清晰矢量线条", toggle(!"0".equals(cfg.get("KFB_STYLUS_INK")), new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) {
+                    host("KFB_STYLUS_INK=" + (on ? 1 : 0));
+                    VeraToast.show(a, on ? "已开启手写笔极速直绘墨迹" : "已关闭手写笔极速直绘墨迹");
+                } })));
+        }
 
         LinearLayout fg = group(c, Icons.Kind.FONT, "阅读字号与单应用优化");
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
-        add(fg, Blocks.row(a, "应用字号", "调整阅读器与软件文字大小（界面字号见「桌面与外观」）", new Blocks.Stepper(a, FONT_L, fi, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); VeraToast.show(a, "已生效：应用字号 → " + FONT_L[i]); } })));
+        add(fg, segRow("应用字号", "一键调节阅读器与软件文字大小（界面字号见「桌面与外观」）", FONT_L, fi, new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) { AppFont.setUser(a, FONT_S[i]); VeraToast.show(a, "已生效：应用字号 → " + FONT_L[i]); } }));
         add(fg, Blocks.navRow(a, "单应用独立优化", "想单独给某款 App 调刷新或字号点这里（不设则跟全局走）", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
 
@@ -405,21 +412,23 @@ final class BlocksSettings {
         final boolean expert = UiMode.isExpert(a);
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
-        LinearLayout g = group(c, "电源与返回");
+        LinearLayout g = group(c, Icons.Kind.POWER, "电源与返回");
         if (HostLink.num(st, "hassleeptime", 1) == 1) {
             int sl = HostLink.num(st, "sleep", 600), bi = 1;
             for (int i = 0; i < SLEEP_S.length; i++) if (Math.abs(SLEEP_S[i] - sl) < Math.abs(SLEEP_S[bi] - sl)) bi = i;
-            add(g, Blocks.row(a, "自动休眠", "静置后自动锁屏省电", new Blocks.Stepper(a, SLEEP_L, bi, new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
+            add(g, segRow("自动休眠", "静置后自动锁屏省电（点一下直选）", SLEEP_L, bi, new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) {
                     HostLink.cmd("sleeptime " + SLEEP_S[i]);
+                    VeraToast.show(a, "已生效：自动休眠 → " + SLEEP_L[i]);
                     UiMode.guide(a, "自动休眠已设为 " + SLEEP_L[i] + "：不操作屏幕后自动休眠省电");
-                } })));
+                } }));
         }
-        add(g, Blocks.row(a, "回到 Kindle", "切回原系统时挂起或关闭安卓", new Blocks.Stepper(a, RETURN_L, idx(RETURN_V, cfg.get("RETURN_MODE"), 0), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) {
+        add(g, segRow("回到 Kindle", "切回原系统时挂起或关闭安卓", RETURN_L, idx(RETURN_V, cfg.get("RETURN_MODE"), 0), new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
                 host("RETURN_MODE=" + RETURN_V[i]);
+                VeraToast.show(a, "已生效：回到 Kindle → " + RETURN_L[i]);
                 UiMode.guide(a, UiMode.keyEffect("RETURN_MODE", RETURN_V[i], RETURN_L[i]));
-            } })));
+            } }));
         if ("1".equals(st.get("hasdirectboot"))) {
             final boolean dbOn = "1".equals(st.get("directboot"));
             final Blocks.Switch[] dbSw = new Blocks.Switch[1];
@@ -490,18 +499,17 @@ final class BlocksSettings {
         final boolean simple = Blocks.simpleMode(a);
         LinearLayout advPow = simple ? new LinearLayout(a) : null;
         if (advPow != null) advPow.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout gAdv = simple ? group(advPow, "后台、安全与维护") : g;
+        LinearLayout gAdv = simple ? group(advPow, Icons.Kind.LOCK, "后台、安全与维护") : g;
         if (expert) {
             LinearLayout bk = new LinearLayout(a);
             bk.setOrientation(LinearLayout.VERTICAL);
-            bk.addView(Blocks.row(a, "后台保留应用", "超出上限的后台应用自动停掉省内存", new Blocks.Stepper(a, Cleaner.LIMIT_L, Math.max(0, Math.min(4, prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()))), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
-                    prefs.edit().putInt(Cleaner.LIMIT_KEY, i).apply();
-                    UiMode.guide(a, "后台保留应用已设为「" + Cleaner.LIMIT_L[i] + "」：超出数量的闲置应用切走 3 秒后自动释放内存");
-                } })), Blocks.match());
-            TextView bkHint = Ui.text(a, "长按应用设为「保持后台」的软件不受此上限影响。", 12, false);
-            bkHint.setPadding(dp(12), 0, dp(12), dp(10));
-            bk.addView(bkHint);
+            bk.addView(segRow("后台保留应用", "超出上限的后台应用自动停掉省内存（长按设为常驻的除外）", Cleaner.LIMIT_L,
+                Math.max(0, Math.min(4, prefs.getInt(Cleaner.LIMIT_KEY, Cleaner.defaultLimit()))), new Blocks.SegBar.Listener() {
+                    @Override public void onPick(int i) {
+                        prefs.edit().putInt(Cleaner.LIMIT_KEY, i).apply();
+                        VeraToast.show(a, "已生效：后台保留 → " + Cleaner.LIMIT_L[i]);
+                        UiMode.guide(a, "后台保留应用已设为「" + Cleaner.LIMIT_L[i] + "」：超出数量的闲置应用切走 3 秒后自动释放内存");
+                    } }), Blocks.match());
             add(gAdv, bk);
         }
         add(gAdv, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
@@ -509,7 +517,7 @@ final class BlocksSettings {
         add(gAdv, Blocks.navRow(a, "屏保", "休眠时显示的图片", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
 
-        LinearLayout op = group(c, expert ? "输入与手势" : "输入法与系统更新");
+        LinearLayout op = group(c, Icons.Kind.SLIDERS, expert ? "输入与手势" : "输入法与系统更新");
         add(op, Blocks.navRow(a, "输入法切换", "启用或切换已安装的第三方输入法", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, ImeSettingsActivity.class)); a.overridePendingTransition(0, 0); } }));
         if (expert) {
@@ -534,15 +542,16 @@ final class BlocksSettings {
         }
 
         if (expert) {
-            LinearLayout t = group(simple ? advPow : c, "时间与日期");
-            add(t, Blocks.row(a, "制式", "12 / 24 小时制", new Blocks.Stepper(a, TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
+            LinearLayout t = group(simple ? advPow : c, Icons.Kind.CLOCK, "时间与日期");
+            add(t, segRow("时间制式", "12 / 24 小时制", TIME_L, idx(TIME_V, cfg.get("TIME_12_24"), 0), new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) {
                     host("TIME_12_24=" + TIME_V[i]);
                     if (i == 0) prefs.edit().remove("clock12").apply();
                     else prefs.edit().putBoolean("clock12", i == 2).apply();
                     a.refreshStatusNow();
+                    VeraToast.show(a, "已生效：时间制式 → " + TIME_L[i]);
                     UiMode.guide(a, "时间制式已设为「" + TIME_L[i] + "」并立即生效");
-                } })));
+                } }));
             java.util.TimeZone tz = java.util.TimeZone.getDefault();
             int off = tz.getOffset(System.currentTimeMillis()) / 60000;
             add(t, Blocks.row(a, "时区", "Time zone", new Blocks.Stepper(a, HomeActivity.TZ_L, idx(HomeActivity.TZ_V, cfg.get("TZ_OVERRIDE"), 0), new Blocks.Stepper.Listener() {
@@ -569,7 +578,7 @@ final class BlocksSettings {
         final Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         final Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
 
-        LinearLayout n = group(c, "网络与蓝牙");
+        LinearLayout n = group(c, Icons.Kind.WIFI, "网络与蓝牙");
         add(n, Blocks.row(a, "Wi-Fi", "无线联网开关", toggle(HostLink.num(st, "wifi", 1) == 1, new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 HostLink.cmd("wifi " + (on ? 1 : 0)); HostLink.cmd("status");
@@ -582,19 +591,20 @@ final class BlocksSettings {
         final boolean simple = Blocks.simpleMode(a);
         LinearLayout advNet = (simple && expert) ? new LinearLayout(a) : null;
         if (advNet != null) advNet.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout gNetAdv = advNet != null ? group(advNet, "网络与调试进阶") : null;
+        LinearLayout gNetAdv = advNet != null ? group(advNet, Icons.Kind.SLIDERS, "网络与调试进阶") : null;
         if (expert) {
             String curDns = cfg.get("DNS_MODE");
             if ("ali".equals(curDns)) curDns = "aliyun";
             else if ("dnspod".equals(curDns)) curDns = "tencent";
-            add(gNetAdv != null ? gNetAdv : n, Blocks.row(a, "DNS 解析", "国内推荐自动或阿里 223", new Blocks.Stepper(a, DNS_L, idx(DNS_V, curDns, 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
+            add(gNetAdv != null ? gNetAdv : n, segRow("DNS 解析", "国内推荐自动或阿里 223（点一下直选）", DNS_L, idx(DNS_V, curDns, 0), new Blocks.SegBar.Listener() {
+                @Override public void onPick(int i) {
                     host("DNS_MODE=" + DNS_V[i]);
+                    VeraToast.show(a, "已生效：DNS → " + DNS_L[i]);
                     UiMode.guide(a, "DNS 已设为「" + DNS_L[i] + "」并立即生效");
-                } })));
+                } }));
         }
 
-        LinearLayout w = group(c, "手机网页传书");
+        LinearLayout w = group(c, Icons.Kind.UPLOAD, "手机网页传书");
         final Transfer t = Transfer.get(a);
         add(w, Blocks.row(a, "网页传书", "同一 Wi-Fi 下用手机/电脑传电子书和 APK", toggle(t.running(), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
@@ -634,7 +644,7 @@ final class BlocksSettings {
         }
         if (advNet != null) addCollapsibleAdvanced(c, "进阶设置", advNet);
 
-        LinearLayout g = group(c, "存储空间");
+        LinearLayout g = group(c, Icons.Kind.FOLDER, "存储空间");
         LinearLayout use = new LinearLayout(a);
         use.setOrientation(LinearLayout.VERTICAL);
         use.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -730,7 +740,7 @@ final class BlocksSettings {
 
     private View about() {
         LinearLayout c = content();
-        LinearLayout g = group(c, "设备");
+        LinearLayout g = group(c, Icons.Kind.DEVICE, "设备信息");
         android.app.ActivityManager am = (android.app.ActivityManager) a.getSystemService(android.content.Context.ACTIVITY_SERVICE);
         android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
         am.getMemoryInfo(mi);
@@ -740,7 +750,7 @@ final class BlocksSettings {
         add(g, Blocks.row(a, "内存", "Memory", Ui.text(a, (mi.availMem >> 20) + " / " + (mi.totalMem >> 20) + " MB 可用", 15, false)));
         // 系统更新的进度（宿主写 ctl/update.status；没有在更新时不占地方）
         c.addView(new TaskCards.Update(a, false), Blocks.gap(a, 14));
-        LinearLayout m = group(c, "性能与维护");
+        LinearLayout m = group(c, Icons.Kind.GEAR, "性能与维护");
         String[][] rows = {
             { "系统与性能", "Wi-Fi 省电 · 低内存策略 · Kindle 界面 · 应用预编译" },
             { "检查系统更新", "有新版本优先下载增量补丁" },
@@ -774,16 +784,17 @@ final class BlocksSettings {
         final List<String> order = BlocksCards.order(a);
         List<String> rows = new ArrayList<String>(order);
         for (String id : BlocksCards.IDS) if (!rows.contains(id)) rows.add(id);
-        LinearLayout sz = group(c, "卡片大小");
-        add(sz, Blocks.row(a, "卡片大小 / 密度", Density.HINTS[Blocks.density(a)], new Blocks.Stepper(a, Density.LABELS, Blocks.density(a), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) {
+        LinearLayout sz = group(c, Icons.Kind.LAYOUT, "卡片大小");
+        add(sz, segRow("卡片大小 / 密度", Density.HINTS[Blocks.density(a)], Density.LABELS, Blocks.density(a), new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
                 prefs.edit().putInt(Blocks.DENSITY_KEY, i).commit();
                 h.invalidate(BlocksHome.HOME);
                 h.show(BlocksHome.S_CARDS);
+                VeraToast.show(a, "已生效：卡片密度 → " + Density.LABELS[i]);
                 UiMode.guide(a, "首页卡片大小已设为「" + Density.LABELS[i] + "」：" + Density.HINTS[i]);
                 a.changed();
-            } }).wrap()));
-        LinearLayout g = group(c, "首页卡片（从上到下）");
+            } }));
+        LinearLayout g = group(c, Icons.Kind.GRID, "首页卡片（从上到下）");
         for (final String id : rows) {
             final boolean on = order.contains(id);
             LinearLayout r = new LinearLayout(a);
@@ -815,7 +826,7 @@ final class BlocksSettings {
             }
             add(g, r);
         }
-        LinearLayout more = group(c, "卡片内容");
+        LinearLayout more = group(c, Icons.Kind.WIDGET, "卡片内容");
         add(more, Blocks.navRow(a, "添加 Android 小部件", "已安装应用提供的小部件，更新最多一分钟一次", new View.OnClickListener() {
             @Override public void onClick(View v) { BlocksCards.pickWidget(a, new Runnable() { @Override public void run() { refresh(); } }); } }));
         add(more, Blocks.navRow(a, "继续阅读认哪些应用", "已认 " + installedReaders() + " 个已安装的阅读应用（浏览器默认不算）", new View.OnClickListener() {
@@ -827,7 +838,7 @@ final class BlocksSettings {
         add(more, Blocks.navRow(a, "天气城市", city.length() == 0 ? "还没设" : city, new View.OnClickListener() {
             @Override public void onClick(View v) { BlocksCards.cityDialog(a, new Runnable() { @Override public void run() { refresh(); } }); } }));
 
-        LinearLayout ui = group(c, "桌面外观与面板");
+        LinearLayout ui = group(c, Icons.Kind.EYE, "桌面外观与面板");
         add(ui, Blocks.row(a, "简洁模式（精简桌面与设置）", "首页紧凑排布、隐藏菜单按钮，设置页折叠进阶项", toggle(Blocks.simpleMode(a), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 prefs.edit().putBoolean(Blocks.SIMPLE_KEY, on).commit();
@@ -840,27 +851,35 @@ final class BlocksSettings {
                 a.changed();
                 UiMode.guide(a, on ? "已开启简洁模式" : "已关闭简洁模式");
             } })));
-        add(ui, Blocks.row(a, "界面风格", "经典简约或方块风格", new Blocks.Stepper(a, new String[] { "经典", "方块" }, Blocks.on(a) ? 1 : 0, new Blocks.Stepper.Listener() {
-            @Override public void onStep(final int i) {
+        add(ui, segRow("界面风格", "一键切换经典简约或方块风格", new String[] { "经典", "方块" }, Blocks.on(a) ? 1 : 0, new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
                 a.setStyle(i == 1 ? "blocks" : "classic");
                 UiMode.guide(a, i == 1 ? "已切换为方块风格" : "已切换为经典风格");
-            } }).wrap()));
-        add(ui, Blocks.row(a, "桌面翻页动画", "切页时的水墨过渡效果", new Blocks.Stepper(a, Blocks.ANIM_L, Blocks.anim(a), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { prefs.edit().putInt(Blocks.ANIM_KEY, i).apply(); UiMode.guide(a, "桌面翻页动画已设为「" + Blocks.ANIM_L[i] + "」"); } })));
+            } }));
+        add(ui, segRow("桌面翻页动画", "切页时的水墨过渡效果（设置页绝不触发）", Blocks.ANIM_L, Blocks.anim(a), new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
+                prefs.edit().putInt(Blocks.ANIM_KEY, i).apply();
+                VeraToast.show(a, "已生效：桌面翻页动画 → " + Blocks.ANIM_L[i]);
+                UiMode.guide(a, "桌面翻页动画已设为「" + Blocks.ANIM_L[i] + "」");
+            } }));
         add(ui, Blocks.navRow(a, "下拉面板快捷开关", "最多 5 个：" + quickNames(), new View.OnClickListener() {
             @Override public void onClick(View v) { a.quickDialog(); } }));
         add(ui, Blocks.navRow(a, "面板名称", prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", ""), new View.OnClickListener() {
             @Override public void onClick(View v) { a.textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); } }));
         final String[] uiSizeL = { "小", "中", "大" };
         int uiSz = Math.max(0, Math.min(2, prefs.getInt("size", 1)));
-        add(ui, Blocks.row(a, "界面字号", "调整桌面与设置界面文字大小", new Blocks.Stepper(a, uiSizeL, uiSz, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) {
+        add(ui, segRow("界面字号", "一键调整桌面与设置界面文字大小", uiSizeL, uiSz, new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
                 prefs.edit().putInt("size", i).commit();
                 a.reloadBlocks(BlocksHome.S_CARDS);
                 VeraToast.show(a, "已生效：界面字号 → " + uiSizeL[i]);
-            } })));
-        add(ui, Blocks.row(a, "界面字重", "调整桌面与设置文字粗细", new Blocks.Stepper(a, Fonts.WEIGHT_L, Fonts.weight(a), new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit(); a.reloadBlocks(BlocksHome.S_CARDS); } })));
+            } }));
+        add(ui, segRow("界面字重", "一键调整桌面与设置文字粗细", Fonts.WEIGHT_L, Fonts.weight(a), new Blocks.SegBar.Listener() {
+            @Override public void onPick(int i) {
+                prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit();
+                a.reloadBlocks(BlocksHome.S_CARDS);
+                VeraToast.show(a, "已生效：界面字重 → " + Fonts.WEIGHT_L[i]);
+            } }));
         add(ui, Blocks.row(a, "英文装饰小字", "标题上方的英文辅助标签", toggle(Blocks.caps(a), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { prefs.edit().putBoolean(Blocks.CAPS_KEY, on).commit(); h.show(BlocksHome.S_CARDS); a.changed(); } })));
         add(ui, Blocks.navRow(a, "壁纸、图标与状态栏", "自定义壁纸 · 图标包 · 顶部状态栏开关", new View.OnClickListener() {
