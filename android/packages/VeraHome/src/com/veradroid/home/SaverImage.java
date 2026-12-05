@@ -123,10 +123,15 @@ final class SaverImage {
 
     static File cacheFile(String key) { return SaverFormat.cacheFile(CACHE, key); }
 
+    private static String stampFor(File src, boolean color) {
+        String s = SaverFormat.stamp(src.length(), src.lastModified());
+        return color ? s + " c" : s;
+    }
+
     static boolean cacheValid(String key, File src) {
         File c = cacheFile(key), s = new File(c.getPath() + ".src");
         if (!c.isFile() || c.length() == 0 || !s.isFile()) return false;
-        return SaverFormat.stamp(src.length(), src.lastModified()).equals(readLine(s));
+        return stampFor(src, HostLink.hasColor()).equals(readLine(s));
     }
 
     private static String readLine(File f) {
@@ -143,6 +148,7 @@ final class SaverImage {
         if (cacheValid(key, src)) return null;
         String cw = ensureCache();
         if (cw != null) return cw;
+        boolean color = HostLink.hasColor();
         String kind = SaverFormat.sniff(src);
         Bitmap b = null;
         try {
@@ -165,28 +171,44 @@ final class SaverImage {
             }
             int w = b.getWidth(), h = b.getHeight();
             boolean keepAlpha = "png".equals(kind) && b.hasAlpha();   // 透明 PNG 照旧叠在当前页上；别的格式铺白底
-            byte[] g = new byte[w * h], a = keepAlpha ? new byte[w * h] : null;
-            int[] row = new int[w];
-            boolean anyClear = false;
-            for (int y = 0; y < h; y++) {
-                b.getPixels(row, 0, w, 0, y, w, 1);
-                for (int x = 0; x < w; x++) {
-                    int p = row[x], al = p >>> 24, v = SaverFormat.gray(p);
-                    if (keepAlpha) { a[y * w + x] = (byte) al; if (al < 255) anyClear = true; }
-                    else if (al < 255) v = (v * al + 255 * (255 - al) + 127) / 255;
-                    g[y * w + x] = (byte) v;
-                }
-            }
-            b.recycle(); b = null;
-            if (keepAlpha && !anyClear) a = null;
             File out = cacheFile(key);
             String uniq = "." + android.os.Process.myPid() + "." + System.nanoTime() % 1000000 + ".tmp";   // 固定名字的旧 .tmp 属于别的 uid 时写不了
             File tmp = new File(out.getPath() + uniq);
-            OutputStream os = new BufferedOutputStream(new FileOutputStream(tmp), 65536);
-            try { SaverFormat.writePng(os, w, h, g, a); } finally { os.close(); }
+            if (color) {
+                if (!keepAlpha && b.hasAlpha()) {
+                    Bitmap flat = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    android.graphics.Canvas cv = new android.graphics.Canvas(flat);
+                    cv.drawColor(android.graphics.Color.WHITE);
+                    cv.drawBitmap(b, 0, 0, null);
+                    b.recycle();
+                    b = flat;
+                }
+                OutputStream os = new BufferedOutputStream(new FileOutputStream(tmp), 65536);
+                try {
+                    if (!b.compress(Bitmap.CompressFormat.PNG, 100, os)) throw new java.io.IOException("compress");
+                } finally { os.close(); }
+                b.recycle(); b = null;
+            } else {
+                byte[] g = new byte[w * h], a = keepAlpha ? new byte[w * h] : null;
+                int[] row = new int[w];
+                boolean anyClear = false;
+                for (int y = 0; y < h; y++) {
+                    b.getPixels(row, 0, w, 0, y, w, 1);
+                    for (int x = 0; x < w; x++) {
+                        int p = row[x], al = p >>> 24, v = SaverFormat.gray(p);
+                        if (keepAlpha) { a[y * w + x] = (byte) al; if (al < 255) anyClear = true; }
+                        else if (al < 255) v = (v * al + 255 * (255 - al) + 127) / 255;
+                        g[y * w + x] = (byte) v;
+                    }
+                }
+                b.recycle(); b = null;
+                if (keepAlpha && !anyClear) a = null;
+                OutputStream os = new BufferedOutputStream(new FileOutputStream(tmp), 65536);
+                try { SaverFormat.writePng(os, w, h, g, a); } finally { os.close(); }
+            }
             File stamp = new File(out.getPath() + ".src"), stmp = new File(stamp.getPath() + uniq);
             FileWriter fw = new FileWriter(stmp);
-            try { fw.write(SaverFormat.stamp(src.length(), src.lastModified()) + "\n"); } finally { fw.close(); }
+            try { fw.write(stampFor(src, color) + "\n"); } finally { fw.close(); }
             stamp.delete();                                  // 先让旧的 .src 失效，宿主不会拿新原图配旧转换图
             if (!tmp.renameTo(out)) throw new java.io.IOException("rename");
             out.setReadable(true, false); out.setWritable(true, false);

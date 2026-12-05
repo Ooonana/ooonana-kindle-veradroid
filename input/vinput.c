@@ -1018,6 +1018,14 @@ static int pending_moved(void)
     return abs(s->x - s->sx) > thr || abs(s->y - s->sy) > thr;
 }
 
+static int edge_hold_for(enum mode m, int dy)
+{
+    if (m != EDGE_T) return EDGE_HOLD_MS;
+    int top_hold = EDGE_HOLD_MS < 250 ? 250 : EDGE_HOLD_MS;
+    if (dy > 12) return top_hold > 500 ? top_hold : 500;
+    return top_hold;
+}
+
 static void handle_frame(struct input_event *fr, int n)
 {
     touch_ts_bump();
@@ -1190,10 +1198,14 @@ static void handle_frame(struct input_event *fr, int n)
             corner_fired = 1;               /* fire as soon as the swipe is long enough; the held press never reaches Android */
             nheld = 0;
             if (md == EDGE_B) eb_swipe(0);  /* thirds with a hold action: armed (EDGE_ARM) until lift / hold */
-            else action("panel", NULL);
+            else { action("panel", NULL); md = SWALLOW; }
         } else if (!corner_fired) {
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
-            if (now_ms() - t_down >= EDGE_HOLD_MS || nheld >= MAXEV - 8) {
+            if (md == EDGE_T && ((abs(dx) > 12 && abs(dx) > abs(dy)) || dy < -12)) {
+                /* horizontal or upward drag in top toolbar: bail out immediately to Android */
+                flush_held();
+                md = PASS;
+            } else if (now_ms() - t_down >= edge_hold_for(md, dy) || nheld >= MAXEV - 8) {
                 flush_held();              /* not a gesture (yet): Android gets the press, the rest of the touch is forwarded */
                 edge_kind = md;
                 md = EDGE_FWD;
@@ -1853,7 +1865,12 @@ int main(int argc, char **argv)
         int pto = -1;
         long long dl = -1;
         if (md == PENDING) dl = t_down + WINDOW_MS;
-        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) dl = t_down + EDGE_HOLD_MS;
+        else if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) {
+            int as = active_slot();
+            int sy = sl[as].sy >= 0 ? sl[as].sy : sl[as].y;
+            int dy = sl[as].y - sy;
+            dl = t_down + edge_hold_for(md, dy);
+        }
         else if (md == EDGE_ARM) dl = now_t + 10;
         else if (md == TWO && !two_done && G_TWO_LONG) dl = two_t0 + 2000;
         else if ((md == PASS || md == EDGE_FWD) && !corner_fired && CORNER_MS > 0 && count_active() == 1) dl = t_down + CORNER_MS;
@@ -1888,10 +1905,15 @@ int main(int argc, char **argv)
                     two_begin();
                 } else { flush_held(); md = PASS; }
             }
-            if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1 && now_ms() - t_down >= EDGE_HOLD_MS) {
-                flush_held();                    /* held still in the edge strip (long press there): let Android have it now */
-                edge_kind = md;
-                md = EDGE_FWD;
+            if ((md == EDGE_B || md == EDGE_T) && !corner_fired && count_active() == 1) {
+                int as = active_slot();
+                int sy = sl[as].sy >= 0 ? sl[as].sy : sl[as].y;
+                int dy = sl[as].y - sy;
+                if (now_ms() - t_down >= edge_hold_for(md, dy)) {
+                    flush_held();                /* held still in the edge strip (long press there): let Android have it now */
+                    edge_kind = md;
+                    md = EDGE_FWD;
+                }
             }
             if (md == EDGE_ARM) eb_armed(count_active(), 0);   /* swipe up and hold: a still finger sends nothing */
             if (md == TWO && !two_done && G_TWO_LONG && now_ms() - two_t0 >= 2000) {

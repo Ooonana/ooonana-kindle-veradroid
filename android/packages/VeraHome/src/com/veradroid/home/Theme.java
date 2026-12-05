@@ -103,12 +103,12 @@ final class Theme {
         return m < FIT_FILL || m > FIT_CENTER ? FIT_FILL : m;
     }
 
-    private static String keyFor(File f, int w, int h, int fit, int dim) {
-        return f.getName() + "|" + f.lastModified() + "|" + f.length() + "|" + w + "x" + h + "|" + fit + "|" + dim;
+    private static String keyFor(File f, int w, int h, int fit, int dim, boolean color) {
+        return f.getName() + "|" + f.lastModified() + "|" + f.length() + "|" + w + "x" + h + "|" + fit + "|" + dim + (color ? "|c" : "");
     }
 
     private static File cacheDir() { return Store.cache("wall"); }
-    private static File cacheFile(String key) { return new File(cacheDir(), Integer.toHexString(key.hashCode()) + ".a8"); }
+    private static File cacheFile(String key, boolean color) { return new File(cacheDir(), Integer.toHexString(key.hashCode()) + (color ? ".c565" : ".a8")); }
 
     /**
      * 主页背景，或 null（没有壁纸）。内存里有就直接用；没有就读处理好的缓存（几十毫秒）；都没有才解码原图（只在
@@ -133,17 +133,18 @@ final class Theme {
         File f = wallFile();
         if (f == null || w <= 0 || h <= 0) return null;
         Bitmap b = wall; String k = wallKey;
-        if (b == null || b.isRecycled() || !keyFor(f, w, h, fitOf(c), dimOf(c)).equals(k)) return null;
+        if (b == null || b.isRecycled() || !keyFor(f, w, h, fitOf(c), dimOf(c), HostLink.hasColor()).equals(k)) return null;
         return new WallDrawable(b);
     }
 
     private static synchronized Bitmap wallBitmap(Context c, int w, int h) {
         File f = wallFile();
         if (f == null || w <= 0 || h <= 0) { dropWall(); return null; }
-        String key = keyFor(f, w, h, fitOf(c), dimOf(c));
+        boolean color = HostLink.hasColor();
+        String key = keyFor(f, w, h, fitOf(c), dimOf(c), color);
         if (wall != null && key.equals(wallKey)) return wall;
-        Bitmap b = readCache(key, w, h);
-        if (b == null) b = build(f, w, h, fitOf(c), dimOf(c), key);
+        Bitmap b = readCache(key, w, h, color);
+        if (b == null) b = build(f, w, h, fitOf(c), dimOf(c), key, color);
         if (b == null) return null;
         dropWall();
         wall = b; wallKey = key;
@@ -174,11 +175,11 @@ final class Theme {
         }, "wall-prepare").start();
     }
 
-    private static Bitmap readCache(String key, int w, int h) {
-        File f = cacheFile(key);
+    private static Bitmap readCache(String key, int w, int h, boolean color) {
+        File f = cacheFile(key, color);
         if (!f.isFile()) return null;
         try {
-            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
+            Bitmap b = Bitmap.createBitmap(w, h, color ? Bitmap.Config.RGB_565 : Bitmap.Config.ALPHA_8);
             if (f.length() != b.getByteCount()) { b.recycle(); return null; }
             byte[] buf = new byte[b.getByteCount()];
             FileInputStream in = new FileInputStream(f);
@@ -191,9 +192,9 @@ final class Theme {
         } catch (Throwable t) { return null; }
     }
 
-    /** 解码原图（不超过需要的大小）→ 按铺法画到屏幕大小 → 灰度、压淡 → 8 位墨量图，并存一份缓存。 */
-    private static Bitmap build(File f, int w, int h, int fit, int dim, String key) {
-        return buildInk(f, w, h, fit, 255 - VEIL_ALPHA[dim], cacheFile(key), true, false);
+    /** 解码原图（不超过需要的大小）→ 按铺法画到屏幕大小 → 彩屏保留 RGB_565 / 黑白转 8 位墨量图，并存一份缓存。 */
+    private static Bitmap build(File f, int w, int h, int fit, int dim, String key, boolean color) {
+        return buildInk(f, w, h, fit, 255 - VEIL_ALPHA[dim], cacheFile(key, color), true, false, color);
     }
 
     /**
@@ -202,7 +203,7 @@ final class Theme {
      */
     static Bitmap inkImage(File f, int w, int h, int keep, File cache) {
         Bitmap b = readInk(cache, w, h);
-        return b != null ? b : buildInk(f, w, h, FIT_FILL, keep, cache, false, true);
+        return b != null ? b : buildInk(f, w, h, FIT_FILL, keep, cache, false, true, false);
     }
 
     /** Bayer 4×4 有序抖动的门限（0..15）。 */
@@ -224,7 +225,7 @@ final class Theme {
         } catch (Throwable t) { return null; }
     }
 
-    private static Bitmap buildInk(File f, int w, int h, int fit, int keep, File cache, boolean wallCache, boolean dots) {
+    private static Bitmap buildInk(File f, int w, int h, int fit, int keep, File cache, boolean wallCache, boolean dots, boolean color) {
         Bitmap src = null, rgb = null;
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -267,6 +268,17 @@ final class Theme {
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
             cv.drawBitmap(src, null, new RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), p);
             src.recycle(); src = null;
+            if (color && !dots) {
+                int veil = 255 - keep;
+                if (veil > 0) cv.drawColor(Color.argb(veil, 255, 255, 255));
+                byte[] out = new byte[rgb.getByteCount()];
+                rgb.copyPixelsToBuffer(ByteBuffer.wrap(out));
+                if (wallCache) writeCache(cache, out);
+                else if (cache != null) writeFile(cache, out);
+                Bitmap ret = rgb;
+                rgb = null;
+                return ret;
+            }
             // 灰度 + 白色罩子 → 墨量：ink = (255 - 亮度) * (255 - 罩子) / 255
             Bitmap a8 = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8);
             int stride = a8.getRowBytes();
@@ -319,7 +331,10 @@ final class Theme {
     static final class WallDrawable extends Drawable {
         private final Bitmap ink;
         private final Paint paint = new Paint();
-        WallDrawable(Bitmap b) { ink = b; paint.setColor(Color.BLACK); }
+        WallDrawable(Bitmap b) {
+            ink = b;
+            if (b.getConfig() == Bitmap.Config.ALPHA_8) paint.setColor(Color.BLACK);
+        }
         @Override public void draw(Canvas c) {
             // 底下的白纸是窗口背景（HomeActivity 的窗口背景是白色），这里不再先涂一遍白：一屏只画一遍
             Rect r = getBounds();

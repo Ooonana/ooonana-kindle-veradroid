@@ -508,6 +508,10 @@ final class HostLink {
         try { return Integer.parseInt(m.get(key)); } catch (Exception e) { return def; }
     }
 
+    static boolean hasColor() {
+        return num(kv(CTL + "status"), "hascolor", 0) == 1;
+    }
+
     /**
      * One-shot hint to the display bridge (/dev/kfb/epd.fifo, see display/epd.c HINT): for the next ms, changes of at least pct %
      * of the screen go out as REAGL instead of DU. Used when the pull-down panel opens / closes: drawn with DU, the page under it

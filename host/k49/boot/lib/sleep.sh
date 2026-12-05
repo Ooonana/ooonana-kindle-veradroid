@@ -245,7 +245,13 @@ sleep_apply_body() {
             t "screensaver off: display bridge was gone, restarting it"
             display_start 3>&-
         fi
-        epd_send FULL
+        if ! epd_send FULL; then
+            sleep_plog "wake active: epd_send FULL failed, retrying after 500ms"
+            usleep 500000 2>/dev/null || sleep 1
+            epd_send FULL || sleep_plog "wake active: epd_send FULL retry failed"
+        fi
+        # 兜底盖掉 Kindle 原生 blanket 晚到的「正在唤醒」遮罩（Colorsoft 长休眠后偶发）
+        ( usleep 800000 2>/dev/null || sleep 1; [ ! -f "$X/ctl/sleep" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" = active ] && epd_send FULL ) </dev/null >/dev/null 2>&1 3>&- &
         t "screensaver off, android thawed"
         sleep_plog "wake active (thawed, display restored)"
         # 休眠期间充电/耗电后 Android（healthd）刚解冻，不等 watchdog（最长 120s 轮询）：立即触发电池 uevent 并更新 ctl/status
@@ -314,7 +320,7 @@ sleep_reconcile() {
 # 开机以来的秒数 -> $sw_n（读 /proc/uptime，不 fork）
 sw_now() { sw_n=; read -r sw_n _ < /proc/uptime 2>/dev/null; sw_n=${sw_n%%.*}; case "$sw_n" in ''|*[!0-9]*) sw_n=$(date +%s) ;; esac; }
 sleep_poll_saver() {
-    sp_i=0; sp_stuck_t0=; sp_to_n=0
+    sp_i=0; sp_stuck_t0=; sp_to_n=0; sp_unk_n=0
     while kill -0 "$me" 2>/dev/null && [ -f $W/sleep.pid ]; do
         sp_c=; read -r sp_c < $W/sleep.cur 2>/dev/null
         [ "$sp_c" = saver ] || [ -f $W/saver_frozen ] || return 0
@@ -323,17 +329,41 @@ sleep_poll_saver() {
         sp_raw=$(sleep_raw_state)
         case "$sp_raw" in
         active|charging)
-            sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
+            sp_stuck_t0=; sp_to_n=0; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
             sleep_apply active
             return 0 ;;
         screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping)
-            sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck ;;
+            sp_stuck_t0=; sp_to_n=0; sp_unk_n=0; rm -f $W/sleep.powerd_stuck ;;
         __TIMEOUT__)
-            # 屏保中 lipc-get-prop 超时不视为唤醒（KPW4 等机型屏保期间 powerd/lipc 繁忙可连续超时，误唤醒会引发屏保↔唤醒死循环）
-            sp_to_n=$((sp_to_n + 1))
-            if [ "$sp_to_n" -eq 3 ]; then
-                t "sleep: lipc-get-prop timed out (${sp_to_n}x) while in saver; staying in saver until active/charging"
-                sleep_plog "lipc timeout (${sp_to_n}x) in saver; staying in saver"
+            # 屏保中 lipc-get-prop 超时不直接视为唤醒；连续 >=2 次超时时额外探测 isScreenSaver，确认已离屏保（0）才触发唤醒
+            sp_to_n=$((sp_to_n + 1)); sp_unk_n=0
+            if [ "$sp_to_n" -ge 2 ]; then
+                sp_ss=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
+                if [ "$sp_ss" = 0 ]; then
+                    t "sleep: lipc-get-prop timed out (${sp_to_n}x) but isScreenSaver=0; waking"
+                    sleep_plog "lipc timeout (${sp_to_n}x) + isScreenSaver=0 -> wake"
+                    sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
+                    sleep_apply active
+                    return 0
+                fi
+                if [ "$sp_to_n" -eq 2 ] || [ $((sp_to_n % 10)) -eq 0 ]; then
+                    t "sleep: lipc-get-prop timed out (${sp_to_n}x) while in saver (isScreenSaver=${sp_ss:-err}); staying in saver"
+                    sleep_plog "lipc timeout (${sp_to_n}x) in saver (isScreenSaver=${sp_ss:-err})"
+                fi
+            fi ;;
+        *)
+            sp_unk_n=$((sp_unk_n + 1)); sp_to_n=0
+            sp_ss=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
+            if [ "$sp_ss" = 0 ]; then
+                t "sleep: unrecognized powerd state '${sp_raw:-empty}' but isScreenSaver=0; waking"
+                sleep_plog "unrecognized state '${sp_raw:-empty}' + isScreenSaver=0 -> wake"
+                sp_stuck_t0=; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
+                sleep_apply active
+                return 0
+            fi
+            if [ "$sp_unk_n" -eq 1 ] || [ $((sp_unk_n % 10)) -eq 0 ]; then
+                t "sleep: unrecognized powerd state '${sp_raw:-empty}' (${sp_unk_n}x, isScreenSaver=${sp_ss:-err}); staying in saver"
+                sleep_plog "unrecognized state '${sp_raw:-empty}' (${sp_unk_n}x, isScreenSaver=${sp_ss:-err})"
             fi ;;
         esac
     done

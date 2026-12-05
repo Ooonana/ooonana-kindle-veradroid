@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.18",
+    "k49_version": "2.10.14",
+    "legacy_version": "0.9.19",
+    "title": "VeraDroid 2.0.18（PW6 2.0.18 / 其他机型 2.10.14 / 老机型 0.9.19 + VeraHome 210）：Colorsoft 彩屏自定义壁纸与屏保保留彩色、长休眠唤醒兜底防卡「正在唤醒」、顶部下拉面板手势不再误触翻页",
+    "items": [
+      "修复 Kindle Colorsoft（KC）自定义壁纸与自定义屏保被强制转为黑白灰度（XHS-1645-01，VeraHome 2.0.10 / 210）：HostLink 新增 hasColor() 识别彩屏设备；Theme.java 在彩屏上以 RGB_565 保留彩色壁纸并叠加白色蒙版，使用独立 .c565 缓存后缀自动绕过旧灰度缓存且取消黑色着色；SaverImage.java 彩屏跳过 BT.601 灰度转换直接输出彩色 PNG 并追加 c 缓存标记自动刷新旧屏保缓存（黑白机型保持 ALPHA_8 与灰度 PNG 路径不变）。",
+      "修复 Kindle Colorsoft（KC）长休眠后偶发卡在「正在唤醒」界面（XHS-1645-02）：sleep.sh 唤醒恢复显示时若 epd_send FULL 失败自动记日志并于 500ms 后重试，并追加 800ms 延迟后台 FULL 补刷盖掉 Kindle 原生 blanket 晚到的「正在唤醒」遮罩；sleep_poll_saver 连续 >=2 次 lipc 超时或遇到未识别状态时限频记录诊断并探测 powerd isScreenSaver，确认已离屏保（0）即主动触发唤醒。",
+      "修复在微信读书等阅读器中从顶部下拉通知栏/控制面板时误触底层页面导致翻页（XHS-1645-04）：veradroid-input 将顶部边缘拦截窗口延长至 250ms，且检测到持续下滑（dy > 12）时保持缓冲直至 500ms 上限，触发下拉面板后直接丢弃缓冲并切入 SWALLOW（Android 不再收到 TOUCH_DOWN）；同时在顶部工具栏横向滑动或上滑时立即放行，保持原有操作跟手度。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.17",
     "k49_version": "2.10.13",
     "legacy_version": "0.9.18",

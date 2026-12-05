@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-05 16:45 JST",
+  "updated_at": "2026-12-05 17:30 JST",
   "summary": {
-    "fixed": 91,
+    "fixed": 96,
     "verifying": 0,
     "located": 5,
     "investigating": 6,
     "in_progress": 1,
-    "need_info": 7
+    "need_info": 8
   },
   "stages": [
     {
@@ -47,6 +47,66 @@
     }
   ],
   "items": [
+    {
+      "id": "XHS-1645-01",
+      "reporter": "颂歌",
+      "source": "小红书 #bug 提交",
+      "device": "Kindle Colorsoft (KC)",
+      "problem": "彩屏 KC 设置自定义壁纸后无论原图什么颜色都会变成黑白",
+      "status": "fixed",
+      "note": "PW6 2.0.18 / K49 2.10.14 / Legacy 0.9.19 + VeraHome 210 已通过 Dual-QEMU 回归验证并发布上线：HostLink 新增 hasColor() 识别彩屏，Theme 与 SaverImage 对彩屏保留 RGB_565 壁纸与彩色 PNG 屏保并自动刷新旧灰度缓存。",
+      "updated_at": "2026-12-05 17:30 JST"
+    },
+    {
+      "id": "XHS-1645-02",
+      "reporter": "颂歌",
+      "source": "小红书 #bug 提交",
+      "device": "Kindle Colorsoft (KC)",
+      "problem": "长时间息屏（半天未看）后翻盖无法唤醒，停在「正在唤醒」界面死机只能长按电源键重启",
+      "status": "fixed",
+      "note": "PW6 2.0.18 / K49 2.10.14 / Legacy 0.9.19 + VeraHome 210 已通过 Dual-QEMU 回归验证并发布上线：sleep.sh 唤醒恢复增加 FULL 重试与 800ms 延迟补刷盖掉原生「正在唤醒」遮罩，lipc 连续超时或未知状态主动探测 powerd isScreenSaver 兜底唤醒。",
+      "updated_at": "2026-12-05 17:30 JST"
+    },
+    {
+      "id": "XHS-1645-03",
+      "reporter": "森活鱼筷",
+      "source": "小红书 #bug 提交",
+      "device": "KPW3 (5.16.2, VeraDroid Mini)",
+      "problem": "KPW3 在 Mini 面板开启「开机直达」并重启后，进入 Mini 打开微信读书反复黑屏并重启（已触发 4 次）",
+      "status": "fixed",
+      "note": "VeraDroid Mini v0.1.0-r10 已修复：Direct-Boot 改为容器稳定运行 60 秒后才清零失败计数、启动前等待 powerd/fb0 就绪，并禁止直启态反向拉起原生 framework。",
+      "updated_at": "2026-12-05 17:03 JST"
+    },
+    {
+      "id": "XHS-1645-04",
+      "reporter": "森活鱼筷",
+      "source": "小红书 #建议",
+      "device": "全机型 (手势面板)",
+      "problem": "顶部下滑呼出控制面板时会同时触发底层页面点击导致误翻页，且面板未呼出",
+      "status": "fixed",
+      "note": "PW6 2.0.18 / K49 2.10.14 / Legacy 0.9.19 + VeraHome 210 已通过 Dual-QEMU 回归验证并发布上线：veradroid-input 延长顶部边缘下滑拦截窗口至 250ms（持续下滑延至 500ms）并在触发下拉面板后丢弃缓冲切入 SWALLOW，避免误触底层翻页。",
+      "updated_at": "2026-12-05 17:30 JST"
+    },
+    {
+      "id": "XHS-1645-05",
+      "reporter": "以游无穷者 / 肥嘟嘟凹凸曼 / 我想要钱O.O",
+      "source": "小红书 #建议",
+      "device": "VeraDroid Mini",
+      "problem": "Mini 控制面板新增「反色（夜间模式）」、「每 N 页自动全刷」与「自定义屏保壁纸」",
+      "status": "fixed",
+      "note": "VeraDroid Mini v0.1.0-r10 已上线：控制面板新增「反色夜间」与「自动全刷（关/5/10/15/20 页）」，并支持 veradroid-mini/screensaver/ 自定义屏保壁纸。",
+      "updated_at": "2026-12-05 17:03 JST"
+    },
+    {
+      "id": "XHS-1645-06",
+      "reporter": "Wondering",
+      "source": "小红书 #bug 提交",
+      "device": "KO3 (5.13 老固件)",
+      "problem": "请求适配 KO3 5.13 老固件",
+      "status": "need_info",
+      "note": "4.1.15 内核需要匹配具体固件的 uname -v 编译 binder.ko，待收集 KO3 5.13 的 uname -a 与内核信息",
+      "updated_at": "2026-12-05 16:48 JST"
+    },
     {
       "id": "XHS-1620-01",
       "reporter": "momo / 陨石 / 傅九霄",
