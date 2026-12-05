@@ -1,0 +1,804 @@
+{
+  "updated_at": "2026-12-05 08:56 JST",
+  "summary": "覆盖 2026-11-07 至今小红书 1 群、2 群、群话题、私信、官网反馈（#FB-1～#FB-31）与社区论坛（#3～#27）的完整历史与实时 Bug 修复进度看板。",
+  "stages": [
+    {
+      "key": "investigating",
+      "label": "正在定位问题",
+      "step": 2,
+      "desc": "已收录用户反馈，正在排查日志与复现路径"
+    },
+    {
+      "key": "located",
+      "label": "问题已定位",
+      "step": 3,
+      "desc": "已查明根因，排期进入修复队列"
+    },
+    {
+      "key": "in_progress",
+      "label": "正在解决",
+      "step": 4,
+      "desc": "补丁开发与内部联调中"
+    },
+    {
+      "key": "verifying",
+      "label": "验证回归中",
+      "step": 5,
+      "desc": "已进入 Dual-QEMU / 真机回归验证"
+    },
+    {
+      "key": "fixed",
+      "label": "已修复上线",
+      "step": 6,
+      "desc": "已随正式版本或官网更新发布上线"
+    },
+    {
+      "key": "need_info",
+      "label": "还没找到问题 / 待补充日志",
+      "step": 0,
+      "desc": "需要真机探针、复现日志或等待上游固件源码"
+    }
+  ],
+  "items": [
+    {
+      "id": "VD-001",
+      "reporter": "🦀🦀 / Yoyo / 南宴辞 / 土豆土豆 / 关展眉",
+      "source": "2群 / 1群 / 群话题",
+      "device": "全机型",
+      "problem": "微信读书内下拉面板提示「没有响应 长按左下角回到 Kindle」且无法返回桌面",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-002",
+      "reporter": "被世界所厌恶",
+      "source": "2群",
+      "device": "Kindle 2024 (KT6)",
+      "problem": "180° 倒竖旋转后画面被拦腰切开错位",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-003",
+      "reporter": "被世界所厌恶 / 关展眉",
+      "source": "2群 / 1群",
+      "device": "KT6 / 全机型",
+      "problem": "短休眠后 Wi-Fi 断连未自动重连，且 Wi-Fi 省电=自动 每 60s 反复抖动弹窗",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-004",
+      "reporter": "或跃KO3＆KV",
+      "source": "2群",
+      "device": "KO3 / KV",
+      "problem": "容器内切换 USB 模式后，返回原机书架发现 VeraDroid 启动入口消失",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-005",
+      "reporter": "西北狼 / 新时酒",
+      "source": "1群 / 群话题",
+      "device": "全机型",
+      "problem": "旧版微信读书 1.9.7 联网后弹出强制更新拦截无法继续使用",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-006",
+      "reporter": "一分钱都不能花 / 玉羹 / Ea",
+      "source": "群话题 / 2群",
+      "device": "KPW4",
+      "problem": "微信读书内长按左下角 2 秒退回原生 Kindle 时卡白屏",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-007",
+      "reporter": "被世界所厌恶",
+      "source": "2群",
+      "device": "KT6 / 全机型",
+      "problem": "微信读书夜间模式文字发虚、背景灰蒙蒙不够锐利",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-008",
+      "reporter": "momo",
+      "source": "2群 / 群话题",
+      "device": "全机型",
+      "problem": "横屏 90°/270° 方向选项不直观，且横屏下拉面板缺少亮度调节条",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-009",
+      "reporter": "草头王",
+      "source": "群话题",
+      "device": "KO3 / Oasis",
+      "problem": "希望支持 KO3 / Oasis 实体翻页键自定义上下键翻转",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-010",
+      "reporter": "XsSx",
+      "source": "官网社区 #27",
+      "device": "全机型",
+      "problem": "应用商店容易误触「重新安装」且下载中无法取消",
+      "status": "fixed",
+      "note": "已于 PW6 2.0.12 / K49 2.10.8 / Legacy 0.9.12 + VeraHome 207 修复上线",
+      "updated_at": "2026-12-05 08:56 JST"
+    },
+    {
+      "id": "VD-011",
+      "reporter": "momo / 哈哈哈 / 简单 / 肥豆豆 / 快乐水手",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "应用商店安装微信读书耗时 17 分钟～1 小时，偶发装完后按钮又变回「重新安装」",
+      "status": "in_progress",
+      "note": "正在优化商店下载重试/断点机制、安装完成包名校验与进度反馈",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-012",
+      "reporter": "夏目",
+      "source": "2群 (社群 PR)",
+      "device": "Kindle 2026",
+      "problem": "社群提交 Kindle 2026 新机型适配 PR",
+      "status": "in_progress",
+      "note": "正在进行代码审查与镜像构建验证，通过后合并主线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-013",
+      "reporter": "Summerone",
+      "source": "2群 / 群话题",
+      "device": "全机型",
+      "problem": "希望翻页动画能随「上一页 / 下一页」自动切换滑动方向",
+      "status": "in_progress",
+      "note": "正在结合点击区域与按键方向实现双向翻页动画，排入下一波 VeraHome",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-014",
+      "reporter": "dawnnn",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "打开微信读书直接进入上次阅读的书，按返回直接退回桌面看不到书架",
+      "status": "located",
+      "note": "已查明为微信读书 App 自身「启动时自动打开上次阅读书籍」设置与返回栈行为所致，已整理排查指引并计划增加首启提示",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-015",
+      "reporter": "hnmf / 鲸落",
+      "source": "群话题",
+      "device": "KPW4",
+      "problem": "KPW4 息屏后在默认屏保与操作界面之间来回反复切换",
+      "status": "located",
+      "note": "已定位与屏保重绘竞态有关，结合 0.9.10 + 0.9.11 sleep.sh 单次重绘修复，待真机复测确认彻底消除",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-016",
+      "reporter": "等春来 / Moorri",
+      "source": "1群 / 官网社区 #24",
+      "device": "全机型",
+      "problem": "切换桌面样式无响应，设置页「界面字体放大」调节不生效",
+      "status": "located",
+      "note": "已定位 VeraHome 偏好配置刷新与字体缩放绑定缺失，排入下一版桌面更新",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-017",
+      "reporter": "关展眉 / momo",
+      "source": "1群",
+      "device": "全机型",
+      "problem": "本机书库内置阅读器希望增加字体粗细调节，漫画模式减少频繁闪烁",
+      "status": "located",
+      "note": "已明确阅读器字重参数与漫画局部刷新调优方案，排入下一波体验更新",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-018",
+      "reporter": "熊二虎啊",
+      "source": "2群",
+      "device": "KPW6",
+      "problem": "从原机书架入口启动 VeraDroid 卡白屏，但通过 KUAL 启动完全正常",
+      "status": "investigating",
+      "note": "正在排查书架 .sh 入口与 KUAL 启动时的环境变量、工作目录与锁文件差异",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-019",
+      "reporter": "小红薯65DCFD2E / 被世界所厌恶",
+      "source": "1群 / 2群",
+      "device": "KPW4 / 5.17 固件",
+      "problem": "蓝牙翻页器在 VeraDroid 内搜索不到（先在原生 btmanager 配对后再进可用）",
+      "status": "investigating",
+      "note": "正在排查容器内蓝牙扫描权限接口与原生 btmanager 同步机制",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-020",
+      "reporter": "关展眉 / 小红薯jndc5842 / 土豆土豆",
+      "source": "1群",
+      "device": "全机型",
+      "problem": "退回原生 Kindle 后搜索不到任何 Wi-Fi，但进 VeraDroid 内网络正常",
+      "status": "investigating",
+      "note": "正在排查容器退出/休眠时 wifid 与 bcmdhd 驱动状态恢复流程",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-021",
+      "reporter": "盐包饭",
+      "source": "1群",
+      "device": "KPW5",
+      "problem": "开启输入法后点击输入框不弹键盘，且退回原生 Kindle 耗时约 1 分钟",
+      "status": "investigating",
+      "note": "正在核查默认 IME 自动启用逻辑以及 k49 stop.sh 退出阻塞耗时点",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-022",
+      "reporter": "年年有渔 🐟",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "系统时间显示不准或出现时区偏差",
+      "status": "investigating",
+      "note": "正在核查 tz.sh 时区同步脚本与原生 Kindle 系统时钟差异",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-023",
+      "reporter": "西谷凑 / 关展眉",
+      "source": "1群",
+      "device": "全机型",
+      "problem": "VeraHome 偶发提示「数据目录不可用，请求发不出去」且剩余空间显示异常",
+      "status": "investigating",
+      "note": "正在排查 /data 目录权限与外置存储挂载时序竞态",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-024",
+      "reporter": "NaCyan / 林林",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "切换横屏时触发自动重启，重启后画面倒竖且下拉面板失效",
+      "status": "investigating",
+      "note": "正在排查 cmd.sh 实时横屏切换流程与 input.sh 触摸坐标同步逻辑",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-025",
+      "reporter": "多莱檬",
+      "source": "1群",
+      "device": "KO3",
+      "problem": "KO3 书库列表偶发失控自动连续滚动",
+      "status": "investigating",
+      "note": "正在核查 bma_interrupt 重力中断与实体翻页键连发去抖逻辑",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-026",
+      "reporter": "关展眉 / 在逃NPC",
+      "source": "1群",
+      "device": "全机型",
+      "problem": "系统更新后设置备份数据丢失，部分设备每次启动仍弹安装进度条",
+      "status": "investigating",
+      "note": "正在核查升级脚本保留目录清单与版本号判定标记文件",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-027",
+      "reporter": "Reficul",
+      "source": "官网社区 #26",
+      "device": "全机型",
+      "problem": "希望应用商店适配上架起点读书（市面普通 APK 不兼容 Kindle）",
+      "status": "investigating",
+      "note": "已纳入商店应用适配评估队列，正在测试 Android 7.1 墨水屏兼容版本",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-028",
+      "reporter": "墨尔本一普通老百姓 / 你的避雷针",
+      "source": "1群 / 2群",
+      "device": "KS3 / KSC / 全机型",
+      "problem": "探索需求：Scribe 3 / KSC 手写笔数位板透传，以及锁屏显示微信读书当前在读书籍封面",
+      "status": "investigating",
+      "note": "已立项调研 Wacom/EMR 笔输入透传与微读封面缓存提取方案",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-029",
+      "reporter": "EvergreennIndigo / 肥豆豆",
+      "source": "群话题 / 2群",
+      "device": "KO2",
+      "problem": "KO2 触摸坐标沿对角线镜像（X/Y 轴互换）",
+      "status": "need_info",
+      "note": "需 KO2 真机提供 evtest 坐标输出与 /sys/class/graphics/fb0/rotate 探针数据，确认后即可在 oa2.conf 补全触摸矩阵",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-030",
+      "reporter": "Kayou",
+      "source": "官网社区 #16",
+      "device": "KPW5 (5.19.2)",
+      "problem": "京东读书部分书籍点开白屏闪退（2.0 已加 SwiftShader 名单，个例复现待查）",
+      "status": "need_info",
+      "note": "2.0 已将京东读书全包名加入软件渲染名单，若升级后仍白屏待补充应用版本号与诊断日志",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-031",
+      "reporter": "radius / 废人一个 / 凌雪阁",
+      "source": "官网反馈 #FB-21 / 1群",
+      "device": "KPW4 (纯 5.18.1 固件)",
+      "problem": "KPW4 纯 5.18.1 固件缺少对应内核模块，在线/离线安装均报未适配内核",
+      "status": "need_info",
+      "note": "需等待亚马逊官方发布 KPW4 5.18.1 GPL 内核源码后方可编译 binder/ashmem 模块（5.15.1 / 5.16.10.0.1 / 5.17.1.0.3 / 5.18.1.1.1 已支持）",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-032",
+      "reporter": "Wondering / 窗边的参天大树",
+      "source": "1群 / 2群",
+      "device": "KO3 (5.13) / Kindle 10 2019",
+      "problem": "KO3 5.13 老固件内核适配与 Kindle 10 2019 青春版安装失败",
+      "status": "need_info",
+      "note": "待补充完整安装日志与 uname -a 内核构建时间戳以确认对应内核模块",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-033",
+      "reporter": "letmelucky / 马爷驾到 / BoBo小兔 / 音无 / Luoluo",
+      "source": "1群 / 2群 / 官网社区 #22",
+      "device": "全机型 / KPW2–KPW6",
+      "problem": "完整版主线日常翻页与切应用普遍卡顿，低配机内存吃紧",
+      "status": "fixed",
+      "note": "反哺 Mini 底层提速：微读 xlog 8M 内存盘、分层 vdswap.img、noop+256KB 预读、微读前台保护 -500、appslim 跳过运行中进程，2.0.11 / 2.10.7 / 0.9.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-034",
+      "reporter": "AAA名师讲解 / 被世界所厌恶 / 南宴辞",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "开启全局翻页动画后在桌面误触并留下残影",
+      "status": "fixed",
+      "note": "已受 FLIPCOUNT 0 / page_like 约束、桌面主动发 ANIM 0 并保留清理标记，2.0.11 / 2.10.7 / 0.9.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-035",
+      "reporter": "颂歌 / 晶喜缘",
+      "source": "2群",
+      "device": "Kindle Colorsoft (KC)",
+      "problem": "Colorsoft 翻页频繁闪黑且彩色区域出现交错破碎",
+      "status": "fixed",
+      "note": "32bpp CFA 禁用 WFM_DU、纯文字禁强抖动并修复 bg_draw 32bpp 渲染，2.0.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-036",
+      "reporter": "寂寞的小水怪 / 人机 / 晶喜缘",
+      "source": "2群",
+      "device": "全机型",
+      "problem": "默认均衡模式连续翻页后字体变模糊，切到高清才恢复",
+      "status": "fixed",
+      "note": "均衡模式放开非突发翻页 M_REAGL 并收紧 burst_now 判定，2.0.11 / 2.10.7 / 0.9.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-037",
+      "reporter": "关展眉 / 玉羹 / Moorri",
+      "source": "1群 / 2群 / 官网社区 #24",
+      "device": "全机型",
+      "problem": "息屏锁屏壁纸闪两次，或先闪回桌面再跳回 Kindle 屏保",
+      "status": "fixed",
+      "note": "sleep.sh 禁止单次息屏重复调用 screensaver_show，2.0.11 / 2.10.7 / 0.9.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-038",
+      "reporter": "苦味光源体 / 年年有渔",
+      "source": "1群 / 2群",
+      "device": "KO1",
+      "problem": "KO1 磁吸皮套充电或插无数据线充电器时误触发 USB 连接模式",
+      "status": "fixed",
+      "note": "usb.sh 增加 DCP/Mains/UDC 仅充电判定，Legacy 0.9.11 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-039",
+      "reporter": "kpw2第六代5.12.2.2 / 瓶瓶瓶瓶砰 / 匿名用户",
+      "source": "2群 / 官网社区 #20 / 官网反馈 #FB-31",
+      "device": "KPW2 (256MB) / KPW3 (4GB)",
+      "problem": "256MB 老机型与 4GB 机型内存/空间吃紧，且极简版初始安装包脚本过多不够直观",
+      "status": "fixed",
+      "note": "独立极简版 VeraDroid Mini 0.1.0 已上线 /mini，支持自动降级与单文件一键安装（10%→100% 进度并 3 秒自动启动）",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-040",
+      "reporter": "或跃KO3＆KV / 多莱檬",
+      "source": "2群 / 1群",
+      "device": "KO3",
+      "problem": "KO3 升级 0.9.7 后自动重力旋转失效",
+      "status": "fixed",
+      "note": "已改为优先监听 bma_interrupt 重力中断，PW6 2.0.10 / K49 2.10.6 / Legacy 0.9.10 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-041",
+      "reporter": "皮卡丘丘",
+      "source": "私信",
+      "device": "Kindle Scribe 3 (KS3)",
+      "problem": "KS3 进入 VeraDroid 后前光背光无法开启与调节",
+      "status": "fixed",
+      "note": "已补充 fp9967-bl* 背光节点回退适配，PW6 2.0.10 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-042",
+      "reporter": "🐑！ / 莎莉 / 一分钱都不能花 / Meizi / 3393412",
+      "source": "1群 / 2群 / 官网反馈 #FB-30 / 社区 #25",
+      "device": "KPW4",
+      "problem": "KPW4 休眠唤醒卡在屏保界面长达 30～50 秒无响应",
+      "status": "fixed",
+      "note": "唤醒第一时间恢复 CPU 调频策略并消除单核 i.MX6SLL 冻结降频饿死 powerd，Legacy 0.9.10 已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-043",
+      "reporter": "姜生 / momo / 苦味光源体 / 能润则润",
+      "source": "2群 / 1群 / 官网反馈 #FB-28",
+      "device": "KO1",
+      "problem": "KO1 机型白名单拦截及实体翻页键无响应",
+      "status": "fixed",
+      "note": "Legacy 0.9.6 放行 Oasis 1，Legacy 0.9.10 补全实体翻页键映射上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-044",
+      "reporter": "Ea / atta / AAA柠檬批发商 / Mur / owen",
+      "source": "2群 / 官网反馈 #FB-29",
+      "device": "老机型 / 全机型",
+      "problem": "老机型安装 10 秒确认提示为英文，离线包目录名与建盘进度缺少中文说明",
+      "status": "fixed",
+      "note": "已全量中文化 10s 确认提示与 1536MB 建盘进度，并补充 AP 隔离 / KFX / 5.20.x KUAL 等 FAQ，官网已上线",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-045",
+      "reporter": "tky",
+      "source": "官网反馈 #FB-27 / 官网社区 #23",
+      "device": "KO3 (5.18.2)",
+      "problem": "KO3 5.18.2 离线安装 0.9.3 报「此固件的内核还没有适配（代码 33）」",
+      "status": "fixed",
+      "note": "Legacy 0.9.10 已内置 ko3-5182 内核模块，升级最新离线包即可安装",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-046",
+      "reporter": "一日三餐",
+      "source": "私信",
+      "device": "KPW3 (3.0.35)",
+      "problem": "KPW3 打开微信读书正文空白不显示文字",
+      "status": "fixed",
+      "note": "已在 libvdshim.so 补齐 ASHMEM_SET_NAME 兼容层，Legacy 0.9.5 已上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-047",
+      "reporter": "小红小红",
+      "source": "私信",
+      "device": "KT6",
+      "problem": "网页无线传书在部分局域网下无法访问",
+      "status": "fixed",
+      "note": "已修正无线传书服务强制 IPv4 监听绑定，2.0.7 / 2.10.3 / 0.9.7 已上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-048",
+      "reporter": "好吧",
+      "source": "私信 / 1群",
+      "device": "全机型",
+      "problem": "VeraIME 键盘收起按钮对齐错位，状态栏 Wi-Fi 图标与通知角标显示异常",
+      "status": "fixed",
+      "note": "已修复键盘布局与状态栏角标，VeraHome 206 + VeraIME 73 已上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-049",
+      "reporter": "垫底炸鸡柳",
+      "source": "私信 / 2群",
+      "device": "全机型",
+      "problem": "希望字体商店上架上图东观体、京华老宋体等热门开源中文字体",
+      "status": "fixed",
+      "note": "已新增上架 16 款热门开源字体（商店现共 38 款 SIL OFL 字体）",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-050",
+      "reporter": "被世界所厌恶 / yecolor / xuliran / 炅翊guant",
+      "source": "2群 / 官网反馈 #FB-26 / 社区 #10 #15",
+      "device": "全机型",
+      "problem": "通用蓝牙翻页器/抖音戒指适配、底部上滑手势优化及番茄小说登录闪退修复",
+      "status": "fixed",
+      "note": "2.0.6 / 2.10.2 / 0.9.6 + VeraHome 205 已上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-051",
+      "reporter": "kindle2024青春",
+      "source": "1群",
+      "device": "KT6",
+      "problem": "过夜假休眠导致电量骤降，充电唤醒后电量显示不及时同步",
+      "status": "fixed",
+      "note": "已修复深度待机与电池状态上报，2.10.0 + 2.0.7 / 2.10.3 / 0.9.7 已上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-052",
+      "reporter": "今天也要吃肉",
+      "source": "1群",
+      "device": "全机型",
+      "problem": "本机书库内置阅读器点击屏幕中央呼不出目录菜单",
+      "status": "fixed",
+      "note": "2.0.3 / 2.10.0 / 0.9.3 已修复上线",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-053",
+      "reporter": "1群 / 2群 / 私信用户",
+      "source": "1群 / 2群 / 私信",
+      "device": "KPW7 / KT7 (2026) / KS3 / Scribe Colorsoft",
+      "problem": "适配 2026 新款 Kindle 系列设备（KPW7、KT7、KS3、Scribe Colorsoft）",
+      "status": "fixed",
+      "note": "PW6 2.0.4 已正式上线支持",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-054",
+      "reporter": "🌀mosquito",
+      "source": "1群",
+      "device": "KPW5",
+      "problem": "2.07 检查 2.1.2 更新时误报「已是最新版本」",
+      "status": "fixed",
+      "note": "已修正版本号语义比较逻辑，K49 2.10.0 已上线",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-055",
+      "reporter": "凌雪阁天下第一",
+      "source": "1群",
+      "device": "非 KPW6 全机型",
+      "problem": "/install 页面除 KPW6 外其余机型按钮点击无响应，/install/legacy 缺 KUAL 扩展",
+      "status": "fixed",
+      "note": "已外置脚本满足严格 CSP 并补齐 KUAL/KPM 下载入口，官网已上线",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-056",
+      "reporter": "xixi",
+      "source": "官网反馈 #FB-25",
+      "device": "KPW6 (5.20.2)",
+      "problem": "在设置页修改「外观-界面风格」时会闪回上一页或直接跳回桌面",
+      "status": "fixed",
+      "note": "已在 VeraDroid 2.0.2 / VeraHome 202 修复，修改后保留在当前设置页",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-057",
+      "reporter": "Kayou",
+      "source": "官网反馈 #FB-24",
+      "device": "KPW5 (5.19.2)",
+      "problem": "京东读书任意点开一本书先黑屏后白屏，最终闪退回书架",
+      "status": "fixed",
+      "note": "已在 VeraDroid 2.0 补全京东读书全包名至 SwiftShader 软件渲染兼容名单",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-058",
+      "reporter": "Eurus",
+      "source": "官网反馈 #FB-23",
+      "device": "KPW6 (5.20.1.0.2)",
+      "problem": "壁纸三模式、桌面标题、面板名称设置后未生效，切换界面风格会跳回桌面",
+      "status": "fixed",
+      "note": "已在 v1.89 / VeraHome 1.89 全部修复上线",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-059",
+      "reporter": "Spike",
+      "source": "官网反馈 #FB-22",
+      "device": "KPW4 (5.18.1.1.1)",
+      "problem": "休眠后 powerd 卡死在 readyToSuspend，屏幕全黑按键无反应需强制重启",
+      "status": "fixed",
+      "note": "已在 v1.90–v1.91 修复 KPW4 休眠状态机防假死保护并移除误触发自动唤醒",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-060",
+      "reporter": "嚯嚯嚯嚯h",
+      "source": "官网反馈 #FB-20",
+      "device": "KPW5 (5.19.2)",
+      "problem": "晋江看段评疯狂闪烁；本地阅读器找不到 Kindle 书库，缺上下边距与阅读背景透明度调节",
+      "status": "fixed",
+      "note": "已在 VeraDroid 2.0 / VeraHome 200 调优晋江刷新、新增上下边距/透明度与 Kindle 书库置顶入口",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-061",
+      "reporter": "匿名用户",
+      "source": "官网反馈 #FB-18",
+      "device": "KPW6 (5.19.5)",
+      "problem": "自带阅读器目录希望自动屏蔽 .sdr 文件夹，并支持仅移除阅读记录不删除原文件",
+      "status": "fixed",
+      "note": "已在 v1.88–v1.90 全部落地：自动过滤 .sdr 并支持仅移除记录",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-062",
+      "reporter": "匿名用户",
+      "source": "官网反馈 #FB-17",
+      "device": "KO3 / KO2 (5.16.2.1)",
+      "problem": "自带阅读器关闭极简全屏后，翻页会导致底部状态栏消失",
+      "status": "fixed",
+      "note": "已在 v1.88 / VeraHome 1.88 修复，翻页保留底部状态栏并新增时间与电量百分比",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-063",
+      "reporter": "匿名用户",
+      "source": "官网反馈 #FB-16",
+      "device": "KPW6 (5.19.5)",
+      "problem": "首页卡片右上角三点与底部管理栏占用过多高度，希望紧凑容纳 4～5 张卡片",
+      "status": "fixed",
+      "note": "已在 VeraDroid 2.0 / VeraHome 200 实现「简洁模式 / 专业模式」与紧凑首页卡片",
+      "updated_at": "2026-12-03"
+    },
+    {
+      "id": "VD-064",
+      "reporter": "doewy / YexiaoQWQ",
+      "source": "官网社区 #12 / #19",
+      "device": "KPW5 / KPW6",
+      "problem": "阅读时希望支持关闭顶部状态栏，以及在小说阅读界面显示电池电量",
+      "status": "fixed",
+      "note": "已支持全屏隐藏顶部状态栏，内置阅读器与状态栏支持实时电量显示",
+      "updated_at": "2026-12-01"
+    },
+    {
+      "id": "VD-065",
+      "reporter": "ngis",
+      "source": "官网社区 #17",
+      "device": "全机型",
+      "problem": "咨询能否自行下载第三方 APK 安装到 VeraDroid",
+      "status": "fixed",
+      "note": "已支持通过网页传书/USB 上传并安装 armv7 APK，并在 /guide/docs/faq 补充完整说明",
+      "updated_at": "2026-11-30"
+    },
+    {
+      "id": "VD-066",
+      "reporter": "wuzijian",
+      "source": "官网反馈 #FB-15",
+      "device": "KO3 / KO2 (5.16.2.1.1)",
+      "problem": "微信读书墨水屏版读取部分本地 EPUB 文字仅占上半屏、下半屏空白",
+      "status": "fixed",
+      "note": "已排查修复屏幕密度与分页渲染参数",
+      "updated_at": "2026-11-29"
+    },
+    {
+      "id": "VD-067",
+      "reporter": "13度 / radius",
+      "source": "官网反馈 #FB-11 / #FB-12 / #FB-13",
+      "device": "KPW4 (5.18.1)",
+      "problem": "老机型更新/下载偶发网络报错，离线安装误报空间或 Wi-Fi 不足",
+      "status": "fixed",
+      "note": "已修复离线安装器空间/网络前置校验与客户端重试逻辑",
+      "updated_at": "2026-11-29"
+    },
+    {
+      "id": "VD-068",
+      "reporter": "匿名用户",
+      "source": "官网反馈 #FB-9 / #FB-10",
+      "device": "KPW6 (5.19.5)",
+      "problem": "更新备份无法关闭且无法查看备份数据，上传日志提示系统服务无响应",
+      "status": "fixed",
+      "note": "已在 1.84 修复备份开关、备份列表与系统服务响应问题",
+      "updated_at": "2026-11-29"
+    },
+    {
+      "id": "VD-069",
+      "reporter": "genius008001",
+      "source": "官网反馈 #FB-8",
+      "device": "KPW6 (5.20.2)",
+      "problem": "建议支持在 Kindle 书架添加快捷入口，点击直达单个阅读 App",
+      "status": "fixed",
+      "note": "已推出独立极简版 VeraDroid Mini 0.1.0（/mini），支持书架一键直达单个阅读 App 并与完整版共存",
+      "updated_at": "2026-12-04"
+    },
+    {
+      "id": "VD-070",
+      "reporter": "匿名用户",
+      "source": "官网反馈 #FB-7",
+      "device": "KPW4 (5.16.2.1)",
+      "problem": "休眠按电源键指示灯亮但屏幕迟迟停留在屏保界面",
+      "status": "fixed",
+      "note": "老机型 0.8.91 / 0.8.93 已修复唤醒延迟，0.9.10 进一步加固",
+      "updated_at": "2026-11-29"
+    },
+    {
+      "id": "VD-071",
+      "reporter": "123456789",
+      "source": "官网反馈 #FB-1 / #FB-3 / #FB-4 / #FB-5 / #FB-6",
+      "device": "KPW4 (5.16.1.1)",
+      "problem": "设置页长说明跨屏截断、回 Kindle 误触需确认、未登录时区显示 UTC、小白模式隐藏卡片及官网反馈列表时间显示 UTC",
+      "status": "fixed",
+      "note": "已在 1.84 及官网更新中全部修复：支持手动选时区、小白模式管卡片、退回确认与本地时间展示",
+      "updated_at": "2026-11-29"
+    },
+    {
+      "id": "VD-072",
+      "reporter": "revrex / 炅翊guant",
+      "source": "官网社区 #11 / #14",
+      "device": "老 PW / KPW5 (5.17.1)",
+      "problem": "刷机成功后看不到原机 Kindle 书库，退出返回原机后书柜全部重新下载",
+      "status": "fixed",
+      "note": "已修复原机书库挂载与索引保护机制，避免退出触发原机重下",
+      "updated_at": "2026-11-28"
+    },
+    {
+      "id": "VD-073",
+      "reporter": "123456789",
+      "source": "官网社区 #9",
+      "device": "KPW4 (5.16.2.1.1)",
+      "problem": "提交早期实验版 0.8.13 KPW4 真机 TEST-RESULT.txt 适配验证报告",
+      "status": "fixed",
+      "note": "已据此完成 KPW4 正式版稳定适配",
+      "updated_at": "2026-11-20"
+    },
+    {
+      "id": "VD-074",
+      "reporter": "13度",
+      "source": "官网社区 #8",
+      "device": "KPW4 (5.15.1.1)",
+      "problem": "申请适配 PW4 固件 5.15.1.1 的 binder/uinput 内核模块",
+      "status": "fixed",
+      "note": "已完成 PW4 5.15.1.x 内核模块编译并合入 Legacy 整包",
+      "updated_at": "2026-11-18"
+    },
+    {
+      "id": "VD-075",
+      "reporter": "wcl116487080",
+      "source": "官网社区 #4",
+      "device": "KPW6",
+      "problem": "早期版本离线安装并退出后 documents 文件夹异常被清空",
+      "status": "fixed",
+      "note": "已紧急修复挂载隔离与退出清理逻辑，彻底杜绝误触 documents 目录",
+      "updated_at": "2026-11-08"
+    },
+    {
+      "id": "VD-076",
+      "reporter": "atiger08",
+      "source": "官网社区 #3",
+      "device": "KPW6 (5.20.1)",
+      "problem": "KPW6 5.20.1 点击离线安装脚本立即闪退回主页",
+      "status": "fixed",
+      "note": "已修复离线安装器脚本入口与固件 5.20.1 兼容问题",
+      "updated_at": "2026-11-07"
+    }
+  ]
+}

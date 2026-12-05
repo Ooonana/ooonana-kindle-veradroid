@@ -83,7 +83,7 @@ final class BlocksPanel {
     private static final String[] REFRESH_LABELS = { "高清", "均衡", "快速", "极速" };
     private static final int[] REFRESH_VALS = { 3, 2, 1, 4 };
     private final TextView[] rotBtns = new TextView[4];
-    private static final String[] ROT_LABELS = { "竖屏", "横屏", "倒竖", "反横" };
+    private static final String[] ROT_LABELS = { "竖屏", "横屏·口右", "倒竖", "横屏·口左" };
     private static final String[] ROT_VALS = { "0", "90", "180", "270" };
     private String rotMode = "0";
     private String panelName = "";
@@ -252,6 +252,29 @@ final class BlocksPanel {
         }
         if (tiles.size() > 0) body.addView(row, Blocks.gap(ctx, 10));
 
+        // 屏幕光：置顶在刷新/旋转之前，横屏矮屏下拉也能直接调亮度，无需滚动
+        LinearLayout g = group("屏幕光");
+        light = new Blocks.BlockBar(ctx, 24);
+        light.showValue();
+        light.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { lastLightSetAt = android.os.SystemClock.uptimeMillis(); HostLink.cmd("light " + v); } });
+        g.addView(levelRow(Icons.Kind.SUN_S, Icons.Kind.SUN_L, light, "light"), Blocks.match());
+        warm = new Blocks.BlockBar(ctx, 24);
+        warm.showValue();
+        warm.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { lastWarmSetAt = android.os.SystemClock.uptimeMillis(); HostLink.cmd("warmth " + v); } });
+        warmRow = levelRow(Icons.Kind.WARM, Icons.Kind.WARM, warm, "warmth");
+        View h1 = Blocks.hair(ctx);
+        g.addView(h1);
+        g.addView(warmRow, Blocks.match());
+        warmRow.setTag(h1);
+        autoSwitch = new Blocks.Switch(ctx, false, new Icons.Toggle.Listener() { @Override public void onToggle(boolean on) { HostLink.cmd("lightauto " + (on ? 1 : 0)); } });
+        autoRow = Blocks.row(ctx, "自动亮度", "Auto", autoSwitch);
+        View h2 = Blocks.hair(ctx);
+        g.addView(h2);
+        g.addView(autoRow, Blocks.match());
+        autoRow.setTag(h2);
+        lightBox = g;
+        body.addView(g, Blocks.gap(ctx, 12));
+
         // 刷新模式：对标文石 E-Ink 中心，下拉一点即切（高清 / 均衡 / 快速 / 极速 + 一键全刷）；
         // 在第三方应用内切换自动按包名记忆（AppProf），切回该应用自动恢复；在桌面切换则改全局默认。
         refreshBox = group("刷新模式");
@@ -293,7 +316,7 @@ final class BlocksPanel {
         paintRefresh();
         body.addView(refreshBox, Blocks.gap(ctx, 12));
 
-        // 屏幕旋转：一键四向旋转（竖屏 / 横屏 / 倒竖 / 反横）
+        // 屏幕旋转：一键四向旋转（竖屏 / 横屏·口右 / 倒竖 / 横屏·口左）
         rotBox = group("屏幕旋转");
         LinearLayout rotRow = new LinearLayout(ctx);
         rotRow.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -315,29 +338,6 @@ final class BlocksPanel {
         rotBox.addView(rotRow, Blocks.match());
         paintRotate();
         body.addView(rotBox, Blocks.gap(ctx, 12));
-
-        // 屏幕光：一个分组，亮度一行（− 方块条 +），有暖光再一行，有光线传感器再加“自动”
-        LinearLayout g = group("屏幕光");
-        light = new Blocks.BlockBar(ctx, 24);
-        light.showValue();
-        light.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { lastLightSetAt = android.os.SystemClock.uptimeMillis(); HostLink.cmd("light " + v); } });
-        g.addView(levelRow(Icons.Kind.SUN_S, Icons.Kind.SUN_L, light, "light"), Blocks.match());
-        warm = new Blocks.BlockBar(ctx, 24);
-        warm.showValue();
-        warm.setListener(new Blocks.BlockBar.Listener() { @Override public void onCommit(int v) { lastWarmSetAt = android.os.SystemClock.uptimeMillis(); HostLink.cmd("warmth " + v); } });
-        warmRow = levelRow(Icons.Kind.WARM, Icons.Kind.WARM, warm, "warmth");
-        View h1 = Blocks.hair(ctx);
-        g.addView(h1);
-        g.addView(warmRow, Blocks.match());
-        warmRow.setTag(h1);
-        autoSwitch = new Blocks.Switch(ctx, false, new Icons.Toggle.Listener() { @Override public void onToggle(boolean on) { HostLink.cmd("lightauto " + (on ? 1 : 0)); } });
-        autoRow = Blocks.row(ctx, "自动亮度", "Auto", autoSwitch);
-        View h2 = Blocks.hair(ctx);
-        g.addView(h2);
-        g.addView(autoRow, Blocks.match());
-        autoRow.setTag(h2);
-        lightBox = g;
-        body.addView(g, Blocks.gap(ctx, 12));
 
         // 优化机器状态：一条和“回到 Kindle”一样宽的方框，点了按顺序清后台 / 提速 / 省电，下面出一张结果卡片
         optBar = new LinearLayout(ctx);

@@ -97,7 +97,7 @@ public class HomeActivity extends Activity {
     private static final String[] DITHER_V = { "0", "1", "2", "3" };
     private static final String[] MODE_L = { "均衡（少残影、不闪屏）", "高灰度（适合图文、略慢）", "极速（纯黑白、残影较多）" };
     private static final String[] MODE_V = { "0", "1", "2" };
-    private static final String[] FLASH_L = { "不按页数全刷", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" };
+    private static final String[] FLASH_L = { "关闭（不自动全刷）", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" };
     // 宿主默认 KFB_FLASH=8（boot/lib/settings.sh）；选项里没有 8 时设置页会错误地显示成“不按页数全刷”
     private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
     private static final String[] SETTLE_L = { "关", "快（40 毫秒）", "标准（120 毫秒）", "强（250 毫秒）" };

@@ -217,11 +217,15 @@ public class HostSettingsActivity extends Activity {
     private void buildDisplay() {
         section("方向");
         stepper("屏幕旋转", "画面顺时针转。同向翻转（0°↔180° / 90°↔270°）立即生效；横竖互换会弹窗确认后重启 Android（约 20 秒）。",
-            "KFB_ROTATE", new String[] { "竖屏（0°）", "倒过来（180°）", "横屏（90°，会重启）", "横屏（270°，会重启）" },
+            "KFB_ROTATE", new String[] { "竖屏（0°）", "倒过来（180°）", "横屏 90°（充电口在右，会重启）", "横屏 270°（充电口在左，会重启）" },
             new String[] { "0", "180", "90", "270" }, "0", null);
         if ("1".equals(host.get("ACCEL_HW"))) {
             stepper("重力自动翻转（0°↔180°）", "左右手翻转自动倒屏，实体翻页键同步对调",
                 "KFB_AUTO_ROTATE", new String[] { "关", "开" }, new String[] { "0", "1" }, "1", null);
+        }
+        if ("1".equals(host.get("PAGE_KEYS_HW"))) {
+            stepper("翻转实体翻页键", "对调上下实体翻页键（立即生效）",
+                "PAGE_KEYS_SWAP", new String[] { "默认", "翻转" }, new String[] { "0", "1" }, "0", null);
         }
         section("刷新模式（与单应用优化统一，全部自带去残影）");
         stepper("全局刷新模式", "高清：最锐利 · 均衡：推荐 · 快速：快刷+停手补刷 · 极速：A2 最跟手+自动全清残影。选“自定义”才展开下方细项。",
@@ -254,7 +258,7 @@ public class HostSettingsActivity extends Activity {
         stepper("界面刷新节奏", "30 Hz 最省电；60 Hz 触摸更跟手（耗电略增）。重启 Android 后生效。",
             "KFB_HZ", new String[] { "30 Hz（省电）", "60 Hz（更跟手）" }, new String[] { "30", "60" }, "30", null);
         stepper("整屏闪刷周期", "每翻这么多页，整个屏幕黑白闪一下，彻底清掉残影。",
-            "KFB_FLASH", new String[] { "不按页数闪", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" },
+            "KFB_FLASH", new String[] { "关闭（不自动全刷）", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" },
             new String[] { "0", "1", "3", "6", "8", "10", "20" }, "8", null);
         section("画面");
         stepper("浅色过滤", Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0", null);

@@ -48,7 +48,10 @@ wifi_ps_tick() {
         off) wifi_ps_off ;;
         *)
             # 看门狗每轮都跑：uptime / 计数 / 上次的值用 read 读，不再开 cut / cat 子进程（GitHub #30）
-            d=$(wifi_dev); read -r now _ < /proc/uptime; now=${now%%.*}
+            d=$(wifi_dev)
+            _os=; [ -r /sys/class/net/$d/operstate ] && read -r _os < /sys/class/net/$d/operstate
+            [ "$_os" = up ] || return 0
+            read -r now _ < /proc/uptime; now=${now%%.*}
             rx=; [ -r /sys/class/net/$d/statistics/rx_bytes ] && read -r rx < /sys/class/net/$d/statistics/rx_bytes
             case "$rx" in ''|*[!0-9]*) rx=0 ;; esac
             pt=; prx=; [ -r $W/wifi.rx ] && read -r pt prx _ < $W/wifi.rx
@@ -67,11 +70,11 @@ wifi_ps_tick() {
                 esac
                 [ $((now - dl_t)) -ge 0 ] && [ $((now - dl_t)) -lt 35 ] && busy=dl   # 弱网下载期间也关 Wi-Fi 省电（/proc/uptime 单调秒）
             fi
-            dt=$((now - pt)); [ $dt -gt 0 ] && [ $(( (rx - prx) / dt )) -ge ${WIFI_BUSY_BPS:-16384} ] && busy=rx   # ≥ 16 KB/s 下载/同步时临时关省电，避免后台心跳误唤醒射频
+            dt=$((now - pt)); [ $dt -gt 0 ] && [ $(( (rx - prx) / dt )) -ge ${WIFI_BUSY_BPS:-65536} ] && busy=rx   # ≥ 64 KB/s 下载/同步时临时关省电，避免后台心跳误唤醒射频
             if [ -n "$busy" ]; then echo $now > $W/wifi.busy; wifi_ps_off
             elif [ -f $W/wifi.ps ]; then
                 wb=; [ -r $W/wifi.busy ] && read -r wb < $W/wifi.busy; case "$wb" in ''|*[!0-9]*) wb=0 ;; esac
-                [ $((now - wb)) -ge 60 ] && wifi_ps_restore
+                [ $((now - wb)) -ge 180 ] && wifi_ps_restore
             fi ;;
     esac
 }
@@ -225,8 +228,20 @@ net_heal() {
     [ -f $W/booted ] || return 0
     nh_why=$1
     net_frozen && { t "net check ($nh_why): android frozen/saver, skipping"; return 0; }
+    [ "$nh_why" = resume ] && rm -f $W/net.fail
     # 醒来以后 Kindle 要几秒到几十秒才重新连上 Wi-Fi：等它（最多 90 秒）。Kindle 自己没网（Wi-Fi 关着、飞行模式）就不是我们的事
-    i=0; while ! net_host_up && ! net_frozen && [ $i -lt 45 ]; do sleep 2; i=$((i + 1)); done
+    _nh_nudged=0
+    i=0; while ! net_host_up && ! net_frozen && [ $i -lt 45 ]; do
+        if [ "$nh_why" = resume ] && [ $_nh_nudged = 0 ] && [ $i -eq 3 ]; then
+            _nh_nudged=1
+            if [ "$(wifi_state 2>/dev/null)" = 1 ]; then
+                t "net check (resume): wifi still down after 6s, nudging wifid/cmd"
+                vd_timeout 5 lipc-set-prop com.lab126.cmd ensureConnection "wifi" >/dev/null 2>&1 || true
+                vd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 1 >/dev/null 2>&1 || true
+            fi
+        fi
+        sleep 2; i=$((i + 1))
+    done
     net_frozen && { t "net check ($nh_why): android frozen/saver while waiting, skipping"; return 0; }
     net_host_up || { t "net check ($nh_why): kindle has no network itself, nothing to do"; return 0; }
     net_sig > $W/netheal.sig 2>/dev/null     # 这次检查开始时的网络：探测失败后和现在比，变了就是 Wi-Fi 在探测的时候被重建，不是真断网

@@ -666,6 +666,15 @@ static const int lightf_t[4] = { 256, 235, 220, 200 };
 static int lf_on = 0;                 /* the light filter is applied by lightf_pass, not by the table */
 static uint8_t lf_ct = 255, lf_cd = 255;   /* curve value of the threshold / of threshold - LIGHTF_EDGE (not inverted) */
 static int lut_is_id = 0;             /* 1 when lut[i] == i for all i (skip redundant second-pass LUT in NEON) */
+static int g_dark_frame = 0;          /* 1 when g_invert == 0 and current frame is dark-majority (>60% luma < 64) */
+static uint8_t lut_day[256], lut_dark[256];
+
+static void lut_update_id(void)
+{
+    int id = 1;
+    for (int i = 0; i < 256; i++) if (lut[i] != (uint8_t)i) { id = 0; break; }
+    lut_is_id = id;
+}
 
 static void build_lut(double gamma)
 {
@@ -676,16 +685,59 @@ static void build_lut(double gamma)
        above) */
     double e = gamma * (g_darken ? 1.8 : 1.0);
     if (e > DARKEN_MAX_EXP) e = DARKEN_MAX_EXP;
-    for (int i = 0; i < 256; i++)
-        lut[i] = (uint8_t)(pow(i / 255.0, e) * 255.0 + 0.5);
+    for (int i = 0; i < 256; i++) {
+        lut_day[i] = (uint8_t)(pow(i / 255.0, e) * 255.0 + 0.5);
+        lut_dark[i] = (uint8_t)(255.0 - pow((255 - i) / 255.0, e) * 255.0 + 0.5);
+    }
     int t = lightf_t[g_lightf];
     lf_on = t <= 255;
-    if (lf_on) { lf_ct = lut[t]; lf_cd = lut[t - LIGHTF_EDGE]; }
-    if (g_invert)
-        for (int i = 0; i < 256; i++) lut[i] = (uint8_t)(255 - lut[i]);
-    int id = 1;
-    for (int i = 0; i < 256; i++) if (lut[i] != (uint8_t)i) { id = 0; break; }
-    lut_is_id = id;
+    if (lf_on) { lf_ct = lut_day[t]; lf_cd = lut_day[t - LIGHTF_EDGE]; }
+    if (g_invert) {
+        g_dark_frame = 0;
+        for (int i = 0; i < 256; i++) lut[i] = (uint8_t)(255 - lut_day[i]);
+    } else {
+        memcpy(lut, g_dark_frame ? lut_dark : lut_day, 256);
+    }
+    lut_update_id();
+}
+
+/* Detect app-native dark/night mode frames when g_invert == 0 (>60% sampled pixels with luma < 64).
+   Switches lut between lut_dark (symmetric dark-mode contrast curve) and lut_day. Returns 1 if mode changed. */
+static int detect_dark_frame(const uint8_t *shm, int page, int is_y8)
+{
+    if (g_invert) {
+        if (g_dark_frame) { g_dark_frame = 0; build_lut(g_gamma); return 1; }
+        return 0;
+    }
+    long dark = 0, tot = 0;
+    if (is_y8 && fby8map) {
+        for (int y = 8; y < LH; y += 16) {
+            const uint8_t *r = fby8map + (size_t)y * LW;
+            for (int x = 8; x < LW; x += 16) {
+                if (r[x] < 64) dark++;
+                tot++;
+            }
+        }
+    } else if (shm) {
+        const uint8_t *base = page_base(shm, page);
+        for (int y = 8; y < LH; y += 16) {
+            const uint8_t *r = base + (size_t)y * LW * 4;
+            for (int x = 8; x < LW; x += 16) {
+                const uint8_t *p = r + (size_t)x * 4;
+                int y8 = (77 * p[0] + 150 * p[1] + 29 * p[2]) >> 8;
+                if (y8 < 64) dark++;
+                tot++;
+            }
+        }
+    }
+    int is_dark = (tot > 0 && dark * 100 > tot * 60);
+    if (is_dark != g_dark_frame) {
+        g_dark_frame = is_dark;
+        memcpy(lut, g_dark_frame ? lut_dark : lut_day, 256);
+        lut_update_id();
+        return 1;
+    }
+    return 0;
 }
 
 /* the light filter on converted gray rows y0..y1 of img (w x h, stride): a pixel at least as light as the threshold
@@ -694,7 +746,7 @@ static void build_lut(double gamma)
    pixels are skipped, so a white page costs one compare per pixel. */
 static void lightf_pass(uint8_t *img, int stride, int w, int h, int y0, int y1)
 {
-    if (!lf_on || w <= 0) return;
+    if (!lf_on || g_dark_frame || w <= 0) return;
     const uint8_t m = g_invert ? 0xFF : 0;     /* v ^ m = the value before the inversion */
     const uint8_t ct = lf_ct, cd = lf_cd, white = (uint8_t)(255 ^ m);
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
@@ -1290,7 +1342,7 @@ static void set_wfm(FBInkConfig *c, int mode, WFM_MODE_INDEX_T auto_wfm)
        page turn even with KFB_FLASH=0 (PW6 field report 2026-11-26; the KFB_SMOOTH=2 default since the 11-22 versions also
        adds a GL16 FULL clean-up 350 ms after every DU change). Inverted, these go out PARTIAL (GL16 / GLRC16: only the pixels
        that changed are driven, no flash); a real flash (M_FULL: KFB_FLASH count, manual refresh, NEWWIN) stays a flash. */
-    if (g_invert && mode != M_FULL && c->is_flashing &&
+    if ((g_invert || g_dark_frame) && mode != M_FULL && c->is_flashing &&
         (c->wfm_mode == WFM_REAGL || c->wfm_mode == WFM_GL16 || c->wfm_mode == WFM_GC16 ||
          c->wfm_mode == WFM_GLRC16 || c->wfm_mode == WFM_GCC16)) {
         if (!use_color_wfm) c->wfm_mode = WFM_GL16;
@@ -1582,7 +1634,7 @@ static int img_box(const uint8_t *buf, int w, int h, int *bx0, int *by0, int *bx
        tile inside [40, 215], falsely flagging plain text pages as one giant photo and triggering QPASS / dithering
        on every page turn. Reject page-sized boxes dominated by a single flat mid-gray tone (<= 2 populated mid-gray
        bins with >= 60% of sampled pixels in one bin); real photos / manga pages have multi-tone gradients. */
-    if (tot_s > 0 && (long)(x1 - x0) * (y1 - y0) >= (long)W * H * 40 / 100) {
+    if (tot_s > 0 && (g_dark_frame || (long)(x1 - x0) * (y1 - y0) >= (long)W * H * 40 / 100)) {
         long max_bin = 0;
         int mid_bins = 0;
         for (int b = 0; b < 16; b++) {
@@ -1590,6 +1642,7 @@ static int img_box(const uint8_t *buf, int w, int h, int *bx0, int *by0, int *bx
             if (b >= 2 && b <= 13 && hist[b] * 50 >= tot_s) mid_bins++;
         }
         if (max_bin * 100 >= tot_s * 60 && mid_bins <= 2) return 0;
+        if (g_dark_frame && (hist[0] + hist[1] + hist[2] + hist[3]) * 100 >= tot_s * 60 && mid_bins <= 2) return 0;
     }
     *bx0 = x0; *by0 = y0; *bx1 = x1; *by1 = y1;
     return n;
@@ -1633,7 +1686,7 @@ static int push_y8(const uint8_t *buf, const uint8_t *rgba_buf, int x, int y, in
     int use_color = rgba_buf != NULL;
     /* inverted (see set_wfm): the clean-up / quality pass exist to re-drive what is already there with 16 grays, which only
        a FULL update does - and FULL flashes an inverted (black) page. Skip them; the picture is already on the panel. */
-    if (g_invert && !use_color && !g_color_bpp32 && (mode == M_CLEAN || mode == M_QPASS)) return 1;
+    if ((g_invert || g_dark_frame) && !use_color && !g_color_bpp32 && (mode == M_CLEAN || mode == M_QPASS)) return 1;
     FBInkConfig c = cfg;
     c.dithering_mode = g_no_hwdither ? HWD_PASSTHROUGH : dither;
     c.ignore_alpha = !(use_color || g_color_bpp32);
@@ -1897,8 +1950,11 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
     }
     int use_color = color_active();
     int is_y8 = (page == PAGE_Y8 && fby8_ok() && !use_color);
+    if (detect_dark_frame(shm, page, is_y8)) {
+        ly0 = 0; ly1 = LH; py0 = 0; py1 = H;
+    }
     int y8_zerocopy = is_y8 && !g_rot && prev_valid && !force_full && !fr_valid && !bg_dirty && !newwin_until &&
-                      ((fast_scroll && !g_invert) || (!fast_scroll && lut_is_id && !lf_on));
+                      ((fast_scroll && !g_invert) || (!fast_scroll && lut_is_id && (!lf_on || g_dark_frame)));
     if (is_y8) {
         if (g_rot) {
             if (ly1 > ly0) {
@@ -2866,6 +2922,8 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                 if ((r == 0 || r == 90 || r == 180 || r == 270) && r % 180 == g_rot % 180 && r != g_rot) {
                     fprintf(stderr, "epd: rotate %d -> %d\n", g_rot, r);
                     g_rot = r;
+                    if (cur_y8) memset(cur_y8, 0xff, (size_t)W * H);
+                    if (g_color_bpp32 && cur_rgba) memset(cur_rgba, 0xff, (size_t)W * H * 4);
                     full = 1;
                     qp_valid = 0; qp_n = 0; qp_lowq = 0;
                     scroll_dirty = 0; scroll_raw_y8 = 0;

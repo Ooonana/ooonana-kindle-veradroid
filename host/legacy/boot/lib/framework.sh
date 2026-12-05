@@ -425,6 +425,8 @@ framework_start() {
           for s in $fw_svc; do start $s >/dev/null 2>&1; done ) & fw_svp=$!
         # 框架要重新启动（冷启动约一分钟）：先告诉用户在等什么，不然屏幕上是停之前存下的那一帧，点了没反应
         fw_wait_screen || splash "正在恢复 Kindle 界面，大约需要一分钟…" 36
+        # X/framework 启动约 2-3 秒时会重刷白色背景盖掉等待屏：3 秒后补画一次，避免纯白屏
+        ( sleep 3; [ -d "$FWD" ] && { [ "$VP_MODE" = fb ] && vp_show || splash "正在恢复 Kindle 界面，大约需要一分钟…" 36; } ) </dev/null >/dev/null 2>&1 &
         fw_wait_ready
         i=0; while kill -0 $fw_svp 2>/dev/null && [ $i -lt 150 ]; do usleep 200000; i=$((i + 1)); done
         kill -0 $fw_svp 2>/dev/null && t "fw: framework / services still starting after the wait: not waiting any longer"
@@ -451,7 +453,20 @@ framework_start() {
     fi
     if [ -f $W/usb.switched ]; then
         rm -f $W/usb.switched
-        t "fw: usb switch active, skipping delayed post-resume tasks"
+        t "fw: usb switch active, waiting for USB unplug to restore library entry"
+        ( cd / && setsid sh -c '
+            W=$1; VD=$2; SYS=$3; t() { :; }
+            _i=0
+            while [ $_i -lt 15 ]; do [ -d /mnt/us/documents ] || break; sleep 2; _i=$((_i + 1)); done
+            _i=0
+            while [ ! -d /mnt/us/documents ] && [ $_i -lt 1200 ]; do sleep 3; _i=$((_i + 1)); done
+            [ -d /mnt/us/documents ] || exit 0
+            [ -f "$W/pid" ] && kill -0 "$(cat "$W/pid" 2>/dev/null)" 2>/dev/null && exit 0
+            sleep 3
+            [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && launcher_ensure
+            L="/mnt/us/documents/VeraDroid 启动.sh"
+            [ -f "$L" ] && lipc-set-prop com.lab126.scanner reScanFile "$L" 2>/dev/null || true
+        ' _ "$W" "$VD" "$SYS" </dev/null >/dev/null 2>&1 & )
     else
         ( cd / && setsid sh -c 'sleep 10; [ -f "$1/usb.switched" ] && exit 0; [ -d /mnt/base-us/documents ] || exit 0; W=$1; VD=$2; SYS=$3; dm0=$4; dm1=$5; t() { :; }; [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && { launcher_ensure; fw_tidy_crash; }; if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi' _ "$W" "$VD" "$SYS" "$dm0" "$dm1" </dev/null >/dev/null 2>&1 & )
     fi

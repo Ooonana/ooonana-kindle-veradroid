@@ -45,10 +45,17 @@ escape_text() {
     case "${G_TWO_TAP:-1}:${G_TWO_TAP_ACT:-clear}" in 1:kindle|1:return) echo "两指轻点回到 Kindle"; return ;; esac
     echo "Android 可能卡住了，请稍候"
 }
-# 交给桌面（VeraHome 的 HostService）处理的手势：它收到就把文件删掉。2 秒后文件还在 = Android 没接，换成“没有响应”，留 3 秒
+# 交给桌面（VeraHome 的 HostService）处理的手势：它收到就写 $X/home/act.ack 并把文件删掉。3 秒后文件还在且无 ack = Android 没接，换成“没有响应”，留 3 秒
 watch_ctl() {   # watch_ctl <ctl 里的文件名>
     [ "${GESTURE_HINT:-all}" = off ] && return 0
-    ( sleep 2; [ -e $X/ctl/$1 ] && { echo "[$(date +%T)] no response: $1" >> $AL; badge 3000 "$POS" stuck "NO RESPONSE|没有响应|$(escape_text)"; } ) </dev/null >/dev/null 2>&1 &
+    ( sleep 3
+      [ -e "$X/ctl/$1" ] || exit 0
+      if [ -f "$X/home/act.ack" ] && [ ! -L "$X/home/act.ack" ] && [ ! "$X/ctl/$1" -nt "$X/home/act.ack" ]; then
+          _ack=$(head -n 1 "$X/home/act.ack" 2>/dev/null)
+          [ "$_ack" = "$1" ] && exit 0
+      fi
+      echo "[$(date +%T)] no response: $1" >> $AL
+      badge 3000 "$POS" stuck "NO RESPONSE|没有响应|$(escape_text)" ) </dev/null >/dev/null 2>&1 &
 }
 # 回到 Kindle 必须总能做到。命令监听一次只做一条：Android 换页卡死时它可能还卡在上一条命令里，exit 排在后面一直轮不到
 # （2026-11-21 用户：番茄卡住后“回到 Kindle”没反应，只能强制重启；同一天 PW5 512 MB 的诊断里番茄编译把交换区占满）。

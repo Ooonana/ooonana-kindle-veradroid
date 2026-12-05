@@ -412,7 +412,21 @@ public class StoreActivity extends Activity {
         if (a.user) sb.append("\n\n用户上传的应用由上传者提供。有问题（侵权、不安全、打不开）请到 veradroid.wenjin.jp/store/apps 点它旁边的“举报 / 下架”。");
         int inst = installed(a.pkg);
         new VeraDialog.Builder(this).title(a.name).message(sb.toString()).negative("关闭", null)
-            .positive(inst <= 0 ? "安装" : (inst < a.versionCode ? "更新" : "重新安装"), new Runnable() { @Override public void run() { install(a); } }).show();
+            .positive(inst <= 0 ? "安装" : (inst < a.versionCode ? "更新" : "重新安装"), new Runnable() { @Override public void run() { confirmOrInstall(a); } }).show();
+    }
+
+    private void confirmOrInstall(final App a) {
+        int inst = installed(a.pkg);
+        if (inst > 0 && inst >= a.versionCode && (a.id <= 0 || a.id != JOB_ID.get())) {
+            new VeraDialog.Builder(this)
+                .title("重新安装")
+                .message("「" + a.name + "」已安装当前或更新版本，确定要重新下载并覆盖安装吗？")
+                .negative("取消", null)
+                .positive("重新安装", new Runnable() { @Override public void run() { install(a); } })
+                .show();
+            return;
+        }
+        install(a);
     }
 
     private void render() {
@@ -498,9 +512,9 @@ public class StoreActivity extends Activity {
             col.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { detail(a); } });
             Ui.fast(col);
             View btn = Blocks.on(this) ? Blocks.button(this, label, true, new View.OnClickListener() {
-                @Override public void onClick(View v) { install(a); }
+                @Override public void onClick(View v) { confirmOrInstall(a); }
             }) : Ui.button(this, label, 15, true, new View.OnClickListener() {
-                @Override public void onClick(View v) { install(a); }
+                @Override public void onClick(View v) { confirmOrInstall(a); }
             });
             if (btn instanceof TextView) { ((TextView) btn).setSingleLine(true); ((TextView) btn).setGravity(Gravity.CENTER); }
             card.addView(btn, new LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT));

@@ -79,7 +79,7 @@ public class AppDisplayActivity extends Activity {
     static List<Knob> builtinKnobs(boolean hasScroll) {
         List<Knob> k = new ArrayList<Knob>();
         k.add(new Knob("KFB_SMOOTH", "刷新模式（单独选一项即覆盖全局）", withFollow("高清", "均衡", "快速", "极速"), vals("3", "2", "1", "4")));
-        k.add(new Knob("KFB_FLASH", "每几页整屏去残影", withFollow("不闪", "每页", "3 页", "6 页", "10 页"), vals("0", "1", "3", "6", "10")));
+        k.add(new Knob("KFB_FLASH", "每几页整屏去残影", withFollow("关闭（不自动全刷）", "每页", "3 页", "6 页", "10 页"), vals("0", "1", "3", "6", "10")));
         if (hasScroll) {
             k.add(new Knob("KFB_IMG", "图片灰度（漫画 / 封面用 16 级灰）", withFollow("开", "关"), vals("25", "0")));
         }

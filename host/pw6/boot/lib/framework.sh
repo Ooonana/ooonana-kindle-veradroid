@@ -468,6 +468,8 @@ framework_start() {
         ( grep -qx framework $FWD/stopped 2>/dev/null && start framework >/dev/null 2>&1; fw_start_many $fw_svc ) & fw_svp=$!
         # 框架要重新启动（冷启动约一分钟）：告诉用户在等什么，不然屏幕上是停之前存下的那一帧，点了没反应
         fw_wait_screen || splash "正在恢复 Kindle 界面，大约需要一分钟…" 36
+        # X/framework 启动约 2-3 秒时会重刷白色背景盖掉等待屏：3 秒后补画一次，避免纯白屏
+        ( sleep 3; [ -d "$FWD" ] && { [ "$VP_MODE" = fb ] && vp_show || splash "正在恢复 Kindle 界面，大约需要一分钟…" 36; } ) </dev/null >/dev/null 2>&1 &
         fw_wait_ready
         # upstart 的 `start framework` 要等框架自己的 post-start（lipc-wait-event -s 0 … FrameworkStarted，没有超时）：框架起不来时
         # 以前这里就永远等下去，返回 Kindle 的整个流程（和之后的“启动”）一起卡死（PW5 512 MB 模拟器实测卡了 18 分钟）。

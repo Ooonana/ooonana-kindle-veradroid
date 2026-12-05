@@ -375,8 +375,17 @@ readahead_restore() {
     return 0
 }
 
-# 保护前台运行中的微信读书（com.tencent.weread.eink）：非阻塞写入 oom_score_adj=-500，降低 512MB 机型被杀风险
+# 保护桌面（com.veradroid.home, -700）和前台运行中的微信读书（com.tencent.weread.eink, -500）：降低 512MB 机型 LMK 误杀风险
 weread_fg_protect() {
+    for _vh_id in $(pidof com.veradroid.home 2>/dev/null); do
+        case "$_vh_id" in ''|*[!0-9]*) continue ;; esac
+        [ -w "/proc/$_vh_id/oom_score_adj" ] || continue
+        _vh_cur=; read -r _vh_cur < "/proc/$_vh_id/oom_score_adj" 2>/dev/null || continue
+        case "$_vh_cur" in ''|-700|*[!0-9-]*) continue ;; esac
+        if [ "$_vh_cur" -gt -700 ] 2>/dev/null; then
+            echo -700 > "/proc/$_vh_id/oom_score_adj" 2>/dev/null || true
+        fi
+    done
     _wfp_pids=$(pidof com.tencent.weread.eink 2>/dev/null)
     [ -n "$_wfp_pids" ] || return 0
     for _wfp_id in $_wfp_pids; do

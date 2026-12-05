@@ -49,10 +49,24 @@ public class HostService extends Service {
         // 宿主在桌面起来之前就写好的提示（开机时 apps 文件夹里的 APK 装不上）
         handler.post(new Runnable() { @Override public void run() {
             boolean lockReq = false;
+            boolean panelReq = false;
             String[] l = new File(HostLink.CTL).list();
             if (l != null) for (String n : l) {
                 if (n.startsWith("notice.")) handle(n);
-                else if (n.equals("act.lock")) { File lf = new File(HostLink.CTL + n); if (isRootRegularFile(lf)) { deleteCtl(lf); lockReq = true; } }
+                else if (n.equals("act.lock")) { File lf = new File(HostLink.CTL + n); if (isRootRegularFile(lf)) { writeActAck(n); deleteCtl(lf); lockReq = true; } }
+                else if (n.equals("act.panel")) {
+                    File pf = new File(HostLink.CTL + n);
+                    if (isRootRegularFile(pf)) {
+                        long age = System.currentTimeMillis() - pf.lastModified();
+                        writeActAck(n);
+                        deleteCtl(pf);
+                        if (age >= -3000L && age < 3000L) {
+                            panelReq = true;
+                        } else {
+                            android.util.Log.i("VeraHome", "ctl: dropped stale " + n);
+                        }
+                    }
+                }
                 // 桌面还没开始听时宿主留下的手势（开机时下划、桌面进程被杀重启的那几秒）：已经过时，删掉、不执行。
                 // 以前留着不管：老的宿主脚本用 touch 发手势，文件一直在就再也收不到事件，之后每次下划都“没有响应”
                 else if (n.startsWith("act.")) { deleteCtl(new File(HostLink.CTL + n)); android.util.Log.i("VeraHome", "ctl: dropped stale " + n); }
@@ -61,6 +75,7 @@ public class HostService extends Service {
             // 避免 512MB 机型 LMK 杀掉桌面后 START_STICKY 重建在阅读中途误弹锁屏。
             handle("lock.reset");
             if (lockReq || !LockScreen.isUnlocked(HostService.this)) LockScreen.show(HostService.this);
+            else if (panelReq && !LockScreen.showing()) Panel.open(HostService.this);
         } });
         watchForeground();
         AppProf.migrate(this);
@@ -264,6 +279,15 @@ public class HostService extends Service {
 
     private static Context appCtx;
 
+    private static void writeActAck(String name) {
+        if (name == null || name.length() == 0) return;
+        try {
+            byte[] data = (name + "\n").getBytes("UTF-8");
+            File ack = new File(HostLink.KFB + "home/act.ack");
+            if (!HostLink.writeAtomic(ack, data)) writeFileInPlace(ack, data);
+        } catch (Throwable ignored) { }
+    }
+
     private static void deleteCtl(File f) {
         if (f == null) return;
         if (f.delete() || !f.exists()) return;
@@ -361,6 +385,7 @@ public class HostService extends Service {
             deleteCtl(f);
             if (LockScreen.enabled(this)) { LockScreen.clear(this); VeraToast.show(this, "锁屏密码已清除"); }
         } else if (name.startsWith("act.")) {
+            writeActAck(name);
             deleteCtl(f);
             Perf.begin();   // 宿主手势到达：从这里算面板 / 切换器打开用了多久
             String act = name.substring(4);

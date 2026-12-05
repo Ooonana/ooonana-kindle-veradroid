@@ -146,7 +146,15 @@ display_start() {
     while [ $ds_i -lt 25 ] && kill -0 "$ds_p" 2>/dev/null && ! ls -l /proc/$ds_p/fd 2>/dev/null | grep -q 'epd\.fifo'; do usleep 20000; ds_i=$((ds_i + 1)); done
     t "display: bridge pid $ds_p (ready after $((ds_i * 20)) ms)"
 }
-display_stop() { alive $W/epd.pid && kill "$(cat $W/epd.pid)" 2>/dev/null; rm -f $W/epd.pid $W/rotate $W/rotate.live; }
+display_stop() {
+    if alive $W/epd.pid; then
+        _ep=$(cat $W/epd.pid 2>/dev/null)
+        kill "$_ep" 2>/dev/null
+        _ei=0; while [ $_ei -lt 20 ] && kill -0 "$_ep" 2>/dev/null; do usleep 100000 2>/dev/null || sleep 1; _ei=$((_ei + 1)); done
+        kill -0 "$_ep" 2>/dev/null && kill -9 "$_ep" 2>/dev/null
+    fi
+    rm -f $W/epd.pid $W/rotate $W/rotate.live
+}
 
 # 宿主命名空间（chroot）模式：3.0 内核（PW2 / PW3 / Oasis 1/2 / Voyage / 入门款 2014、2016）没有任何命名空间。
 # Android 直接 chroot 进 $R，和 Kindle 共用进程、挂载和网络。保护 Kindle 的手段：
@@ -293,6 +301,19 @@ sysfont_mount() {     # 容器里（run_in_ns），/dev 的 tmpfs 建好之后�
     fi
     echo "veradroid: system font $sf_src not mounted, stock fonts" >&2
     return 0
+}
+hosts_prepare() {     # 屏蔽微信读书 RDelivery/RConfig 热更新域名（不动 weread.qq.com / i.weread.qq.com）
+    _hs=$R/system/etc/hosts
+    [ -f "$_hs" ] || return 0
+    cp "$_hs" "$W/hosts" 2>/dev/null || return 0
+    for _hd in rdelivery.qq.com p.rdelivery.qq.com t.rdelivery.qq.com content.rconfig.qq.com t.rconfig.qq.com; do
+        grep -q "[[:space:]]$_hd\$" "$W/hosts" 2>/dev/null || echo "0.0.0.0 $_hd" >> "$W/hosts"
+    done
+    chmod 644 "$W/hosts" 2>/dev/null || true
+}
+hosts_mount() {
+    [ -s "$W/hosts" ] && [ -f "$R/system/etc/hosts" ] || return 0
+    mount --bind "$W/hosts" "$R/system/etc/hosts" 2>/dev/null || true
 }
 sysbin_wrap_mount() {   # 容器里（run_in_ns），/dev 的 tmpfs 建好之后、换根之前
     # 两个系统程序换成 boot/ 里的小脚本（原因写在脚本里）：
@@ -589,6 +610,7 @@ container_start() {
     webview_prepare       # 网页内核（WEBVIEW=alt，run_in_ns 绑进去）
     alarmfix_prepare      # AlarmManager 的 timerfd（run_in_ns 绑进去）
     sysfont_prepare       # 系统字体：生成 $W/sysfont（run_in_ns 绑进去）
+    hosts_prepare         # 容器 /etc/hosts：屏蔽 RDelivery/RConfig 热更新域名
     fstrim_defuse
     appdata_owner_fix      # VeraHome 的数据目录属主要和 packages.list 一致，否则 installd 不让它有数据目录
     type saver_tree_fix >/dev/null 2>&1 && saver_tree_fix     # 屏保文件夹 / 转换缓存的主人（桌面 uid 变了、被 root 动过），saver.sh
@@ -825,6 +847,7 @@ run_in_ns() {
         [ -d $VD/fonts ] && mount --bind $VD/fonts $R/data/media/0/Fonts
         chmod 777 $R/data/media/0/Fonts 2>/dev/null
         sysfont_mount        # 系统字体（SYSTEM_FONT）：上面 sysfont_prepare 准备好的才绑
+        hosts_mount          # 容器 /etc/hosts（hosts_prepare）
         sysbin_wrap_mount    # dex2oat / cmd 的包装（boot/*-wrap.sh）
         alarmfix_mount       # AlarmManager 的 timerfd（alarmfix_prepare 改好的副本）
         nocap_mount          # healthd 不带 CAP_BLOCK_SUSPEND / CAP_WAKE_ALARM（冻结时不挂唤醒源，待机能休眠）

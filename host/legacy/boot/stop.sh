@@ -188,6 +188,11 @@ zram_restore
 wifi_ps_restore
 [ -z "$RS" ] && wifi_restore_iface
 rm -f $W/cmdline $W/power.fifo
+if [ -f $W/usb.switched ] && [ -z "$RS" ] && [ -z "$SHUT" ]; then
+    sys_holders_kill
+    sync 2>/dev/null || true
+    storage_umount
+fi
 if [ -n "$RS" ]; then rm -f $W/restarting; elif [ -z "$SHUT" ]; then framework_start; fi
 rm -f $W/usb.switched
 [ -n "$SHUT" ] && vdkaf_stop 2>/dev/null      # Kindle 在关机：顶替框架的 vdkaf（KINDLE_UI=stop）不用再留

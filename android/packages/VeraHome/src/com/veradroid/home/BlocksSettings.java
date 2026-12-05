@@ -25,7 +25,7 @@ final class BlocksSettings {
     private final SharedPreferences prefs;
 
     static final String[] SMOOTH_L = { "自定义", "快速", "均衡", "高清", "极速" };
-    static final String[] FLASH_L = { "不按页数", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" };
+    static final String[] FLASH_L = { "关闭（不自动全刷）", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" };
     static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
     static final String[] CONTRAST_L = { "1.0 柔和", "1.3 标准", "1.6 较黑", "1.9 很黑", "2.2 最黑" };
     static final String[] CONTRAST_V = { "1.0", "1.3", "1.6", "1.9", "2.2" };
@@ -39,7 +39,7 @@ final class BlocksSettings {
     static final String[] MODE_V = { "0", "1", "2", "3" };
     static final String[] ANIM_L = { "关", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
     static final String[] ANIM_V = { "0", "1", "2", "3", "4", "5" };
-    static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°", "倒竖 180°", "反横 270°" };
+    static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°（充电口在右）", "倒竖 180°", "横屏 270°（充电口在左）" };
     static final String[] ROTATE_V = { "0", "90", "180", "270" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };
     static final String[] HZ_V = { "30", "60" };
@@ -379,6 +379,14 @@ final class BlocksSettings {
                 @Override public void onToggle(boolean on) {
                     host("KFB_AUTO_ROTATE=" + (on ? "1" : "0"));
                     UiMode.guide(a, on ? "已开启重力自动翻转（0°↔180°）" : "已关闭重力自动翻转");
+                }
+            })));
+        }
+        if ("1".equals(cfg.get("PAGE_KEYS_HW"))) {
+            add(hw, Blocks.row(a, "翻转实体翻页键", "对调上下实体翻页键（立即生效）", toggle("1".equals(cfg.get("PAGE_KEYS_SWAP")), new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) {
+                    host("PAGE_KEYS_SWAP=" + (on ? "1" : "0"));
+                    UiMode.guide(a, on ? "已翻转实体翻页键方向" : "已恢复默认实体翻页键方向");
                 }
             })));
         }
