@@ -1,7 +1,7 @@
 {
-  "updated_at": "2026-12-05 21:15 JST",
+  "updated_at": "2026-12-05",
   "summary": {
-    "fixed": 105,
+    "fixed": 113,
     "verifying": 0,
     "located": 4,
     "investigating": 6,
@@ -1276,6 +1276,96 @@
       "status": "fixed",
       "note": "已修复离线安装器脚本入口与固件 5.20.1 兼容问题",
       "updated_at": "2026-11-07"
+    },
+    {
+      "id": "VD-077",
+      "reporter": "🌀mosquito",
+      "source": "小红书1群",
+      "device": "KPW5 (4.9 内核)",
+      "problem": "升级 K49 2.10.17 报代码 30：提示离线包是 PW6 用的",
+      "status": "fixed",
+      "note": "已定位 K49 2.10.15–2.10.17 打包时 manifest.json product 误写为 veradroid-pw6；已秒修 2.10.17 整包、parts 与全部 bootstrap-k49*.json 并上线验证通过。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-078",
+      "reporter": "momo",
+      "source": "小红书2群",
+      "device": "KPW3 (Mini)",
+      "problem": "VeraDroid Mini 面板缺少屏幕方向旋转切换按钮",
+      "status": "fixed",
+      "note": "Mini v0.2.2 在下拉控制面板新增「方向：竖屏 / 横屏 / 倒置 / 反横」一键循环切换（0°↔180° 即时生效，90°/270° 重进生效）。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-079",
+      "reporter": "以游无穷者",
+      "source": "小红书2群",
+      "device": "Mini 安装脚本",
+      "problem": "documents/ 里残留 0.1.0 旧离线包导致重装一直原地装回旧版",
+      "status": "fixed",
+      "note": "Mini v0.2.2 bootstrap-mini.sh 自动比对离线包 build 版本，检测到旧离线包时优先在线拉取最新版，仅在断网时回退旧包。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-080",
+      "reporter": "杨律",
+      "source": "小红书3群",
+      "device": "VeraDroid Mini",
+      "problem": "微信读书弹窗「存储空间不足，无法使用」",
+      "status": "fixed",
+      "note": "Mini v0.2.2 新装默认镜像按剩余空间自动扩至 1792 MB / 1536 MB；无损更新时若旧镜像 <1500 MB 且空间充足自动安全扩容 +512 MB。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-081",
+      "reporter": "呆菇啊",
+      "source": "小红书2群",
+      "device": "KO3 (5.18.2, Mini)",
+      "problem": "排障自检报告显示内存仅剩 12MB / 482MB（误把 Linux 原始 free 当可用内存）",
+      "status": "fixed",
+      "note": "Mini v0.2.2 排障脚本改用 /proc/meminfo 真实 MemAvailable（free+buffers+cached），并建议升级至 v0.2.2 获取 Turbo 引擎与 @lowmem 修复。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-082",
+      "reporter": "社区用户 #34",
+      "source": "官网社区",
+      "device": "PW4 (5.13.6)",
+      "problem": "PW4 固件 5.13.6 (4.1.15-lab126) 暂无对应 binder.ko 内核模块",
+      "status": "planned",
+      "note": "已在社区 #34 回复：当前 PW4 已适配 5.15.1–5.18.1，建议先保留 Hotfix 升级固件或等待后续补充 5.13.6 binder 模块。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-083",
+      "reporter": "Scribe Colorsoft 用户",
+      "source": "实机验证",
+      "device": "Scribe Colorsoft (KSC3)",
+      "problem": "powerd SEGV 崩溃触发背光亮度循环呼吸闪烁",
+      "status": "fixed",
+      "note": "PW6 2.0.22 修复 status.sh/cmd.sh/watchdog.sh 中 powerd 异常重启与亮度读取竞态，避免背光循环呼吸闪烁。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-084",
+      "reporter": "Scribe Colorsoft 用户",
+      "source": "实机验证",
+      "device": "Scribe Colorsoft (KSC3)",
+      "problem": "底部边缘上滑手势及微信读书三分屏区域返回桌面手势不灵敏",
+      "status": "fixed",
+      "note": "PW6 2.0.22（K49 2.10.18 / Legacy 0.9.23 同步）优化 veradroid-input 底部边缘上滑与三分屏返回桌面判定。",
+      "updated_at": "2026-12-05"
+    },
+    {
+      "id": "VD-085",
+      "reporter": "社区用户",
+      "source": "实机验证",
+      "device": "VeraHome 桌面",
+      "problem": "设置页分页割裂、层级重复、图标色彩不统一及动画设置偶发未即时生效",
+      "status": "fixed",
+      "note": "VeraHome 214 (2.0.14) 实现设置页连续分页、去重设置层级、统一单色墨水屏图标，并确保动画开关确定性即时生效。",
+      "updated_at": "2026-12-05"
     }
   ]
 }

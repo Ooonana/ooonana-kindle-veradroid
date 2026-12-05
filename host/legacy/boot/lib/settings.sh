@@ -379,11 +379,12 @@ settings_apply() {
             t "settings: SYSTEM_FONT rejected"
         fi
     fi
-    sa_dns_ch=0; sa_flash_ch=0
+    sa_dns_ch=0; sa_flash_ch=0; sa_anim_ch=0
     grep -q '^DNS_MODE=' "$sfile.upd" 2>/dev/null && sa_dns_ch=1
     grep -q '^KFB_FLASH=' "$sfile.upd" 2>/dev/null && sa_flash_ch=1
+    grep -q '^KFB_ANIM_MODE=' "$sfile.upd" 2>/dev/null && sa_anim_ch=1
     rm -f "$sfile" "$sfile.upd" "$sfile.conf"
-    if [ "$sa_flash_ch" = 1 ] && type appprof_fg >/dev/null 2>&1; then
+    if { [ "$sa_flash_ch" = 1 ] || [ "$sa_anim_ch" = 1 ]; } && type appprof_fg >/dev/null 2>&1; then
         sa_pkg=$(cat $W/appprof.pkg 2>/dev/null)
         if [ -n "$sa_pkg" ]; then
             rm -f $W/appprof.pkg

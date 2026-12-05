@@ -111,15 +111,16 @@ final class BlocksSettings {
         return l;
     }
 
-    /** 一个分组：黑底标题条 + 外框，里面的行用细线隔开。 */
+    /** 一个分组：黑底标题条 + 外框，里面的行用细线隔开；打 split 标让 PageScrollView 按行连续铺满每页不留大段空洞。 */
     private LinearLayout group(LinearLayout content, String title) {
         LinearLayout g = new LinearLayout(a);
         g.setOrientation(LinearLayout.VERTICAL);
+        g.setTag("split");
         g.setBackground(Blocks.frame(a));
         int st = Blocks.stroke(a), sh = Blocks.shade(a);
         g.setPadding(st, st, st + sh, st + sh);
         g.addView(Blocks.header(a, title));
-        content.addView(g, Blocks.gap(a, content.getChildCount() == 0 ? 4 : 14));
+        content.addView(g, Blocks.gap(a, content.getChildCount() == 0 ? 4 : 10));
         return g;
     }
 
@@ -193,7 +194,7 @@ final class BlocksSettings {
         int max = HostLink.num(st, "lightmax", 24);
         int segs = Math.max(1, Math.min(24, max));
         if (HostLink.num(st, "haslight", 1) == 1) {
-            LinearLayout g = group(c, "屏幕光");
+            LinearLayout g = group(c, "☀ 屏幕光");
             Blocks.BlockBar cool = new Blocks.BlockBar(a, segs);
             cool.showValue();
             cool.setMax(max);
@@ -210,7 +211,7 @@ final class BlocksSettings {
             }
         }
         final boolean expert = UiMode.isExpert(a);
-        LinearLayout g = group(c, expert ? "刷新与画质" : "一键阅读场景");
+        LinearLayout g = group(c, expert ? "◐ 刷新与画质" : "◐ 一键阅读场景");
         int sm = Math.max(0, Math.min(4, HostLink.num(cfg, "KFB_SMOOTH", 2)));
         if (pendingSmooth >= 0) {
             if (sm == pendingSmooth || android.os.SystemClock.uptimeMillis() - pendingSmoothAt > 3000L) pendingSmooth = -1;
@@ -295,7 +296,7 @@ final class BlocksSettings {
         final boolean simple = Blocks.simpleMode(a);
         LinearLayout advDisp = simple ? new LinearLayout(a) : null;
         if (advDisp != null) advDisp.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout gAdv = simple ? group(advDisp, "画质与刷新进阶") : g;
+        LinearLayout gAdv = simple ? group(advDisp, "⚙ 画质与刷新进阶") : g;
         add(gAdv, Blocks.row(a, "对比度", "让浅字更黑", new Blocks.Stepper(a, CONTRAST_L, idx(CONTRAST_V, cfg.get("KFB_CONTRAST"), 1), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { host("KFB_CONTRAST=" + CONTRAST_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_CONTRAST", CONTRAST_V[i], CONTRAST_L[i])); } })));
         add(gAdv, Blocks.row(a, "浅色过滤", "把浅灰底漂白", new Blocks.Stepper(a, Panel.LIGHTF_L, idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.Stepper.Listener() {
@@ -308,8 +309,14 @@ final class BlocksSettings {
             @Override public void onClick(View v) { HostLink.cmd("clear"); UiMode.guide(a, "已执行整屏刷新，残影已清除"); } })));
         if (!"0".equals(HostLink.status(a).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(a);
-            add(gAdv, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、跟随手势或固定单手翻页方向", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) { host("KFB_ANIM_MODE=" + ANIM_V[i]); UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", ANIM_V[i], ANIM_L[i])); } })));
+            add(gAdv, Blocks.row(a, animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "可关闭、自动前后页、跟随手势或固定方向（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    String kv = "KFB_ANIM_MODE=" + ANIM_V[i];
+                    if (!"0".equals(ANIM_V[i]) && "0".equals(cfg.get("KFB_SWIPE"))) kv += "\nKFB_SWIPE=2";
+                    host(kv);
+                    VeraToast.show(a, "已生效：翻页动画 → " + ANIM_L[i]);
+                    UiMode.guide(a, UiMode.keyEffect("KFB_ANIM_MODE", ANIM_V[i], ANIM_L[i]));
+                } })));
         }
         if (cfg.containsKey("KFB_IMG")) {
             add(gAdv, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
@@ -317,24 +324,16 @@ final class BlocksSettings {
         }
         add(gAdv, Blocks.row(a, "打开软件时整屏刷新", "切换前台软件时首屏整屏闪刷一次彻底清残影", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); UiMode.guide(a, UiMode.keyEffect("KFB_NEWWIN", on ? "1" : "0", on ? "开" : "关")); } })));
-        LinearLayout fg = group(c, "字体与单应用优化");
-        final String[] uiSizeL = { "小", "中", "大" };
-        int uiSz = Math.max(0, Math.min(2, prefs.getInt("size", 1)));
-        add(fg, Blocks.row(a, "界面字号", "调整桌面与设置界面文字大小", new Blocks.Stepper(a, uiSizeL, uiSz, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) {
-                prefs.edit().putInt("size", i).commit();
-                a.reloadBlocks(BlocksHome.S_DISPLAY);
-                UiMode.guide(a, "界面字号已设为「" + uiSizeL[i] + "」");
-            } })));
+        LinearLayout fg = group(c, "✦ 阅读字号与单应用优化");
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
-        add(fg, Blocks.row(a, "应用字号", "调整阅读器与软件文字大小", new Blocks.Stepper(a, FONT_L, fi, new Blocks.Stepper.Listener() {
-            @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); UiMode.guide(a, "应用字号已设为「" + FONT_L[i] + "」：重新打开应用即可看到新字号"); } })));
+        add(fg, Blocks.row(a, "应用字号", "调整阅读器与软件文字大小（界面字号见「桌面与外观」）", new Blocks.Stepper(a, FONT_L, fi, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { AppFont.setUser(a, FONT_S[i]); VeraToast.show(a, "已生效：应用字号 → " + FONT_L[i]); UiMode.guide(a, "应用字号已设为「" + FONT_L[i] + "」：重新打开应用即可看到新字号"); } })));
         add(fg, Blocks.navRow(a, "单应用优化", expert ? "给每个软件单独设刷新、缩放、弹窗黑边、取消惯性等 15 项" : "已内置常见阅读器推荐配置，点这里可单独微调某款软件", new View.OnClickListener() {
             @Override public void onClick(View v) { appDisplayPicker(); } }));
         LinearLayout rotParent = simple ? advDisp : c;
-        LinearLayout hw = group(rotParent, expert ? "屏幕方向与硬件" : "屏幕方向");
+        LinearLayout hw = group(rotParent, expert ? "⟳ 屏幕方向与硬件" : "⟳ 屏幕方向");
         final int[] curRot = { idx(ROTATE_V, cfg.get("KFB_ROTATE"), 0) };
         final Blocks.Stepper[] rotStep = new Blocks.Stepper[1];
         final Runnable[] doPickRot = new Runnable[1];
@@ -863,6 +862,14 @@ final class BlocksSettings {
             @Override public void onClick(View v) { a.quickDialog(); } }));
         add(ui, Blocks.navRow(a, "面板名称", prefs.getString("panelname", "").length() == 0 ? "（不显示）" : prefs.getString("panelname", ""), new View.OnClickListener() {
             @Override public void onClick(View v) { a.textDialog("面板名称", "最多 16 个字；留空就不显示。", "panelname", "", 16); } }));
+        final String[] uiSizeL = { "小", "中", "大" };
+        int uiSz = Math.max(0, Math.min(2, prefs.getInt("size", 1)));
+        add(ui, Blocks.row(a, "界面字号", "调整桌面与设置界面文字大小", new Blocks.Stepper(a, uiSizeL, uiSz, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) {
+                prefs.edit().putInt("size", i).commit();
+                a.reloadBlocks(BlocksHome.S_CARDS);
+                VeraToast.show(a, "已生效：界面字号 → " + uiSizeL[i]);
+            } })));
         add(ui, Blocks.row(a, "界面字重", "调整桌面与设置文字粗细", new Blocks.Stepper(a, Fonts.WEIGHT_L, Fonts.weight(a), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { prefs.edit().putInt(Fonts.WEIGHT_KEY, i).commit(); a.reloadBlocks(BlocksHome.S_CARDS); } })));
         add(ui, Blocks.row(a, "英文装饰小字", "标题上方的英文辅助标签", toggle(Blocks.caps(a), new Icons.Toggle.Listener() {

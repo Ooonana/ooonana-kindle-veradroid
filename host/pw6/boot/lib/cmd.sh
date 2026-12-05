@@ -62,6 +62,20 @@ fl_fp9967_apply() { # $1 = light(0..max), $2 = max(默认24), $3 = warmth(0..24)
 }
 light_set() {
     ls_p=com.lab126.powerd; ls_a=; ls_ok=1
+    _is_fp=0
+    case "${MODEL_ID:-$(cat "$SYS/model" 2>/dev/null)}" in ks3|ksc) _is_fp=1 ;; esac
+    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && _is_fp=1
+    if [ "$_is_fp" = 1 ]; then
+        # KS3 / KSC: never touch legacy powerd LIPC fl* props (causes powerd SIGSEGV & respawn brightness ramp loop)
+        ls_w=$(sed -n 's/^warmth=//p' "$X/ctl/status" 2>/dev/null | head -n 1)
+        case "$ls_w" in ''|*[!0-9]*) ls_w=0 ;; esac
+        if fl_fp9967_apply "$1" 24 "$ls_w"; then
+            ls_got=$1
+            t "light $1: applied via fp9967 4-ch sysfs (warmth=$ls_w)"
+        fi
+        type status_patch >/dev/null 2>&1 && status_patch light "${ls_got:-$1}"
+        return 0
+    fi
     if [ -z "${W:-}" -o ! -f "$W/fl.auto_off" ] && [ "$(vd_timeout 5 lipc-get-prop $ls_p flAuto 2>/dev/null)" = 1 ]; then
         vd_timeout 5 lipc-set-prop -i $ls_p flAuto 0 2>/dev/null && ls_a=1 && t "light: auto brightness was on (powerd flAuto=1), turned it off for the manual level $1"
     fi
@@ -94,6 +108,19 @@ light_set() {
 }
 warmth_set() {
     ws_p=com.lab126.powerd; ws_ok=1
+    _is_fp=0
+    case "${MODEL_ID:-$(cat "$SYS/model" 2>/dev/null)}" in ks3|ksc) _is_fp=1 ;; esac
+    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && _is_fp=1
+    if [ "$_is_fp" = 1 ]; then
+        ws_l=$(sed -n 's/^light=//p' "$X/ctl/status" 2>/dev/null | head -n 1)
+        case "$ws_l" in ''|*[!0-9]*) ws_l=0 ;; esac
+        if fl_fp9967_apply "$ws_l" 24 "$1"; then
+            ws_got=$1
+            t "warmth $1: applied via fp9967 4-ch sysfs (light=$ws_l)"
+        fi
+        type status_patch >/dev/null 2>&1 && status_patch warmth "${ws_got:-$1}"
+        return 0
+    fi
     if ! vd_timeout 5 lipc-set-prop -i $ws_p currentAmberLevel "$1" >/dev/null 2>&1; then
         usleep 80000
         vd_timeout 5 lipc-set-prop -i $ws_p currentAmberLevel "$1" >/dev/null 2>&1 || { ws_ok=0; t "warmth $1: lipc-set-prop currentAmberLevel failed"; }

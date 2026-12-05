@@ -226,7 +226,7 @@ class PageScrollView extends ScrollView {
             android.view.View c = g.getChildAt(i);
             if (c.getVisibility() == GONE) continue;
             if (c instanceof android.widget.LinearLayout && ((android.widget.LinearLayout) c).getOrientation() == android.widget.LinearLayout.VERTICAL
-                && ((android.view.ViewGroup) c).getChildCount() > 2 && c.getHeight() > getHeight() * 2 / 5) {
+                && ((android.view.ViewGroup) c).getChildCount() > 2 && ("split".equals(c.getTag()) || c.getHeight() > getHeight() / 5)) {
                 android.view.ViewGroup cg = (android.view.ViewGroup) c;
                 for (int k = 0; k < cg.getChildCount(); k++) {
                     android.view.View r = cg.getChildAt(k);

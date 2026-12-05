@@ -27,9 +27,17 @@ status_write() {
     bat=$(lipc-get-prop $p battLevel 2>/dev/null)
     chg=$(lipc-get-prop $p isCharging 2>/dev/null)
     _vt=; type vd_timeout >/dev/null 2>&1 && _vt="vd_timeout 5"
-    fl=$($_vt lipc-get-prop $p flIntensity 2>/dev/null)
-    flmax=$($_vt lipc-get-prop $p flMaxIntensity 2>/dev/null)
-    warm=$($_vt lipc-get-prop $p currentAmberLevel 2>/dev/null)
+    _is_fp9967=0
+    case "$(cat "$SYS/model" 2>/dev/null)" in ks3|ksc) _is_fp9967=1 ;; esac
+    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && _is_fp9967=1
+    if [ "$_is_fp9967" = 1 ]; then
+        # KS3 / KSC (5.18+ / Linux 6.6): querying legacy powerd LIPC frontlight props causes powerd SIGSEGV & respawn ramp loop!
+        fl=; flmax=24; warm=
+    else
+        fl=$($_vt lipc-get-prop $p flIntensity 2>/dev/null)
+        flmax=$($_vt lipc-get-prop $p flMaxIntensity 2>/dev/null)
+        warm=$($_vt lipc-get-prop $p currentAmberLevel 2>/dev/null)
+    fi
     _has_fl=0
     if [ -n "$fl" ]; then
         _has_fl=1
@@ -98,13 +106,17 @@ status_write() {
         # 自动亮度：powerd 有 flAuto，而且机器上真有光线传感器才显示这个开关。
         # 传感器的判断：iio 设备里有 in_illuminance*，或者输入设备 / sensors 类里有名字带 als / lux / light 的。
         # （PW6 普通版实测没有传感器：flAuto 属性在，但没有任何这类设备。签名版 / Scribe 没有真机验证过。）
-        fla=$(lipc-get-prop $p flAuto 2>/dev/null); als=
-        [ "$fla" = 1 ] && [ -n "${W:-}" ] && rm -f "$W/fl.auto_off"
-        ls /sys/bus/iio/devices/*/in_illuminance* >/dev/null 2>&1 && als=1
-        # powerd 自己的读数：alsLux >= 0 = 有传感器（没有传感器时是 -1，PW5 5.16.2 模拟器实测）
-        [ -z "$als" ] && ls_l=$(lipc-get-prop $p alsLux 2>/dev/null) && [ "$ls_l" -ge 0 ] 2>/dev/null && als=1
-        [ -z "$als" ] && cat /sys/class/input/*/device/name /sys/class/sensors/*/name /sys/bus/iio/devices/*/name 2>/dev/null | grep -qiE "(^|[^a-z])(als|lux|light)" && als=1
-        if [ -n "$fla" ] && [ -n "$als" ]; then echo "haslightauto=1"; echo "lightauto=$fla"; else echo "haslightauto=0"; fi
+        if [ "$_is_fp9967" = 1 ]; then
+            echo "haslightauto=0"
+        else
+            fla=$(lipc-get-prop $p flAuto 2>/dev/null); als=
+            [ "$fla" = 1 ] && [ -n "${W:-}" ] && rm -f "$W/fl.auto_off"
+            ls /sys/bus/iio/devices/*/in_illuminance* >/dev/null 2>&1 && als=1
+            # powerd 自己的读数：alsLux >= 0 = 有传感器（没有传感器时是 -1，PW5 5.16.2 模拟器实测）
+            [ -z "$als" ] && ls_l=$(lipc-get-prop $p alsLux 2>/dev/null) && [ "$ls_l" -ge 0 ] 2>/dev/null && als=1
+            [ -z "$als" ] && cat /sys/class/input/*/device/name /sys/class/sensors/*/name /sys/bus/iio/devices/*/name 2>/dev/null | grep -qiE "(^|[^a-z])(als|lux|light)" && als=1
+            if [ -n "$fla" ] && [ -n "$als" ]; then echo "haslightauto=1"; echo "lightauto=$fla"; else echo "haslightauto=0"; fi
+        fi
         # 蓝牙翻页器桥（bt.sh）：bt=1 桥在跑，btdev=当前接管的设备
         type bt_status_lines >/dev/null 2>&1 && bt_status_lines
         # 电量统计（energy.sh）：batstart=Android 启动时 / 上次充电后的电量，batmins=过了几分钟，batdrain=每小时掉几 %
