@@ -719,10 +719,14 @@ final class Transfer {
     }
 
     static String hostInstall(File staged, InstallProgress p) {
-        return hostInstall(null, staged, null, p);
+        return hostInstall(null, staged, null, null, p);
     }
 
     static String hostInstall(Context ctx, File staged, android.content.pm.PackageInfo want, InstallProgress p) {
+        return hostInstall(ctx, staged, want, null, p);
+    }
+
+    static String hostInstall(Context ctx, File staged, android.content.pm.PackageInfo want, String precomputedSha, InstallProgress p) {
         if (ctx != null) HostLink.init(ctx);
         String nm = staged.getName();
         File renamed = null;
@@ -746,7 +750,7 @@ final class Transfer {
             final HostLink.InstallCallback sendCb = new HostLink.InstallCallback() {
                 @Override public void onError(String reason) { sendErr.compareAndSet(null, reason); }
             };
-            HostLink.sendInstall(ctx, staged.getAbsolutePath(), sendCb);   // absolute: the host accepts the shared and our own staging folder
+            HostLink.sendInstall(ctx, staged.getAbsolutePath(), precomputedSha, sendCb);   // absolute: the host accepts the shared and our own staging folder
             long apkBytes = staged.length();
             long retryMs = Math.max(25000L, apkBytes / (1024L * 1024L) * 1000L);
             long noAckTimeoutMs = Math.max(90000L, retryMs + 90000L);
@@ -801,7 +805,7 @@ final class Transfer {
                 if (!accepted && !retried && elapsed >= retryMs) {
                     retried = true;
                     android.util.Log.w("Transfer", "hostInstall: no host ack in " + (retryMs / 1000L) + "s for " + staged.getName() + ", resending");
-                    HostLink.sendInstall(ctx, staged.getAbsolutePath(), sendCb);
+                    HostLink.sendInstall(ctx, staged.getAbsolutePath(), precomputedSha, sendCb);
                 } else if (!accepted && elapsed >= noAckTimeoutMs) {
                     if (installedAfter(ctx, want, alreadyInstalled, prevUpdateTime)) {
                         res.delete();

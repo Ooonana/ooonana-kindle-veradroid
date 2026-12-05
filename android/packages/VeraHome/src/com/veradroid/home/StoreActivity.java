@@ -492,8 +492,9 @@ public class StoreActivity extends Activity {
             int installed = installed(a.pkg);
             int activeJob = JOB_ID.get();
             boolean isActive = a.id > 0 && a.id == activeJob;
+            final boolean isOpen = !isActive && installed > 0 && installed >= a.versionCode;
             String label = isActive ? (jobInstalling ? "安装中" : "下载中")
-                : (installed <= 0 ? "安装" : (installed < a.versionCode ? "更新" : "重新安装"));
+                : (installed <= 0 ? "安装" : (installed < a.versionCode ? "更新" : "打开"));
             String tagPrefix = (!a.user && a.tag.length() > 0) ? "[" + a.tag + "] · " : "";
             TextView meta = Ui.text(this, tagPrefix + a.versionName + " · " + StoreNet.mb(a.size) + (installed > 0 ? " · 已装" : "")
                 + (a.user ? " · 用户上传 · " + a.uploader + " · 已审核" : " · " + a.pkg), 12, false);
@@ -511,11 +512,22 @@ public class StoreActivity extends Activity {
             card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             col.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { detail(a); } });
             Ui.fast(col);
-            View btn = Blocks.on(this) ? Blocks.button(this, label, true, new View.OnClickListener() {
-                @Override public void onClick(View v) { confirmOrInstall(a); }
-            }) : Ui.button(this, label, 15, true, new View.OnClickListener() {
-                @Override public void onClick(View v) { confirmOrInstall(a); }
-            });
+            View.OnClickListener btnClick = new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (isOpen) {
+                        android.content.Intent li = getPackageManager().getLaunchIntentForPackage(a.pkg);
+                        if (li != null) {
+                            li.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try { startActivity(li); return; } catch (Throwable ignored) { }
+                        }
+                        detail(a);
+                        return;
+                    }
+                    confirmOrInstall(a);
+                }
+            };
+            View btn = Blocks.on(this) ? Blocks.button(this, label, !isOpen, btnClick)
+                : Ui.button(this, label, 15, !isOpen, btnClick);
             if (btn instanceof TextView) { ((TextView) btn).setSingleLine(true); ((TextView) btn).setGravity(Gravity.CENTER); }
             card.addView(btn, new LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT));
             list.addView(card);
@@ -708,7 +720,7 @@ public class StoreActivity extends Activity {
         // 等宿主的安装结果（ctl/inst.<文件名>），显示真正的结果和原因；以前交给宿主后就再也不说了
         HostLink.init(ctx);
         android.content.pm.PackageInfo want = Transfer.apkInfo(ctx, out);
-        final String r = Transfer.hostInstall(ctx, out, want, new Transfer.InstallProgress() {
+        final String r = Transfer.hostInstall(ctx, out, want, a.sha, new Transfer.InstallProgress() {
             @Override public void minutes(int n) { say("正在安装 " + a.name + "… 已用 " + n + " 分钟"); }
         });
         final boolean ok = r != null ? r.contains("Success") : Transfer.installedNow(ctx, want);

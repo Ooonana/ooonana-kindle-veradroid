@@ -115,7 +115,7 @@ ok=0; rc=1; rm -f "$BSF"
 vdm_get "$BS_URL?t=$(date +%s)" "$BSF" vdm_sh_ok && ok=1
 [ "$ok" = 1 ] || rc=1
 if [ "$ok" = 1 ]; then
-    sh "$BSF"; rc=$?; rm -f "$BSF"; echo "update: bootstrap rc=$rc" >> "$LOG" 2>/dev/null
+    VD_INSTALLER="$0" sh "$BSF"; rc=$?; rm -f "$BSF"; echo "update: bootstrap rc=$rc" >> "$LOG" 2>/dev/null
     [ "$rc" = 0 ] && eips 1 2 "VeraDroid: update finished                        " >/dev/null 2>&1 \
         || { eips 1 2 "VeraDroid: update failed (code $rc)               " >/dev/null 2>&1; eips 1 4 "log: veradroid/logs/install.log" >/dev/null 2>&1; sleep 10; }
 else

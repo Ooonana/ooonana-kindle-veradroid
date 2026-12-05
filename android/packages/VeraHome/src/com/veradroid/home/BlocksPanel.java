@@ -763,20 +763,35 @@ final class BlocksPanel {
         paintTiles();
     }
 
-    private void pickRotate(int idx) {
-        String val = ROT_VALS[idx];
+    private void pickRotate(final int idx) {
+        final String val = ROT_VALS[idx];
         String prev = rotMode;
-        rotMode = val;
-        seen = null;
-        paintRotate();
-        BlocksSettings.applyRotation(ctx, val);
         int pDeg = 0;
         try { pDeg = Integer.parseInt(prev); } catch (Throwable ignored) { }
         int nDeg = Integer.parseInt(val);
         if (nDeg % 180 != pDeg % 180) {
-            finish();
-            VeraToast.show(ctx, "正在切换为" + ROT_LABELS[idx] + "（约 20 秒）…");
+            android.app.AlertDialog d = new android.app.AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("切换横竖屏")
+                .setMessage("切换横竖屏需要重启安卓容器（约 20 秒），确定切换吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                        rotMode = val;
+                        seen = null;
+                        paintRotate();
+                        BlocksSettings.applyRotation(ctx, val);
+                        finish();
+                        VeraToast.show(ctx, "正在切换为" + ROT_LABELS[idx] + "（约 20 秒）…");
+                    }
+                }).create();
+            android.view.Window w = d.getWindow();
+            if (w != null) w.setType(WindowManager.LayoutParams.TYPE_SYSTEM_ERROR);
+            d.show();
         } else {
+            rotMode = val;
+            seen = null;
+            paintRotate();
+            BlocksSettings.applyRotation(ctx, val);
             VeraToast.show(ctx, "已切换为" + ROT_LABELS[idx]);
         }
     }

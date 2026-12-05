@@ -1,11 +1,11 @@
 {
-  "updated_at": "2026-12-05 10:26 JST",
+  "updated_at": "2026-12-05 13:18 JST",
   "summary": {
-    "investigating": 9,
-    "located": 7,
-    "fixed": 62,
+    "located": 8,
+    "investigating": 7,
+    "fixed": 76,
+    "in_progress": 2,
     "verifying": 0,
-    "in_progress": 4,
     "need_info": 4
   },
   "stages": [
@@ -48,14 +48,124 @@
   ],
   "items": [
     {
+      "id": "XHS-1236-01",
+      "reporter": "你的避雷针",
+      "source": "小红书 2群",
+      "device": "VeraDroid Mini",
+      "problem": "Mini 安装下载耗时数分钟期间 Kindle 自动进屏保，唤醒后进度条消失",
+      "status": "located",
+      "note": "bootstrap-mini.sh 安装期间需设置 powerd preventScreenSaver=1 并在退出时恢复 0，防止安装中途息屏",
+      "updated_at": "2026-12-05 12:38 JST"
+    },
+    {
+      "id": "XHS-1236-02",
+      "reporter": "momo",
+      "source": "小红书 2群",
+      "device": "KPW3 (Mini)",
+      "problem": "未装 SSH 且面板未打开时无法卸载 Mini，希望提供独立书架一键卸载脚本",
+      "status": "located",
+      "note": "将在 /mini「一键卸载」区域提供独立下载 VeraDroid-Mini-Uninstall.sh（不混入安装包，按需下载放入 documents 点击即卸）",
+      "updated_at": "2026-12-05 12:38 JST"
+    },
+    {
+      "id": "XHS-1236-03",
+      "reporter": "浮沉 / EvergreennIndigo",
+      "source": "小红书 2群",
+      "device": "KO2",
+      "problem": "KO2 安装 Mini/完整版后触摸坐标异常且重力感应方向相反",
+      "status": "investigating",
+      "note": "两位 KO2 群友均反馈触摸与重力方向异常，结合后台 KO2 诊断日志 #336/#338 重点核查 oa2.conf 屏幕/触摸旋转方向",
+      "updated_at": "2026-12-05 12:38 JST"
+    },
+    {
+      "id": "MINI-PERF-R7",
+      "reporter": "森活鱼筷 / 莎莉 / 爱打铁的老妪 / 小红薯6AE273A6",
+      "source": "小红书 2群 / 3群",
+      "device": "KPW4 / KO2 / 老机型 (Mini)",
+      "problem": "VeraDroid Mini 反而比完整版卡顿、易 ANR，且卡死时缺少一键上传诊断日志能力",
+      "status": "fixed",
+      "note": "Mini v0.1.0-r7 (5719e61) 已上线：摘除 5 大卡顿元凶（禁 <700MB 前台 dex2oat、恢复预编译 services.odex、清理开机 eMMC/JVM 风暴、恢复 KFB_SMOOTH=2 防碰撞、纯黑名单 preloaded-classes）并新增面板+排障脚本双路径一键上传日志",
+      "updated_at": "2026-12-05 12:13 JST"
+    },
+    {
+      "id": "XHS-1148-01",
+      "reporter": "ko2 / 小红薯jndc5842",
+      "source": "小红书 1群",
+      "device": "VeraDroid Mini",
+      "problem": "Mini 安装脚本文件名含中文/空格导致部分 Kindle 书架点击无反应",
+      "status": "fixed",
+      "note": "Mini (9d884b1) 已修复上线：改为纯 ASCII 文件名 VeraDroid-Mini-Install.sh / VeraDroid-Mini.sh，仍通过 # Name / # Icon 显示中文名与封面",
+      "updated_at": "2026-12-05 11:55 JST"
+    },
+    {
+      "id": "XHS-1148-02",
+      "reporter": "林林",
+      "source": "小红书 2群",
+      "device": "官网下载",
+      "problem": "部分浏览器点击 .sh 链接直接当网页文本打开不触发下载",
+      "status": "fixed",
+      "note": "已为 /mini 全部下载链接补齐 download 属性并优先提供单文件 zip 下载",
+      "updated_at": "2026-12-05 11:55 JST"
+    },
+    {
+      "id": "XHS-1128-01",
+      "reporter": "爱打铁的老妪",
+      "source": "小红书群话题 #建议",
+      "device": "Kindle 8 (KT3) / PW1",
+      "problem": "许愿适配 Kindle 8 (KT3) 与 Paperwhite 1 (PW1) 跑微信读书",
+      "status": "located",
+      "note": "KT3 (K8) 为 512MB RAM + 3.0.35 内核，适配 VeraDroid Mini 可行性高已排期评估；PW1 为 2.6.31 过旧内核不支持 Android 7.1 容器所需 syscall/namespace",
+      "updated_at": "2026-12-05 11:29 JST"
+    },
+    {
+      "id": "XHS-1124-01",
+      "reporter": "爱打铁的老妪 / 小红薯68F6BE3A / 喻暖",
+      "source": "小红书 2群 / 3群",
+      "device": "KPW4 / KO2 (512MB Mini)",
+      "problem": "Mini 版微信读书扫码登录或点开书时内存不足闪退/回等待页或退回 Kindle 桌面",
+      "status": "fixed",
+      "note": "VeraDroid Mini (766e92c) 已上线：≤600MB 机型默认 KINDLE_UI=stop 释放 ~100MB 真内存 + 256MB 分层 vdswap.img + single_app_guard 意外退出自动拉起",
+      "updated_at": "2026-12-05 11:31 JST"
+    },
+    {
+      "id": "XHS-1124-02",
+      "reporter": "Sssuperaoli",
+      "source": "小红书 2群",
+      "device": "Kindle 第七代 (KT2 5.12.2.2 / Mini)",
+      "problem": "Mini 版在 Kindle 7 上界面缩放比例不对（过大），且偶发点不动/下滑不出菜单",
+      "status": "fixed",
+      "note": "VeraDroid Mini (766e92c) 已上线：补齐 kt2.conf (LCD_DENSITY=160) 与 model_sub() 识别，Kindle 7 缩放恢复正常",
+      "updated_at": "2026-12-05 11:31 JST"
+    },
+    {
+      "id": "XHS-1124-03",
+      "reporter": "莎莉 / 悄漫雾 / ko2",
+      "source": "小红书 1群 / 2群",
+      "device": "VeraDroid Mini",
+      "problem": "安装 Mini 后 Kindle 根目录未自动生成 veradroid-mini-apks 文件夹，用户找不到放 APK 的位置",
+      "status": "fixed",
+      "note": "VeraDroid Mini (766e92c) 已上线：安装时自动创建 /mnt/us/veradroid-mini-apks/ 及中文放置说明",
+      "updated_at": "2026-12-05 11:31 JST"
+    },
+    {
+      "id": "XHS-1124-04",
+      "reporter": "夏目 / 小红薯6AE273A6",
+      "source": "小红书 2群 / 3群",
+      "device": "KO2 / 全机型",
+      "problem": "旧版微信读书 1.9.7 / 1.9.9 联网使用一会仍会触发服务端强制更新提示（i.weread.qq.com/updateConfig）",
+      "status": "investigating",
+      "note": "RDelivery/RConfig 域名已拦截，但 1.9.7 还会走主域 updateConfig；正在评估安全方案（2.0.3 实测可点取消）",
+      "updated_at": "2026-12-05 11:27 JST"
+    },
+    {
       "id": "XHS-1024-01",
       "reporter": "小红薯65DCFD2E",
       "source": "小红书 1群",
       "device": "KPW4 (5.18.1.1 / Mini)",
       "problem": "VeraDroid Mini 下拉面板首次拉起慢（1~2 分钟）、旧版微读 1.9.7 反复重启并弹「立即更新 2.1.2」",
-      "status": "investigating",
-      "note": "Mini 已规划同步主线 RDelivery/RConfig 拦截并进一步分析 1.9.7 强制更新弹窗及 MiniPanel 冷启提速",
-      "updated_at": "2026-12-05 10:26 JST"
+      "status": "fixed",
+      "note": "VeraDroid Mini (9f73458) 已上线：512MB+ 机型保留 MiniStub 免冷启（下拉面板秒开），并同步合入微读 Tinker 禁用与 RDelivery/RConfig hosts 拦截",
+      "updated_at": "2026-12-05 11:07 JST"
     },
     {
       "id": "XHS-1024-02",
@@ -123,9 +233,9 @@
       "source": "小红书 1群",
       "device": "KPW4 (5.18.1)",
       "problem": "VeraDroid Mini 进度走到「正在准备 20%」后白屏",
-      "status": "located",
-      "note": "KPW4 纯 5.18.1 固件因亚马逊未放 GPL 内核源码暂缺 binder 模块；将在 Mini 安装器补齐前置内核检测提示",
-      "updated_at": "2026-12-05 09:06 JST"
+      "status": "fixed",
+      "note": "VeraDroid Mini (9f73458) 已上线：4.1.15 安装前自动校验 uname-v 与 binder.ko 匹配，纯 5.18.1 立刻中文提示并安全退出，不再走到 20% 白屏",
+      "updated_at": "2026-12-05 11:07 JST"
     },
     {
       "id": "XHS-0904-04",
@@ -253,9 +363,9 @@
       "source": "2群",
       "device": "全机型",
       "problem": "应用商店安装微信读书耗时 17 分钟～1 小时，偶发装完后按钮又变回「重新安装」",
-      "status": "in_progress",
-      "note": "正在优化商店下载重试/断点机制、安装完成包名校验与进度反馈",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.15 / K49 2.10.11 / Legacy 0.9.15（VeraHome 2.0.8）修复：全机型 pm.dexopt.install=verify-at-runtime 避免安装期同步 dex2oat、wa_install 写 $W/installing 防冻结、商店已装应用卡片主按钮改为「打开」并透传预校验 SHA-256，待实机验证",
+      "updated_at": "2026-12-05 13:18 JST"
     },
     {
       "id": "VD-012",
@@ -263,9 +373,9 @@
       "source": "2群 (社群 PR)",
       "device": "Kindle 2026",
       "problem": "社群提交 Kindle 2026 新机型适配 PR",
-      "status": "in_progress",
-      "note": "正在进行代码审查与镜像构建验证，通过后合并主线",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "与 PR #52（KT7 2026 实机适配，PW6 2.0.13 / K49 2.10.9 / Legacy 0.9.13）重复，已合入修复",
+      "updated_at": "2026-12-05 12:33 JST"
     },
     {
       "id": "VD-013",
@@ -293,9 +403,9 @@
       "source": "群话题",
       "device": "KPW4",
       "problem": "KPW4 息屏后在默认屏保与操作界面之间来回反复切换",
-      "status": "located",
-      "note": "已定位与屏保重绘竞态有关，结合 0.9.10 + 0.9.11 sleep.sh 单次重绘修复，待真机复测确认彻底消除",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.15 / K49 2.10.11 / Legacy 0.9.15 修复：sleep_poll_saver 不再将屏保期 lipc 超时误判为唤醒、sleep_reconcile 对 screenSaver/screenSaverOn 遵守 sleep.powerd_stuck、sleep_apply 增加非阻塞目录锁，待实机验证",
+      "updated_at": "2026-12-05 13:18 JST"
     },
     {
       "id": "VD-016",
@@ -343,9 +453,9 @@
       "source": "1群",
       "device": "全机型",
       "problem": "退回原生 Kindle 后搜索不到任何 Wi-Fi，但进 VeraDroid 内网络正常",
-      "status": "investigating",
-      "note": "正在排查容器退出/休眠时 wifid 与 bcmdhd 驱动状态恢复流程",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.15 / K49 2.10.11 / Legacy 0.9.15 修复：wifi_restore_iface 无条件恢复 disableInterfaces.wifi=(0)、清理 wifi.idleoff 时恢复 wirelessEnable 1 并唤醒 wifid、stop.sh/do_exit 清理 chroot/hostns netd 路由规则，待实机验证",
+      "updated_at": "2026-12-05 13:18 JST"
     },
     {
       "id": "VD-021",
@@ -383,9 +493,9 @@
       "source": "2群",
       "device": "全机型",
       "problem": "切换横屏时触发自动重启，重启后画面倒竖且下拉面板失效",
-      "status": "investigating",
-      "note": "正在排查 cmd.sh 实时横屏切换流程与 input.sh 触摸坐标同步逻辑",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.15 / K49 2.10.11 / Legacy 0.9.15（VeraHome 2.0.8）修复：下拉面板切横竖屏增加二次确认框、vinput AUTO_ROTATE 限制仅竖屏（0°↔180°）生效，待实机验证",
+      "updated_at": "2026-12-05 13:18 JST"
     },
     {
       "id": "VD-025",
@@ -403,9 +513,9 @@
       "source": "1群",
       "device": "全机型",
       "problem": "系统更新后设置备份数据丢失，部分设备每次启动仍弹安装进度条",
-      "status": "investigating",
-      "note": "正在核查升级脚本保留目录清单与版本号判定标记文件",
-      "updated_at": "2026-12-05"
+      "status": "fixed",
+      "note": "已在 PW6 2.0.15 / K49 2.10.11 / Legacy 0.9.15 修复：bootstrap 白名单补齐 VeraDroid-Legacy.sh/VeraDroid-Update.sh（透传 VD_INSTALLER）、localupdate 装完/失败重命名防重复触发、更新前保留最新 2 份备份并镜像 settings.conf.bak，待实机验证",
+      "updated_at": "2026-12-05 13:18 JST"
     },
     {
       "id": "VD-027",

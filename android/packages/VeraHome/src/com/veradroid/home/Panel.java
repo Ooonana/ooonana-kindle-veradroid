@@ -601,16 +601,29 @@ final class Panel {
         else if ("rotate".equals(id)) {
             int curDeg = HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0);
             String cur = String.valueOf(curDeg);
-            String[] order = BlocksSettings.ROTATE_V;
+            final String[] order = BlocksSettings.ROTATE_V;
             int idx = 0;
             for (int i = 0; i < order.length; i++) if (order[i].equals(cur)) { idx = (i + 1) % order.length; break; }
-            int newDeg = Integer.parseInt(order[idx]);
-            BlocksSettings.applyRotation(ctx, order[idx]);
+            final int fIdx = idx;
+            int newDeg = Integer.parseInt(order[fIdx]);
             if (newDeg % 180 != curDeg % 180) {
-                finish();
-                VeraToast.show(ctx, "正在切换为" + BlocksSettings.ROTATE_L[idx] + "（约 20 秒）…");
+                android.app.AlertDialog d = new android.app.AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                    .setTitle("切换横竖屏")
+                    .setMessage("切换横竖屏需要重启安卓容器（约 20 秒），确定切换吗？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                            BlocksSettings.applyRotation(ctx, order[fIdx]);
+                            finish();
+                            VeraToast.show(ctx, "正在切换为" + BlocksSettings.ROTATE_L[fIdx] + "（约 20 秒）…");
+                        }
+                    }).create();
+                android.view.Window w = d.getWindow();
+                if (w != null) w.setType(WindowManager.LayoutParams.TYPE_SYSTEM_ERROR);
+                d.show();
             } else {
-                VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[idx]);
+                BlocksSettings.applyRotation(ctx, order[fIdx]);
+                VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[fIdx]);
             }
         }
         else if ("clear".equals(id)) {

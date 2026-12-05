@@ -136,6 +136,7 @@ saver_exit_check() {
     [ "$s0" -ge 1700000000 ] && [ "$now" -gt "$s0" ] && [ $((now - s0)) -lt 2592000 ] && [ $((now - s0)) -ge $((h * 3600)) ] || return 0
     t "screensaver: android was frozen for $(((now - s0) / 60)) min (SAVER_EXIT_H=$h): exiting android instead of thawing"
     rm -f $W/saver.t0
+    rmdir "$W/sleep.lock" 2>/dev/null
     type log_release >/dev/null 2>&1 && log_release
     VD_STOP_REASON=saver-exit sh $VD/boot/stop.sh >/dev/null 2>&1
     exit 0
@@ -182,6 +183,25 @@ sleep_plog() {
     printf '[%s up=%s] %s\n' "$(date '+%F %T' 2>/dev/null)" "${spl_up:-?}" "$*" >> "$spl_f" 2>/dev/null
 }
 sleep_apply() { # saver | active
+    if ! mkdir "$W/sleep.lock" 2>/dev/null; then
+        _sl_m=$(stat -c %Y "$W/sleep.lock" 2>/dev/null)
+        _sl_n=$(date +%s 2>/dev/null)
+        case "$_sl_m:$_sl_n" in
+            ''|*[!0-9:]*) return 0 ;;
+        esac
+        if [ -n "$_sl_m" ] && [ -n "$_sl_n" ] && [ $((_sl_n - _sl_m)) -gt 15 ]; then
+            rmdir "$W/sleep.lock" 2>/dev/null
+            mkdir "$W/sleep.lock" 2>/dev/null || return 0
+        else
+            return 0
+        fi
+    fi
+    sleep_apply_body "$1"
+    _sa_rc=$?
+    rmdir "$W/sleep.lock" 2>/dev/null
+    return $_sa_rc
+}
+sleep_apply_body() { # saver | active
     sa_cur=$(cat $W/sleep.cur 2>/dev/null)
     case "$1" in
     saver)
@@ -303,9 +323,8 @@ sleep_reconcile() {
     sr_raw=$(sleep_raw_state)
     case "$sr_raw" in
     active|charging) rm -f $W/sleep.powerd_stuck; sr_s=active ;;
-    screenSaver|screenSaverOn) rm -f $W/sleep.powerd_stuck; sr_s=saver ;;
-    suspended|suspending|sleeping|readyToSuspend)
-        # 刚从 powerd 卡死在 readyToSuspend 强制唤醒过：忽略滞留的 readyToSuspend，避免下一秒又把 Android 冻回去
+    screenSaver|screenSaverOn|suspended|suspending|sleeping|readyToSuspend)
+        # 刚从 powerd 卡死态强制唤醒过：忽略滞留的 screenSaver / readyToSuspend，直到真正的 active|charging 清除标记
         [ -f $W/sleep.powerd_stuck ] && return 0
         sr_s=saver ;;
     *) return 0 ;;
@@ -355,15 +374,11 @@ sleep_poll_saver() {
         screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping)
             sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck ;;
         __TIMEOUT__)
-            if [ -f $W/saver_frozen ] || [ -f $X/ctl/sleep ]; then
-                sp_to_n=$((sp_to_n + 1))
-                if [ "$sp_to_n" -ge 3 ]; then
-                    t "sleep: powerd unresponsive (timeouts=${sp_to_n}) while saver/frozen: forcing thaw and display restore"
-                    sleep_plog "powerd unresponsive (to=${sp_to_n}) -> forced wake"
-                    touch $W/sleep.powerd_stuck
-                    sleep_apply active
-                    return 0
-                fi
+            # 屏保中 lipc-get-prop 超时不视为唤醒（KPW4 等机型屏保期间 powerd/lipc 繁忙可连续超时，误唤醒会引发屏保↔唤醒死循环）
+            sp_to_n=$((sp_to_n + 1))
+            if [ "$sp_to_n" -eq 3 ]; then
+                t "sleep: lipc-get-prop timed out (${sp_to_n}x) while in saver; staying in saver until active/charging"
+                sleep_plog "lipc timeout (${sp_to_n}x) in saver; staying in saver"
             fi ;;
         esac
     done

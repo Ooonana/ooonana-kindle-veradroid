@@ -1531,7 +1531,8 @@ static void accel_on_target(int target)
     if (target != 0 && target != 90 && target != 180 && target != 270) return;
     gconf_load();
     if (!G_AUTO_ROTATE || paused) { accel_pending_rot = -1; accel_due_ms = 0; return; }
-    if ((target % 180) != (ROT % 180) || target == ROT) {
+    /* Only auto-rotate between portrait orientations (0 <-> 180); never flip landscape (90 <-> 270) */
+    if ((ROT != 0 && ROT != 180) || (target % 180) != (ROT % 180) || target == ROT) {
         if (accel_pending_rot >= 0) logf_("accel: cancelled pending %d (target=%d ROT=%d)", accel_pending_rot, target, ROT);
         accel_pending_rot = -1;
         accel_due_ms = 0;
@@ -1569,7 +1570,7 @@ static void accel_check_due(long long now_t)
     accel_pending_rot = -1;
     accel_due_ms = 0;
     gconf_load();
-    if (paused || !G_AUTO_ROTATE || (target % 180) != (ROT % 180) || target == ROT) return;
+    if (paused || !G_AUTO_ROTATE || (ROT != 0 && ROT != 180) || (target % 180) != (ROT % 180) || target == ROT) return;
     char act[32];
     snprintf(act, sizeof(act), "auto-rotate-%d", target);
     logf_("accel: fire %s (ROT=%d)", act, ROT);

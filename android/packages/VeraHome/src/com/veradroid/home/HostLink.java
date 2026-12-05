@@ -62,6 +62,10 @@ final class HostLink {
 
     /** 发送 APK 安装请求，并将本地校验 / FIFO 写入 / wa 拒绝等精确错误回传给调用方，避免前端盲等 90s。 */
     static void sendInstall(final android.content.Context ctx, final String path, final InstallCallback cb) {
+        sendInstall(ctx, path, null, cb);
+    }
+
+    static void sendInstall(final android.content.Context ctx, final String path, final String precomputedSha, final InstallCallback cb) {
         final android.content.Context c = ctx != null ? ctx.getApplicationContext() : appCtx;
         if (c == null) {
             android.util.Log.e("HostLink", "sendInstall: no context");
@@ -72,7 +76,9 @@ final class HostLink {
         final String line = "install " + path;
         new Thread(new Runnable() {
             @Override public void run() {
-                String sha = sha256(new File(path));
+                String sha = (precomputedSha != null && precomputedSha.matches("[0-9a-fA-F]{64}"))
+                    ? precomputedSha.toLowerCase(java.util.Locale.ROOT)
+                    : sha256(new File(path));
                 if (sha == null) {
                     android.util.Log.e("HostLink", "sendInstall: cannot hash " + path);
                     if (cb != null) cb.onError("无法读取安装包（文件不存在或无权限）");

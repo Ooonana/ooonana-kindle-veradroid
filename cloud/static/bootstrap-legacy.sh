@@ -2177,7 +2177,7 @@ is_installer_path() {
 remove_installer_later() {
     if [ -n "${VD_INSTALLER:-}" ] && [ -f "$VD_INSTALLER" ]; then
         case "$(basename "$VD_INSTALLER")" in
-            VeraDroid.sh|VeraDroid-Experimental.sh|VeraDroid-Offline.sh)
+            VeraDroid.sh|VeraDroid-Experimental.sh|VeraDroid-Offline.sh|VeraDroid-Legacy.sh|VeraDroid-Update.sh)
                 ( cd / && setsid sh -c 'sleep 30; rm -f "$1"; for d in "$1.sdr" "${1%.sh}.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done; sync' sh "$VD_INSTALLER" ) </dev/null >/dev/null 2>&1 & ;;
         esac
     fi
@@ -3165,23 +3165,20 @@ if [ -s $BKL ]; then
         if [ -f "$part" ] && [ ! -f $bv.rc ] && gzip -t "$part" 2>/dev/null; then
             USER_SAFE=/mnt/base-us/veradroid/backup/user-backup-$stamp.tgz
             mv "$part" "$USER_SAFE"; BK_RESULT=ok
+            [ -f "$SYS/settings.conf" ] && cp -f "$SYS/settings.conf" "$VD_BACKUP/settings.conf.bak" 2>/dev/null || true
             vlog "user backup ok: $USER_SAFE ($(wc -c < "$USER_SAFE") bytes, $(( $(date +%s) - t0 )) s)"
-            # 最新这份 + 最多再留一份“含设备上已经没有的文件”的旧备份（最近的那份），更早的删掉（BH081-6）。
-            # 旧备份只解压列一次目录（以前列两次：3 GB 的旧备份在单核上每次都要几分钟）。
-            kept_old=
+            # 至少保留最新的 2 份时间戳备份，不立即删掉上一次备份，防止更新异常丢失用户设置/数据
+            kept_n=1
             for old in $(ls -t /mnt/base-us/veradroid/backup/user-backup-*.tgz 2>/dev/null); do
                 [ "$old" = "$USER_SAFE" ] && continue
                 # 只管安装器自己按时间戳起名的备份；用户自己改过名、拷过来的（如 …-KEEP-….tgz）一律不动
                 case "${old##*/}" in user-backup-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tgz) ;; *) continue ;; esac
-                if [ -n "$kept_old" ]; then rm -f "$old"; vlog "pruned $old (already keeping $kept_old as the one older backup)"; continue; fi
-                tar -tzf "$old" > $bv.old 2>/dev/null || { vlog "keep $old (cannot read it)"; continue; }
-                miss=$(while IFS= read -r f; do
-                    case "$f" in (*/|*.partial|*.tmp|system/thumbnails/*|./system/thumbnails/*) continue ;; esac   # 缩略图是缓存，会自己重建
-                    is_installer_path "$f" && continue
-                    p=${f#./}; [ -e "/mnt/us/$p" ] || [ -L "/mnt/us/$p" ] || { echo "$p"; break; }
-                done < $bv.old)
-                if [ -z "$miss" ]; then rm -f "$old"; vlog "pruned $old (everything in it is still on the device)"
-                else kept_old=$old; vlog "keep $old: has files no longer on the device (e.g. $miss)"; fi
+                if [ "$kept_n" -lt 2 ]; then
+                    kept_n=$((kept_n + 1))
+                    vlog "keep $old (retaining newest 2 backups)"
+                    continue
+                fi
+                rm -f "$old"; vlog "pruned $old (already keeping newest 2 backups)"
             done
         else
             rm -f "$part"

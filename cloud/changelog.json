@@ -1,6 +1,20 @@
 [
   {
     "date": "2026-12-05",
+    "version": "2.0.15",
+    "k49_version": "2.10.11",
+    "legacy_version": "0.9.15",
+    "title": "VeraDroid 2.0.15（PW6 2.0.15 / 其他机型 2.10.11 / 老机型 0.9.15）：5 项高频实机修复与 VeraHome 2.0.8（208）",
+    "items": [
+      "修复应用商店安装微信读书等大应用耗时过长且按钮回退为「重新安装」（VD-011）：全机型预置 pm.dexopt.install=verify-at-runtime 避免安装期同步 dex2oat（交由后台 compile.sh 空闲预编译）、wa_install 起始即写 $W/installing 防安装期冻结、VeraHome 2.0.8 商店卡片已装应用主按钮改为「打开」（保留详情页「重新安装」）并透传预校验 SHA-256 跳过重复计算。",
+      "修复 KPW4 屏保与息屏前界面无限循环抖动（VD-015）：sleep_poll_saver 不再将屏保期 lipc-get-prop 超时误判为唤醒、sleep_reconcile 对 screenSaver/screenSaverOn 同样遵守 sleep.powerd_stuck 直到真实 active/charging 清除、sleep_apply 加非阻塞目录锁防看门狗与休眠监听并发交错。",
+      "修复切横屏未经确认直接重启及自动翻转倒置导致顶部下拉失效（VD-024）：下拉面板横竖屏切换前弹出二次确认框、输入服务 AUTO_ROTATE 限制仅竖屏（0°↔180°）生效不再意外翻转横屏（90°↔270°）。",
+      "修复退回原生 Kindle 后无法搜索任何 Wi-Fi（VD-020）：wifi_restore_iface 无条件恢复 disableInterfaces.wifi=(0)、清理 wifi.idleoff 时恢复 wirelessEnable 1 并唤醒 wifid enable 1；stop.sh 与 do_exit 在 chroot/hostns 退出时清理 Android netd 路由规则。",
+      "修复更新后设置备份丢失及每次启动重复显示安装进度（VD-026）：bootstrap 移除安装器白名单补齐 VeraDroid-Legacy.sh / VeraDroid-Update.sh（入口脚本透传 VD_INSTALLER）、localupdate.sh 装完删不掉或失败时重命名为 .done/.failed 防重复触发、更新前备份至少保留最新 2 份并额外镜像 settings.conf.bak。"
+    ]
+  },
+  {
+    "date": "2026-12-05",
     "version": "2.0.14",
     "k49_version": "2.10.10",
     "legacy_version": "0.9.14",
