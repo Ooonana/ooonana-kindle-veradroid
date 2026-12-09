@@ -30,6 +30,8 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
+#include <netdb.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #ifndef __NR_memfd_create
@@ -44,6 +46,7 @@
 #define VD_MASK_SET 01000      /* S_ISVTX on the region's file: the low 3 mode bits hold its prot mask */
 /* version tag the host tests look for in the shipped binary */
 __attribute__((used)) static const char vd_shim_tag[] = "vdshim: ashmem prot masks in the file mode";
+__attribute__((used)) static const char vd_shim_v6_tag[] = "vdshim: v6 weread xlog/bugly write-null";
 
 /* one byte per fd: this fd is one of our fake ashmem regions (byte-per-fd avoids bit-sharing races across threads) */
 static volatile unsigned char fakefd[MAXFD];
@@ -112,10 +115,56 @@ static int is_qtaguid_ctrl(const char *p)
     return p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/net/xt_qtaguid/ctrl");
 }
 
+#ifndef VDSHIM_POLICY_ONLY
+static int is_weread_proc(void);
+
+/*
+ * WeRead telemetry / log-file write suppression (v6):
+ * Redirects write-only (O_WRONLY, non-directory) opens of Mars XLog / Bugly / RMonitor / Beacon / TPNS
+ * log files inside com.tencent.weread* to /dev/null so continuous background logging causes 0 flash I/O
+ * and 0 page-cache dirtying on 256-512 MB Kindles.
+ * NEVER redirects O_RDWR (Mars XLog .mmap2/.mmap3 ring buffers need mmap() which fails on /dev/null)
+ * and NEVER touches databases, shared_prefs, caches, or user books.
+ */
+static int is_weread_telem_write_path(const char *p, int flags)
+{
+    if (!p || p[0] != '/') return 0;
+    if ((flags & O_ACCMODE) != O_WRONLY) return 0;
+#ifdef O_DIRECTORY
+    if (flags & O_DIRECTORY) return 0;
+#endif
+    size_t n = strlen(p);
+    int match = (n >= 5 && memcmp(p + n - 5, ".xlog", 5) == 0);
+    if (!match) {
+        if (strstr(p, "/mars_xlog/") || strstr(p, "/xlog/") ||
+            strstr(p, "/bugly/") || strstr(p, "/rmonitor/") ||
+            strstr(p, "/beacon/") || strstr(p, "/tpns/")) {
+            /* Guard against non-log artifacts just in case */
+            if ((n >= 5 && memcmp(p + n - 5, ".mmap", 5) == 0) ||
+                (n >= 6 && memcmp(p + n - 6, ".mmap2", 6) == 0) ||
+                (n >= 6 && memcmp(p + n - 6, ".mmap3", 6) == 0) ||
+                (n >= 3 && memcmp(p + n - 3, ".db", 3) == 0) ||
+                (n >= 4 && memcmp(p + n - 4, ".xml", 4) == 0) ||
+                (n >= 3 && memcmp(p + n - 3, ".so", 3) == 0))
+                return 0;
+            match = 1;
+        }
+    }
+    return match && is_weread_proc();
+}
+#endif
+
 static int do_openat(int dirfd, const char *path, int flags, mode_t mode)
 {
     if (is_ashmem_path(path)) return open_ashmem(flags);
     if (is_qtaguid_ctrl(path)) { errno = ENOENT; return -1; }
+#ifndef VDSHIM_POLICY_ONLY
+    if (is_weread_telem_write_path(path, flags)) {
+        int nf = O_WRONLY | VD_O_LARGEFILE;
+        if (flags & O_CLOEXEC) nf |= O_CLOEXEC;
+        return (int)syscall(__NR_openat, AT_FDCWD, "/dev/null", nf, 0);
+    }
+#endif
     return (int)syscall(__NR_openat, dirfd, path, flags | VD_O_LARGEFILE, mode);
 }
 
@@ -530,7 +579,10 @@ static int vd_fsync_lowvalue(const char *path, const char *root)
     {
         const char *c = rel ? rel : p;   /* below the data root only, so a root that itself lives in /tmp does not match */
         if (strstr(c, "/cache/") || strstr(c, "/code_cache/") || strstr(c, "/tmp/") || strstr(c, "/temp/") ||
-            strstr(c, "/logs/") || strstr(c, "/log/")) return 1;
+            strstr(c, "/logs/") || strstr(c, "/log/") ||
+            strstr(c, "/mars_xlog/") || strstr(c, "/xlog/") || strstr(c, "/bugly/") ||
+            strstr(c, "/rmonitor/") || strstr(c, "/beacon/") || strstr(c, "/tpns/") ||
+            vd_endswith(p, k, ".xlog")) return 1;
     }
     return 0;
 }
@@ -620,8 +672,193 @@ static int fastio_coalesce_app_fd(int fd)
     return 0;
 }
 
+/*
+ * WeRead single-core anti-starvation & telemetry dampening (merged from veradroid-mini-kpw4 vdshim_v4.c):
+ *  - Clamp non-telemetry WeRead worker pools (WRNetworkPool/WRCommonPool/MPool/glide) to nice <= 0 when
+ *    they call setpriority(PRIO_PROCESS, ..., nice > 0), preventing single-core starvation & HTTP 499s.
+ *  - Periodically demote known WeRead telemetry/background threads (Profile Saver -> 15,
+ *    autoflush/BuglyThread/WRTimeReport -> 19) at most once every 5s.
+ *  - Short-circuit WeRead telemetry/crash/push DNS lookups (bugly/rqd/tpns/beacon/dldir1) with EAI_NONAME.
+ */
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 040000
+#endif
+
+struct vd_dirent64 {
+    uint64_t d_ino;
+    int64_t  d_off;
+    unsigned short d_reclen;
+    unsigned char d_type;
+    char d_name[256];
+};
+
+static volatile int g_wr_checked = 0;
+static volatile int g_wr_proc = 0;
+static volatile long g_thr_last_sec = -100;
+
+static int is_weread_proc(void)
+{
+    if (__atomic_load_n(&g_wr_checked, __ATOMIC_ACQUIRE))
+        return __atomic_load_n(&g_wr_proc, __ATOMIC_RELAXED);
+    char buf[64];
+    int fd = (int)syscall(__NR_openat, AT_FDCWD, "/proc/self/cmdline", O_RDONLY | VD_O_LARGEFILE, 0);
+    if (fd < 0) return 0;
+    ssize_t n = (ssize_t)syscall(__NR_read, fd, buf, sizeof(buf) - 1);
+    syscall(__NR_close, fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    if (!strncmp(buf, "zygote", 6) || !strncmp(buf, "/system/bin/app_process", 23) || !strncmp(buf, "-Xzygote", 8))
+        return 0;
+    int wr = (!strncmp(buf, "com.tencent.weread", 18)) ? 1 : 0;
+    __atomic_store_n(&g_wr_proc, wr, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_wr_checked, 1, __ATOMIC_RELEASE);
+    return wr;
+}
+
+static int parse_tid(const char *name)
+{
+    if (!name || !name[0]) return -1;
+    int v = 0, len = 0;
+    for (int i = 0; name[i]; i++) {
+        if (++len > 9 || name[i] < '0' || name[i] > '9') return -1;
+        v = v * 10 + (name[i] - '0');
+    }
+    return v > 0 ? v : -1;
+}
+
+static int match_thread_nice(const char *comm)
+{
+    if (!strcmp(comm, "Profile Saver")) return 15;
+    if (!strcmp(comm, "autoflush") || !strncmp(comm, "BuglyThread", 11) ||
+        !strncmp(comm, "WRTimeReport", 12) || !strncmp(comm, "Beacon", 6) ||
+        !strncmp(comm, "RMonitor", 8) || !strncmp(comm, "TPNS", 4) ||
+        !strncmp(comm, "xlog", 4) || !strncmp(comm, "LogThread", 9) ||
+        !strncmp(comm, "Report", 6)) return 19;
+    return 999;
+}
+
+static int real_setpriority(int which, int who, int prio)
+{
+    static int (*real_fn)(int, int, int);
+    if (!real_fn) real_fn = (int (*)(int, int, int))dlsym(RTLD_NEXT, "setpriority");
+    if (real_fn) return real_fn(which, who, prio);
+    errno = ENOSYS;
+    return -1;
+}
+
+static int read_tid_comm(int tid, char *comm, size_t cap)
+{
+    if (tid <= 0 || !comm || cap < 2) return 0;
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/comm", tid);
+    int cfd = (int)syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | VD_O_LARGEFILE, 0);
+    if (cfd < 0) return 0;
+    ssize_t r = (ssize_t)syscall(__NR_read, cfd, comm, cap - 1);
+    syscall(__NR_close, cfd);
+    if (r <= 0) return 0;
+    comm[r] = 0;
+    if (comm[r - 1] == '\n') comm[r - 1] = 0;
+    return 1;
+}
+
+int setpriority(int which, int who, int prio)
+{
+    if (which == PRIO_PROCESS && prio > 0 && is_weread_proc()) {
+        int saved = errno;
+        int tid = (who == 0) ? (int)syscall(__NR_gettid) : who;
+        char comm[32];
+        if (!read_tid_comm(tid, comm, sizeof(comm)) || match_thread_nice(comm) == 999)
+            prio = 0;
+        errno = saved;
+    }
+    return real_setpriority(which, who, prio);
+}
+
+static void weread_tune_threads(void)
+{
+    if (!is_weread_proc()) return;
+    int saved = errno;
+    struct timespec ts;
+    long now_sec = (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) ? (long)ts.tv_sec : 0;
+    long prev = __atomic_load_n(&g_thr_last_sec, __ATOMIC_RELAXED);
+    if (prev != -100 && now_sec - prev < 5 && now_sec >= prev) {
+        errno = saved;
+        return;
+    }
+    if (!__sync_bool_compare_and_swap(&g_thr_last_sec, prev, now_sec)) {
+        errno = saved;
+        return;
+    }
+    int dfd = (int)syscall(__NR_openat, AT_FDCWD, "/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (dfd < 0) {
+        errno = saved;
+        return;
+    }
+    char dbuf[1024] __attribute__((aligned(8)));
+    for (;;) {
+        int nread = (int)syscall(__NR_getdents64, dfd, dbuf, sizeof(dbuf));
+        if (nread <= 0) break;
+        int pos = 0;
+        while (pos + 19 <= nread) {
+            struct vd_dirent64 *d = (struct vd_dirent64 *)(dbuf + pos);
+            if (d->d_reclen < 19 || pos + (int)d->d_reclen > nread) break;
+            int tid = parse_tid(d->d_name);
+            if (tid > 0) {
+                char comm[32];
+                if (read_tid_comm(tid, comm, sizeof(comm))) {
+                    int target = match_thread_nice(comm);
+                    if (target != 999)
+                        real_setpriority(PRIO_PROCESS, tid, target);
+                }
+            }
+            pos += d->d_reclen;
+        }
+    }
+    syscall(__NR_close, dfd);
+    errno = saved;
+}
+
+static int ci_eq(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+static int is_blocked_host(const char *node)
+{
+    if (!node || !node[0]) return 0;
+    static const char *const blocked[] = {
+        "bugly.qq.com", "android.rqd.qq.com", "tpns.tencent.com",
+        "beacon.qq.com", "dldir1.qq.com", "dldir1v6.qq.com"
+    };
+    size_t nlen = strlen(node);
+    while (nlen > 0 && node[nlen - 1] == '.') nlen--;
+    for (size_t i = 0; i < sizeof(blocked) / sizeof(blocked[0]); i++) {
+        size_t blen = strlen(blocked[i]);
+        if (nlen == blen && ci_eq(node, blocked[i], blen)) return 1;
+        if (nlen > blen && node[nlen - blen - 1] == '.' &&
+            ci_eq(node + nlen - blen, blocked[i], blen)) return 1;
+    }
+    return 0;
+}
+
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res)
+{
+    if (is_weread_proc() && is_blocked_host(node)) return EAI_NONAME;
+    static int (*real_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    if (!real_fn) real_fn = (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))dlsym(RTLD_NEXT, "getaddrinfo");
+    if (real_fn) return real_fn(node, service, hints, res);
+    return EAI_NONAME;
+}
+
 int fsync(int fd)
 {
+    weread_tune_threads();
     int m = fastio_mode();
     if (m == FASTIO_ALL) return fastio_check_fd(fd);
     if (m == FASTIO_SELECTIVE && (fastio_skip_fd(fd) || fastio_coalesce_app_fd(fd))) return fastio_check_fd(fd);
@@ -633,6 +870,7 @@ int fsync(int fd)
 
 int fdatasync(int fd)
 {
+    weread_tune_threads();
     int m = fastio_mode();
     if (m == FASTIO_ALL) return fastio_check_fd(fd);
     if (m == FASTIO_SELECTIVE && (fastio_skip_fd(fd) || fastio_coalesce_app_fd(fd))) return fastio_check_fd(fd);

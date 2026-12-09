@@ -32,9 +32,20 @@ final class JustifiedText extends TextView {
     private int[] links = new int[0];
     void setLinks(int[] l) { links = l == null ? new int[0] : l; invalidate(); }
 
+    /** 这一页上的高亮与选中：[起, 止, flags] 三元组；flags: 1=高亮 2=含笔记 4=当前选中。 */
+    static final int HL_SAVED = 1, HL_NOTE = 2, HL_SEL = 4;
+    private int[] highlights = new int[0];
+    void setHighlights(int[] h) { highlights = h == null ? new int[0] : h; invalidate(); }
+
     @Override protected void onDraw(Canvas canvas) {
         Layout l = getLayout();
-        if (!justify || l == null) { super.onDraw(canvas); if (l != null && links.length > 0) drawLinks(canvas, l); return; }
+        if (l != null && highlights.length >= 3) drawHighlightTints(canvas, l);
+        if (!justify || l == null) {
+            super.onDraw(canvas);
+            if (l != null && highlights.length >= 3) drawHighlightLines(canvas, l);
+            if (l != null && links.length > 0) drawLinks(canvas, l);
+            return;
+        }
         CharSequence text = l.getText();
         TextPaint p = getPaint();
         p.setColor(getCurrentTextColor());
@@ -58,7 +69,87 @@ final class JustifiedText extends TextView {
             }
         }
         canvas.restore();
+        if (highlights.length >= 3) drawHighlightLines(canvas, l);
         if (links.length > 0) drawLinks(canvas, l);
+    }
+
+    /** 墨水屏浅灰底色（不遮挡黑字，在单色墨水屏上清晰可读）。 */
+    private void drawHighlightTints(Canvas canvas, Layout l) {
+        CharSequence text = l.getText();
+        android.graphics.Paint hp = new android.graphics.Paint();
+        hp.setStyle(android.graphics.Paint.Style.FILL);
+        canvas.save();
+        canvas.translate(getCompoundPaddingLeft(), getExtendedPaddingTop());
+        for (int k = 0; k + 2 < highlights.length; k += 3) {
+            int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]), fl = highlights[k + 2];
+            if (b <= a) continue;
+            hp.setColor((fl & HL_SEL) != 0 ? 0xFFD4D4D4 : 0xFFE8E8E8);
+            for (int line = l.getLineForOffset(a); line < l.getLineCount() && l.getLineStart(line) < b; line++) {
+                float[] r = span(l, text, line, a, b);
+                if (r == null) continue;
+                canvas.drawRect(r[0], l.getLineTop(line), r[1], l.getLineBottom(line), hp);
+            }
+        }
+        canvas.restore();
+    }
+
+    /** 高亮下方的清晰黑实线（带笔记的高亮加粗并在末尾画小圆点标记）。 */
+    private void drawHighlightLines(Canvas canvas, Layout l) {
+        CharSequence text = l.getText();
+        android.graphics.Paint lp = new android.graphics.Paint();
+        lp.setColor(getCurrentTextColor());
+        float th = Math.max(2f, getTextSize() / 13f);
+        canvas.save();
+        canvas.translate(getCompoundPaddingLeft(), getExtendedPaddingTop());
+        for (int k = 0; k + 2 < highlights.length; k += 3) {
+            int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]), fl = highlights[k + 2];
+            if (b <= a) continue;
+            boolean hasNote = (fl & HL_NOTE) != 0;
+            float lineTh = hasNote ? th * 1.5f : th;
+            float lastX1 = -1, lastY = -1;
+            for (int line = l.getLineForOffset(a); line < l.getLineCount() && l.getLineStart(line) < b; line++) {
+                float[] r = span(l, text, line, a, b);
+                if (r == null) continue;
+                float y = l.getLineBaseline(line) + th * 1.8f;
+                canvas.drawRect(r[0], y, r[1], y + lineTh, lp);
+                lastX1 = r[1]; lastY = y + lineTh / 2f;
+            }
+            if (hasNote && lastX1 >= 0) canvas.drawCircle(lastX1 + th * 1.2f, lastY, th * 1.1f, lp);
+        }
+        canvas.restore();
+    }
+
+    /** 点按坐标 (x, y) 对应的字符偏移，点在正文外返回 -1。 */
+    int offsetAt(float x, float y) {
+        Layout l = getLayout();
+        if (l == null || l.getText().length() == 0) return -1;
+        int lx = (int) (x - getCompoundPaddingLeft());
+        int ly = (int) (y - getExtendedPaddingTop());
+        if (ly < 0 || ly > l.getHeight()) return -1;
+        int line = l.getLineForVertical(ly);
+        if (line < 0 || line >= l.getLineCount()) return -1;
+        int off = l.getOffsetForHorizontal(line, Math.max(0, lx));
+        return Math.max(0, Math.min(l.getText().length() - 1, off));
+    }
+
+    /** 点按坐标 (x, y) 命中的已保存高亮下标（highlights 里的三元组索引），未命中返回 -1。 */
+    int highlightAt(float x, float y, float slop) {
+        Layout l = getLayout();
+        if (l == null || highlights.length < 3) return -1;
+        CharSequence text = l.getText();
+        x -= getCompoundPaddingLeft(); y -= getExtendedPaddingTop();
+        for (int k = 0; k + 2 < highlights.length; k += 3) {
+            if ((highlights[k + 2] & HL_SAVED) == 0) continue;
+            int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]);
+            if (b <= a) continue;
+            for (int line = l.getLineForOffset(a); line < l.getLineCount() && l.getLineStart(line) < b; line++) {
+                float[] r = span(l, text, line, a, b);
+                if (r == null) continue;
+                float top = l.getLineTop(line), bot = l.getLineBottom(line);
+                if (x >= r[0] - slop && x <= r[1] + slop && y >= top - slop * 0.4f && y <= bot + slop * 0.4f) return k / 3;
+            }
+        }
+        return -1;
     }
 
     /** 链接下面画一条短横线组成的虚线（墨水屏上清楚，又和正文的下划线区分开）。 */

@@ -73,9 +73,9 @@ heap_fix() {
         _prop dalvik.vm.heapstartsize ${HEAP_START:-8m}
         _prop dalvik.vm.heapgrowthlimit $hg
         _prop dalvik.vm.heapsize $hs
-        _prop dalvik.vm.heapminfree 512k
-        _prop dalvik.vm.heapmaxfree 2m
-        _prop dalvik.vm.heaptargetutilization 0.75
+        _prop dalvik.vm.heapminfree 2m
+        _prop dalvik.vm.heapmaxfree 6m
+        _prop dalvik.vm.heaptargetutilization 0.80
         _prop ro.config.low_ram true
         _prop ro.config.max_starting_bg ${MAX_STARTING_BG:-2}
         _prop ro.sys.fw.bg_apps_limit 2
@@ -95,11 +95,52 @@ heap_fix() {
     fi
     _prop dalvik.vm.usejit true
     _prop dalvik.vm.usejitprofiles true
-    _prop dalvik.vm.jitthreshold 1500
-    if [ -n "$mt" ] && [ "$mt" -lt 700000 ]; then
-        _prop dalvik.vm.jitmaxsize 4m
+    # On single-core A9 Kindles (KV/PW2/PW3/PW4/OA1) and <=512 MB dual-core A7 Kindles (KO2/KO3),
+    # jitthreshold=800 triggers JIT storms during WeRead 2.1.2 cold splash and bookshelf/menu navigation;
+    # raise to 3000 so the UI main thread stays responsive.
+    _cores=${CPU_CORES:-$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)}
+    if [ "${_cores:-1}" -le 1 ] 2>/dev/null || { [ -n "$mt" ] && [ "$mt" -lt 700000 ] 2>/dev/null; }; then
+        _prop dalvik.vm.jitthreshold 3000
     else
-        _prop dalvik.vm.jitmaxsize 8m
+        _prop dalvik.vm.jitthreshold 800
+    fi
+    _prop persist.sys.strictmode.disable true
+    if [ -n "$mt" ] && [ "$mt" -lt 350000 ]; then
+        _prop dalvik.vm.jitmaxsize 4m
+        _prop ro.hwui.texture_cache_size 8
+        _prop ro.hwui.layer_cache_size 4
+        _prop ro.hwui.text_small_cache_width 1024
+        _prop ro.hwui.text_small_cache_height 512
+        _prop ro.hwui.text_large_cache_width 1024
+        _prop ro.hwui.text_large_cache_height 512
+        _prop ro.hwui.r_buffer_cache_size 1
+        _prop ro.hwui.path_cache_size 2
+        _prop ro.hwui.gradient_cache_size 0.5
+        _prop ro.hwui.drop_shadow_cache_size 1
+    elif [ -n "$mt" ] && [ "$mt" -lt 700000 ]; then
+        _prop dalvik.vm.jitmaxsize 6m
+        _prop ro.hwui.texture_cache_size 12
+        _prop ro.hwui.layer_cache_size 8
+        _prop ro.hwui.text_small_cache_width 2048
+        _prop ro.hwui.text_small_cache_height 1024
+        _prop ro.hwui.text_large_cache_width 1024
+        _prop ro.hwui.text_large_cache_height 1024
+        _prop ro.hwui.r_buffer_cache_size 2
+        _prop ro.hwui.path_cache_size 4
+        _prop ro.hwui.gradient_cache_size 1
+        _prop ro.hwui.drop_shadow_cache_size 2
+    else
+        _prop dalvik.vm.jitmaxsize 12m
+        _prop ro.hwui.texture_cache_size 24
+        _prop ro.hwui.layer_cache_size 16
+        _prop ro.hwui.text_small_cache_width 2048
+        _prop ro.hwui.text_small_cache_height 2048
+        _prop ro.hwui.text_large_cache_width 2048
+        _prop ro.hwui.text_large_cache_height 1024
+        _prop ro.hwui.r_buffer_cache_size 2
+        _prop ro.hwui.path_cache_size 4
+        _prop ro.hwui.gradient_cache_size 1
+        _prop ro.hwui.drop_shadow_cache_size 2
     fi
     model_prop_fix "$f"
 }
@@ -174,7 +215,7 @@ heap_values() {
 zram_algo_lz4() {
     _za_f=${1:-/sys/block/zram0}/comp_algorithm
     [ -w "$_za_f" ] || return 0
-    if lowmem_ram 2>/dev/null; then
+    if lowmem_ram 2>/dev/null && [ "${CPU_CORES:-2}" -gt 1 ] 2>/dev/null; then
         _za_list="zstd lz4 lzo"
     else
         _za_list="lz4 zstd lzo"
@@ -204,18 +245,40 @@ ksm_restore() {
     return 0
 }
 vm_tune_on() {
-    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}"; do
+    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}" "dirty_expire_centisecs:3000" "dirty_writeback_centisecs:1500" "stat_interval:10"; do
         _vt_k=${_vt_kv%%:*}; _vt_v=${_vt_kv#*:}; _vt_f=/proc/sys/vm/$_vt_k
         [ -w "$_vt_f" ] || continue
         [ -f "$W/vm.$_vt_k.orig" ] || cat "$_vt_f" > "$W/vm.$_vt_k.orig" 2>/dev/null || true
         echo "$_vt_v" > "$_vt_f" 2>/dev/null || true
     done
+    # Linux CFS low-latency interactive preemption (saves .orig for clean restore)
+    for _sk_kv in "sched_latency_ns:6000000" "sched_min_granularity_ns:1000000" "sched_wakeup_granularity_ns:1500000"; do
+        _sk_k=${_sk_kv%%:*}; _sk_v=${_sk_kv#*:}; _sk_f=/proc/sys/kernel/$_sk_k
+        [ -w "$_sk_f" ] || continue
+        [ -f "$W/kern.$_sk_k.orig" ] || cat "$_sk_f" > "$W/kern.$_sk_k.orig" 2>/dev/null || true
+        echo "$_sk_v" > "$_sk_f" 2>/dev/null || true
+    done
+    # Block I/O zero-overhead for eMMC & loop devices: noop/none scheduler, disable add_random & iostats
+    for _bq in /sys/block/mmcblk*/queue /sys/block/loop*/queue; do
+        [ -d "$_bq" ] || continue
+        if [ -w "$_bq/scheduler" ]; then
+            if grep -qw none "$_bq/scheduler" 2>/dev/null; then echo none > "$_bq/scheduler" 2>/dev/null || true
+            elif grep -qw noop "$_bq/scheduler" 2>/dev/null; then echo noop > "$_bq/scheduler" 2>/dev/null || true; fi
+        fi
+        [ -w "$_bq/add_random" ] && echo 0 > "$_bq/add_random" 2>/dev/null || true
+        [ -w "$_bq/iostats" ] && echo 0 > "$_bq/iostats" 2>/dev/null || true
+    done
 }
 vm_tune_restore() {
-    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio; do
+    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio dirty_expire_centisecs dirty_writeback_centisecs stat_interval; do
         [ -f "$W/vm.$_vt_k.orig" ] || continue
         [ -w "/proc/sys/vm/$_vt_k" ] && cat "$W/vm.$_vt_k.orig" > "/proc/sys/vm/$_vt_k" 2>/dev/null || true
         rm -f "$W/vm.$_vt_k.orig"
+    done
+    for _sk_k in sched_latency_ns sched_min_granularity_ns sched_wakeup_granularity_ns; do
+        [ -f "$W/kern.$_sk_k.orig" ] || continue
+        [ -w "/proc/sys/kernel/$_sk_k" ] && cat "$W/kern.$_sk_k.orig" > "/proc/sys/kernel/$_sk_k" 2>/dev/null || true
+        rm -f "$W/kern.$_sk_k.orig"
     done
 }
 
@@ -378,7 +441,16 @@ cpu_gov_tune_restore() {
 # 到界面可见 8.5–9.2 s -> 5.9–6.3 s；Android 开机 15.8 s -> 12.9 s。128 和 256/512/1024 没有差别，取最小的。
 # 只调大、不调小；原值记在内存盘里，stop 时恢复。
 readahead_on() {
-    [ "${READAHEAD_KB:-256}" -gt 0 ] 2>/dev/null || return 0
+    _ra_def=256; _ra_ldef=256
+    if lowmem_ram 2>/dev/null; then
+        _ra_nc=${CPU_CORES:-$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)}
+        if [ "${_ra_nc:-1}" -le 1 ] 2>/dev/null; then
+            _ra_def=64; _ra_ldef=32
+        else
+            _ra_def=128; _ra_ldef=128
+        fi
+    fi
+    [ "${READAHEAD_KB:-$_ra_def}" -gt 0 ] 2>/dev/null || return 0
     : > $W/readahead.saved
     : > $W/iosched.saved
     # 4.1 内核（PW4 / 入门款 2019 / Oasis 2 / 3）的 eMMC 走 falcon_blk，叫 mmcblk1 / mmcblk2，不是 mmcblk0
@@ -387,8 +459,8 @@ readahead_on() {
         case "$b" in */loop*) [ -s "$b/loop/backing_file" ] || continue ;; esac
         f=$b/queue/read_ahead_kb
         if [ -w "$f" ]; then
-            ra=${READAHEAD_KB:-256}
-            case "$b" in */loop*) ra=${LOOP_READAHEAD_KB:-256} ;; esac
+            ra=${READAHEAD_KB:-$_ra_def}
+            case "$b" in */loop*) ra=${LOOP_READAHEAD_KB:-$_ra_ldef} ;; esac
             old=$(cat "$f" 2>/dev/null)
             if [ -n "$old" ]; then
                 case "$b" in
@@ -539,6 +611,59 @@ swapfile_off() {
 #   FL_LIPC0_DIM=1         powerd 的 flIntensity=0 不是关灯（PW1/PW2/Voyage/PW3，KOReader canTurnFrontlightOff=false）：关灯时再写 sysfs 0
 #   PROC_LIMIT             ActivityManager 后台进程上限（开机后设；空 = 系统默认）。这些内核都没有 lowmemorykiller，
 #                          系统自己的上限是唯一提前收掉后台应用的手段
+# 块设备 I/O 调度器调优（优先 deadline 防止慢速 eMMC 写放大饿死前台翻页读，其次 noop 降低单核调度开销，退出自动恢复）
+iosched_tune_on() {
+    [ "${IOSCHED_TUNE:-1}" = 1 ] || return 0
+    _ios_ok=0
+    for _ios_f in /sys/block/mmcblk*/queue/scheduler; do
+        [ -w "$_ios_f" ] || continue
+        _ios_raw=$(cat "$_ios_f" 2>/dev/null) || continue
+        _ios_cur=$(printf '%s\n' "$_ios_raw" | sed -n 's/.*\[\([^]]*\)\].*/\1/p')
+        _ios_tgt=
+        case " $_ios_raw " in
+            *" deadline "*|*" [deadline] "*) _ios_tgt=deadline ;;
+            *" mq-deadline "*|*" [mq-deadline] "*) _ios_tgt=mq-deadline ;;
+            *" noop "*|*" [noop] "*) _ios_tgt=noop ;;
+            *" none "*|*" [none] "*) _ios_tgt=none ;;
+        esac
+        [ -n "$_ios_tgt" ] && [ "$_ios_tgt" != "$_ios_cur" ] || continue
+        _ios_dev=${_ios_f#/sys/block/}; _ios_dev=${_ios_dev%%/queue/scheduler}
+        [ -f "$W/iosched.$_ios_dev.state" ] || printf '%s\n' "$_ios_cur" > "$W/iosched.$_ios_dev.state" 2>/dev/null
+        echo "$_ios_tgt" > "$_ios_f" 2>/dev/null && _ios_ok=1
+    done
+    [ "$_ios_ok" = 1 ] && t "iosched: tuned eMMC scheduler -> ${_ios_tgt:-deadline/noop}"
+}
+iosched_tune_restore() {
+    for _ios_st in "$W"/iosched.*.state; do
+        [ -f "$_ios_st" ] || continue
+        _ios_dev=${_ios_st##*/iosched.}; _ios_dev=${_ios_dev%.state}
+        _ios_f="/sys/block/$_ios_dev/queue/scheduler"
+        [ -w "$_ios_f" ] && cat "$_ios_st" > "$_ios_f" 2>/dev/null
+        rm -f "$_ios_st"
+    done
+}
+# 单核 CFS 调度延迟调优（参考 @shisandudetaipingyang / veradroid-mini-kpw4）：缩短单核机型前台线程调度切片，退出时自动恢复
+cfs_tune_on() {
+    [ "${CPU_CORES:-2}" = 1 ] || return 0
+    [ "${CFS_TUNE:-1}" = 1 ] || return 0
+    _cfs_ok=0
+    for _cfs_kv in "sched_latency_ns:${SCHED_LATENCY_NS:-6000000}" \
+                   "sched_min_granularity_ns:${SCHED_MIN_GRANULARITY:-750000}" \
+                   "sched_wakeup_granularity_ns:${SCHED_WAKEUP_GRANULARITY:-1000000}"; do
+        _cfs_k=${_cfs_kv%%:*}; _cfs_v=${_cfs_kv#*:}
+        _cfs_f=/proc/sys/kernel/$_cfs_k
+        [ -w "$_cfs_f" ] || continue
+        [ -f "$W/cfs.$_cfs_k.state" ] || cat "$_cfs_f" > "$W/cfs.$_cfs_k.state" 2>/dev/null || continue
+        echo "$_cfs_v" > "$_cfs_f" 2>/dev/null && _cfs_ok=1
+    done
+    [ "$_cfs_ok" = 1 ] && t "cfs: single-core tuned (latency=${SCHED_LATENCY_NS:-6000000} min=${SCHED_MIN_GRANULARITY:-750000} wakeup=${SCHED_WAKEUP_GRANULARITY:-1000000})"
+}
+cfs_tune_restore() {
+    for _cfs_k in sched_latency_ns sched_min_granularity_ns sched_wakeup_granularity_ns; do
+        [ -f "$W/cfs.$_cfs_k.state" ] || continue
+        [ -w "/proc/sys/kernel/$_cfs_k" ] && cat "$W/cfs.$_cfs_k.state" > "/proc/sys/kernel/$_cfs_k" 2>/dev/null && rm -f "$W/cfs.$_cfs_k.state"
+    done
+}
 TUNE_VM="vfs_cache_pressure:VM_VFS_CACHE_PRESSURE min_free_kbytes:VM_MIN_FREE_KB"
 tune_apply() {
     t "model profile: ${MODEL_SUB:-none} ($(uname -r), board $(cut -c1-3 /proc/board_id 2>/dev/null), fb $(fb_short_side), MemTotal $(awk '/^MemTotal:/{print $2}' /proc/meminfo) kB)"
@@ -561,6 +686,8 @@ tune_apply() {
         done
         [ -f $W/cpu_gov_run.state ] && t "cpu: governor $CPU_GOV (was $(cat $W/cpu_gov_run.state))"
     fi
+    cfs_tune_on 2>/dev/null || true
+    iosched_tune_on 2>/dev/null || true
     f=$R/system/build.prop
     case "$LCD_DENSITY" in
         ''|*[!0-9]*) ;;
@@ -593,6 +720,8 @@ tune_restore() {
         cat $W/vm.$k.state > /proc/sys/vm/$k 2>/dev/null
         rm -f $W/vm.$k.state
     done
+    cfs_tune_restore 2>/dev/null || true
+    iosched_tune_restore 2>/dev/null || true
     if [ -f $W/cpu_gov_run.state ]; then
         prev=$(cat $W/cpu_gov_run.state)
         for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -f "$g" ] && echo "$prev" > "$g" 2>/dev/null; done
@@ -653,8 +782,14 @@ page_keys_apply() {
         m && /^H: Handlers=/ { for (i = 1; i <= NF; i++) if (match($i, /event[0-9]+$/)) { print substr($i, RSTART); exit } }' /proc/bus/input/devices)
     _pkd=$(cat /sys/class/input/$_pkn/dev 2>/dev/null)
     case "$_pkd" in [0-9]*:[0-9]*) ;; *) t "keys: $PAGE_KEYS not found, new layout at the next Android start"; return 0 ;; esac
-    adb_sh "umount /dev/input/event2 2>/dev/null; rm -f /dev/input/event2 && mknod -m 666 /dev/input/event2 c ${_pkd%%:*} ${_pkd#*:}" >/dev/null 2>&1 \
-        && t "keys: $PAGE_KEYS reopened in Android ($PAGE_KEYS_MAP)" || t "keys: reopen failed, new layout at the next Android start"
+    _ci=/proc/$(cat $W/pid 2>/dev/null)/root/dev/input
+    adb_sh "umount -l /dev/input/event2 2>/dev/null || umount /dev/input/event2 2>/dev/null" >/dev/null 2>&1
+    if { [ -d "$_ci" ] && rm -f "$_ci/event2" 2>/dev/null && mknod -m 666 "$_ci/event2" c ${_pkd%%:*} ${_pkd#*:} 2>/dev/null; } \
+        || adb_sh "rm -f /dev/input/event2 && mknod -m 666 /dev/input/event2 c ${_pkd%%:*} ${_pkd#*:}" >/dev/null 2>&1; then
+        t "keys: $PAGE_KEYS reopened in Android ($PAGE_KEYS_MAP)"
+    else
+        t "keys: reopen failed, new layout at the next Android start"
+    fi
     return 0
 }
 # 关灯：powerd 写 0 之后，在 0 档还亮的机型上把 sysfs 的亮度也写 0（下一次 powerd 设亮度时会自己写回去）

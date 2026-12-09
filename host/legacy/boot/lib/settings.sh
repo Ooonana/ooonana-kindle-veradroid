@@ -23,6 +23,7 @@ settings_defaults() {
     KINDLE_UI=auto         # Android 在前台时 Kindle 自己的界面怎么处置（lib/framework.sh）：keep 只暂停 | freeze 再把后台进程冻住 |
                            # stop 把 Java 框架和书库程序停掉腾内存（返回 Kindle 约一分钟）| auto = 低内存模式用 stop，否则 freeze
     SYSTEM_APP=home        # 启动后打开什么：home 或包名
+    THAW_HOME=0            # 从冻结恢复（返回 Kindle 后再进来）：0 = 留在冻结前的界面，1 = 回桌面
     ANDROID_DNS="223.5.5.5 223.6.6.6"
     KFB_CONTRAST=1.3       # 显示：对比度曲线 gamma 1.0~2.5
     KFB_DITHER=3           # 硬件抖动：0 关，1/2/3 开（硬件只有开 / 关）。只用在有图片的刷新上，文字不抖动（epd.c text_no_dither）
@@ -35,6 +36,10 @@ settings_defaults() {
     KFB_SETTLE=40          # 显示：滑动 / 动画时合并中间帧，静止这么多毫秒后才刷（0 = 每帧都刷）
     KFB_MODE=0             # 显示：刷新方式 0 均衡 1 灰度最准 2 最快
     KFB_HOLD=70            # 显示：小于屏幕 3% 的首个变化（按钮高亮）暂缓这么多毫秒，和随后的整页变化合成一次刷新（0 = 不暂缓）
+    # 图片质量补刷（显示桥 QPASS，毫秒；0 = 关）。显示桥默认 300：画面里“像图片”的块静止后用 GL16 整块重刷一次。
+    # 微信读书书架 / 分组里的封面、想法的头像配图、输入法灰色按键都被当成图片，每次停下都重刷：用户反馈“书架分组里的封面
+    # 每次都闪两三次”（#824，pw6 2.0.71）、“想法半屏闪、打字闪”（#78，Mini 已在 0.4.50 关掉）。默认关。
+    KFB_QPASS=0
     KFB_SMOOTH=2           # 显示：统一刷新模式（0 自定义 / 1 快速 / 2 均衡 / 3 高清 / 4 极速 A2），经 smooth_apply 映射为 legacy 的 KFB_MODE / KFB_HOLD / KFB_SETTLE / KFB_SCROLLWFM
     KFB_NEWWIN=0           # 显示：1 = 换了前台应用后，新应用的第一屏整屏闪刷一次（GC16）
     KFB_FLIPINPUT=2000     # 显示：按页数全刷（KFB_FLASH）只数手指 / 翻页键之后这么多毫秒内来的整页变化（应用自己动的画面、广告不算）。0 = 都算
@@ -46,7 +51,7 @@ settings_defaults() {
     KFB_AUTO_ROTATE=1      # 重力自动翻转（0°↔180° / 90°↔270° 同轴即时切换，有加速度计的机型生效）
     G_TL=none; G_TR=none; G_BL=kindle; G_BR=none   # 四角长按的动作。左下角默认“回到 Kindle”（2026-11-14 起：Android / 应用卡住时总有一个宿主手势能出去，
                            # 手势提示的“没有响应”会说这个）；其余默认不做（握机器时大拇指压在角上 2 秒容易误触发）。只有配了动作的角才吞掉长按（G_CORNERS）
-    BOOST_MS=150           # 触摸加速：手指按下时把 CPU 最低频率提到最高，最后一根手指离开后这么多毫秒再放回。0 = 关
+    BOOST_MS=350           # 触摸加速：手指按下时把 CPU 最低频率提到最高，最后一根手指离开后保持 350ms 覆盖翻页与点书。0 = 关
     BOOST_KHZ=0            # 触摸加速提到的频率（kHz）；0 = 当前允许的最高频率
     KFB_SCROLLDELAY=500    # 触摸滚动（docs/legacy-perf.md）：手指拖动时每帧立刻用最快的波形刷、面板一刷完就刷最新的一帧（跟手）；
                            # 停下这么多毫秒后把拖动过的区域整块补刷一次（16 级灰、不闪）。0 = 关（回到以前：合并中间帧、按大小选波形）
@@ -66,7 +71,7 @@ settings_defaults() {
     G_TWO_BACK=1           # 双指左右滑：返回
     G_TWO_SLIDE=1          # 双指上下滑：亮度 / 色温
     G_EDGE_SENS=1          # 边缘滑动灵敏度：0 低（条窄、要滑得长）1 标准 2 高（条宽、滑一点就算）
-    G_BACK_EXCLUDE=com.tencent.weread.eink   # 这些 App 在前台时不做底边上滑返回（逗号分隔；none = 不排除）。微信读书上滑 = 阅读工具栏
+    G_BACK_EXCLUDE=com.tencent.weread.eink,com.tencent.weread   # 这些 App 在前台时不做底边上滑手势（逗号分隔；none = 不排除）。微信读书上滑 = 阅读工具栏
     G_EDGE_THIRDS=1        # 底边分三段：1 = 左/中/右三分之一上划分别做 G_EB_L / G_EB_M / G_EB_R，停住做 G_EB_HOLD；0 = 整条底边返回
     G_EB_L=appopt          # 左段上划
     G_EB_M=home            # 中段上划
@@ -76,18 +81,19 @@ settings_defaults() {
     G_TAP=1                # 敲机壳翻页开关
     G_TAP_KEY=voldown      # 敲机壳发的键
     PASS_PX=12             # 单指移动超过这么多像素马上放给 Android
-    UPDATE_BACKUP=full     # 更新前备份（安装器读，backup.sh）：full 设置、阅读进度和书 | light 只备份设置和阅读进度 | off 不备份。
+    UPDATE_BACKUP=light    # 更新前备份（安装器读，backup.sh）：light 只备份设置和阅读进度（默认，避免反复拷贝数百 MB 书库占满空间）| full 含书 | off 不备份。
                            # 只能经管理请求 updatebackup 改（不在下面 settings_apply 的键里：别的应用不能悄悄把备份关掉）
     UPDATE_CHANNEL=stable  # 更新通道：stable 正式版（默认）| beta 测试版（只能经管理请求 updatechannel 改）
     DNS_MODE=auto          # DNS：auto（Wi-Fi 自动）| aliyun | tencent | google
-    G_WINDOW=40            # 双指判定窗口（毫秒）。越小单指触摸越跟手（每次触摸都要先等这么久才放给 Android）
+    G_WINDOW=30            # 双指判定窗口（毫秒）。越小单指触摸越跟手（每次触摸都要先等这么久才放给 Android）
     G_TWO_TAP_ACT=clear    # 双指轻点做什么（动作名同四角长按，见 action.sh / docs/host-settings.md）
     G_TWO_LONG_ACT=invert  # 双指长按 2 秒做什么
     SAVER_EXIT_H=0         # 锁屏（屏保）超过这么多小时，醒来时直接退出 Android 回到 Kindle（不解冻）；0 = 不退出（freeze.sh saver_exit_check）
     KFB_SAVER_TRANS=0      # 透明息屏：1 = 自定义透明 PNG 息屏时不清屏，直接叠加在当前阅读画面上；0 = 先清白底再画（默认）
     HAS_WARMTH=1           # 默认支持暖光；单冷光机型由 models/<id>.conf 置 0
     KFB_HWC=1              # 系统合成：1 = hwcomposer.kindle（不缩放的图层按行原样拷贝；去掉 libagl 两个三角形之间 1-2 像素的斜线错位）；0 = 软件 GLES。重启 Android 生效
-    KFB_HZ=30              # KFB_HWC=1 时的界面帧率 12 / 15 / 20 / 30 / 60（默认 30）。重启 Android 生效
+    KFB_HZ=60              # KFB_HWC=1 时的界面帧率 12 / 15 / 20 / 30 / 60（默认 60：触摸到出帧少等 ~17ms，空闲0唤醒）。重启 Android 生效
+    KFB_PWRDOWN=1000       # EPDC PMIC 掉电延迟（毫秒）：连翻/菜单期间保持供电省去 30-60ms 唤醒，静止 1s 后断电（0 续航损耗）
     KFB_DIM=20             # 对话框背后的遮罩压暗百分之几（0-100，hwcomposer 画；off = 交给 GLES）。重启 Android 生效
     KFB_ONEPAGE=0          # framework 项目：1 = 系统合成（KFB_HWC=1）时共享缓冲只用一页（省一页 RGBX）。512 MB 机型默认 1
     KFB_RGB565=0           # framework 项目：1 = 不透明的应用窗口用 RGB565 缓冲（每块缓冲省一半）。512 MB 机型默认 1
@@ -155,7 +161,15 @@ model_sub() {
             case "$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)" in
                 *imx7d-zelda*) if [ -e /proc/self/ns/pid ]; then _ms=ko3; else _ms=oa2; fi ;;
                 *imx6sll*) case "$(fb_short_side)" in 600) _ms=kt4 ;; *) _ms=pw4 ;; esac ;;
-            esac ;;
+            esac
+            if [ -z "$_ms" ]; then
+                _sn6=$(cut -c1-6 /proc/usid 2>/dev/null || true)
+                [ -n "$_sn6" ] || _sn6=$(idme -g serial 2>/dev/null | cut -c1-6 || true)
+                case "$_sn6" in
+                    G000P1|G000S1|G000SA|G000S2) _ms=oa2 ;;
+                    G000PP) _ms=pw4 ;;
+                esac
+            fi ;;
     esac
     [ -n "$_ms" ] && [ -n "$W" ] && [ -d "$W" ] && echo "$_ms" > "$W/submodel" 2>/dev/null
     echo "$_ms"
@@ -231,6 +245,16 @@ settings_load() {
     [ "$MODEL_SUB" = pw4 ] && dither_migrate
     settings_migrate_saverexit
     [ -f "$SYS/settings.conf" ] && . "$SYS/settings.conf"
+    # Single-core A9 Kindles (KV/PW2/PW3/PW4/OA1): raise default BOOST_MS to 450ms unless explicitly set in settings.conf
+    # so WeRead bookshelf/menu layout finishes before CPU drops back to idle clock.
+    _sc_cores=${CPU_CORES:-$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)}
+    if [ "${_sc_cores:-1}" -le 1 ] 2>/dev/null && ! grep -qs '^BOOST_MS=' "$SYS/settings.conf" 2>/dev/null; then
+        case "${BOOST_MS:-0}" in 180|280|350) BOOST_MS=450 ;; esac
+    fi
+    # Single-core A9 Kindles (KPW2/KV/KPW3/PW4/OA1): cap default HWC VSync to <=30Hz (preserve model-lowered 20Hz on 256MB PW2/KT2)
+    if [ "${_sc_cores:-1}" -le 1 ] 2>/dev/null && [ "${KFB_HZ:-60}" -gt 30 ] 2>/dev/null && ! grep -qs '^KFB_HZ=' "$SYS/settings.conf" 2>/dev/null; then
+        KFB_HZ=30
+    fi
     case "${UPDATE_CHANNEL:-stable}" in beta) UPDATE_CHANNEL=beta ;; *) UPDATE_CHANNEL=stable ;; esac
     # 排障 / 测试用的覆盖：系统盘没挂上时也能改（settings.conf 在系统盘里）
     [ -f "$VD/slim" ] && SLIM=$(cat "$VD/slim" 2>/dev/null)
@@ -277,13 +301,13 @@ settings_load() {
 
 # 统一 4 档刷新模式（KFB_SMOOTH）映射到 legacy 显示桥参数（0 = 自定义，保持用户手动项）
 # smooth_apply 会改的键（settings_load 用它们在应用有自己的档位时退回展开前的原值）
-SMOOTH_KEYS="KFB_PACE KFB_HOLD KFB_CLEAN KFB_REAGL_MIN KFB_MODE KFB_SETTLE KFB_SCROLLWFM KFB_SCROLLDU KFB_SCROLLDELAY KFB_GCN"
+SMOOTH_KEYS="KFB_PACE KFB_HOLD KFB_CLEAN KFB_REAGL_MIN KFB_MODE KFB_SETTLE KFB_SCROLLWFM KFB_SCROLLDU KFB_SCROLLDELAY KFB_GCN KFB_IMG"
 smooth_apply() {
     case "$KFB_SMOOTH" in
-        1) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=30; KFB_CLEAN=260; KFB_REAGL_MIN=75; KFB_SCROLLWFM=0; KFB_SCROLLDELAY=260 ;;
-        2) KFB_MODE=0; KFB_HOLD=35; KFB_SETTLE=35; KFB_CLEAN=240; KFB_REAGL_MIN=22; KFB_SCROLLWFM=0; KFB_SCROLLDU=240; KFB_SCROLLDELAY=240 ;;
-        3) KFB_MODE=1; KFB_HOLD=35; KFB_SETTLE=45; KFB_CLEAN=0;   KFB_REAGL_MIN=20; KFB_SCROLLWFM=0; KFB_IMG=25 ;;
-        4) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=20; KFB_CLEAN=300; KFB_REAGL_MIN=85; KFB_SCROLLWFM=1; KFB_SCROLLDELAY=260 ;;
+        1) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=0;  KFB_CLEAN=260; KFB_REAGL_MIN=75; KFB_SCROLLWFM=0; KFB_SCROLLDU=0;   KFB_SCROLLDELAY=260; KFB_IMG=0 ;;
+        2) KFB_MODE=0; KFB_HOLD=0;  KFB_SETTLE=15; KFB_CLEAN=240; KFB_REAGL_MIN=22; KFB_SCROLLWFM=0; KFB_SCROLLDU=240; KFB_SCROLLDELAY=240; KFB_IMG=0 ;;
+        3) KFB_MODE=1; KFB_HOLD=35; KFB_SETTLE=45; KFB_CLEAN=0;   KFB_REAGL_MIN=20; KFB_SCROLLWFM=0; KFB_SCROLLDU=0;   KFB_IMG=25 ;;
+        4) KFB_MODE=2; KFB_HOLD=0;  KFB_SETTLE=20; KFB_CLEAN=300; KFB_REAGL_MIN=85; KFB_SCROLLWFM=1; KFB_SCROLLDU=0;   KFB_SCROLLDELAY=260; KFB_IMG=0 ;;
         *) KFB_SMOOTH=0 ;;
     esac
 }
@@ -292,7 +316,7 @@ smooth_apply() {
 settings_publish() {
     if type _vd_uniq >/dev/null 2>&1; then _vd_uniq sp_u; else sp_u="$$"; fi
     sp_t="$X/settings.tmp.$sp_u"
-    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG UPDATE_BACKUP UPDATE_CHANNEL USB_ASK KLIB_BIND PAGE_KEYS_MAP PAGE_KEYS_SWAP; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
+    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_CLEAN KFB_REAGL_MIN KFB_SCROLLDU KFB_IMG KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG UPDATE_BACKUP UPDATE_CHANNEL USB_ASK KLIB_BIND PAGE_KEYS_MAP PAGE_KEYS_SWAP; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
         && printf 'SYSTEM_FONT=%s\nSYSTEM_FONT_LIVE=%s\n' "$SYSTEM_FONT" "$(cat $W/sysfont/android 2>/dev/null)" >> "$sp_t" \
         && mv -f "$sp_t" $X/settings \
         || rm -f "$sp_t"
@@ -311,7 +335,7 @@ settings_apply() {
     if [ -s "$sfile" ]; then
         sa_raw=" $(tr '\n' ' ' < "$sfile") "
         : > "$sfile.upd"
-        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG USB_ASK KLIB_BIND PAGE_KEYS_MAP PAGE_KEYS_SWAP; do
+        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_CLEAN KFB_REAGL_MIN KFB_SCROLLDU KFB_IMG KFB_NEWWIN KFB_HWC KFB_HZ KFB_DIM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE RETURN_MODE LOWMEM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS STORAGE_AUTO G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS APP_COMPILE TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_SCROLLWFM FAST_DRAG USB_ASK KLIB_BIND PAGE_KEYS_MAP PAGE_KEYS_SWAP; do
             case "$sa_raw" in *" $k="*) ;; *) continue ;; esac
             v=$(sed -n "s/^$k=//p" "$sfile" | tail -1)
             [ -n "$v" ] || continue
@@ -330,10 +354,13 @@ settings_apply() {
             printf '%s=%s\n' "$k" "$v" >> "$sfile.upd"
         done
         if [ -s "$sfile.upd" ]; then
-            if { { grep -q '^KFB_MODE=' "$sfile.upd" && ! grep -q '^KFB_MODE=default$' "$sfile.upd"; } ||
-                 { grep -q '^KFB_SETTLE=' "$sfile.upd" && ! grep -q '^KFB_SETTLE=default$' "$sfile.upd"; }; } &&
-               ! grep -q '^KFB_SMOOTH=' "$sfile.upd"; then
-                printf 'KFB_SMOOTH=0\n' >> "$sfile.upd"
+            if ! grep -q '^KFB_SMOOTH=' "$sfile.upd"; then
+                for _sk in $SMOOTH_KEYS; do
+                    if grep -q "^${_sk}=" "$sfile.upd" && ! grep -q "^${_sk}=default\$" "$sfile.upd"; then
+                        printf 'KFB_SMOOTH=0\n' >> "$sfile.upd"
+                        break
+                    fi
+                done
             fi
             # KEY=default：删掉用户的设置，回到默认值（机型默认 / models/<id>.conf / settings_defaults）——桌面“恢复默认设置”用
             # 纯 POSIX + 同文件系统临时文件原子替换（避免老固件 BusyBox awk 兼容性差异与跨分区 mv 静默失败）
@@ -381,8 +408,12 @@ settings_apply() {
     fi
     sa_dns_ch=0; sa_flash_ch=0; sa_anim_ch=0
     grep -q '^DNS_MODE=' "$sfile.upd" 2>/dev/null && sa_dns_ch=1
-    grep -qE '^KFB_(FLASH|SMOOTH|CONTRAST|LIGHTF|DARKEN|MODE)=' "$sfile.upd" 2>/dev/null && sa_flash_ch=1
+    grep -qE '^KFB_(FLASH|SMOOTH|CONTRAST|LIGHTF|DARKEN|MODE|INVERT)=' "$sfile.upd" 2>/dev/null && sa_flash_ch=1
     grep -q '^KFB_ANIM_MODE=' "$sfile.upd" 2>/dev/null && sa_anim_ch=1
+    if grep -q '^KFB_ANIM_MODE=0$' "$sfile.upd" 2>/dev/null && [ -f "$SYS/settings.app" ]; then
+        grep -v '^KFB_ANIM_MODE=' "$SYS/settings.app" > "$SYS/settings.app.tmp" 2>/dev/null \
+            && mv -f "$SYS/settings.app.tmp" "$SYS/settings.app" 2>/dev/null || rm -f "$SYS/settings.app.tmp" 2>/dev/null
+    fi
     rm -f "$sfile" "$sfile.upd" "$sfile.conf"
     if { [ "$sa_flash_ch" = 1 ] || [ "$sa_anim_ch" = 1 ]; } && type appprof_fg >/dev/null 2>&1; then
         sa_pkg=$(cat $W/appprof.pkg 2>/dev/null)
@@ -412,6 +443,7 @@ settings_apply() {
     fi
     epd_send SET $KFB_CONTRAST $KFB_DITHER $KFB_FLASH $KFB_INVERT $KFB_MODE $KFB_SETTLE ${KFB_LIGHTF:-0} ${KFB_DARKEN:-0}
     epd_send HOLD ${KFB_HOLD:-70}
+    epd_send QPASS ${KFB_QPASS:-0}
     epd_send_scroll
     # 仅 DNS_MODE 改动时才进容器跑 ndc（避免每次改显示/手势都阻塞命令循环 1–3 秒）
     if [ "$sa_dns_ch" = 1 ] || [ "$DNS_MODE" != "$dns_before" ]; then dns_apply; fi
@@ -472,6 +504,7 @@ epd_scroll_lines() {
     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sw=1 ;; *) _sw=0 ;; esac
     echo "SCROLLDELAY ${KFB_SCROLLDELAY:-500}"; echo "SCROLLSTYLE ${KFB_SCROLLSTYLE:-1}"; echo "SCROLLWFM $_sw"
     echo "MONO ${KFB_MONO:-0}"; echo "MAXDEFER ${KFB_MAXDEFER:-1200}"; echo "FLIPINPUT ${KFB_FLIPINPUT:-2000}"
+    case "${KFB_PWRDOWN:-1000}" in off) echo "PWRDOWN -1" ;; ''|*[!0-9]*) ;; *) echo "PWRDOWN ${KFB_PWRDOWN:-1000}" ;; esac
 }
 epd_send_scroll() {
     [ -p $X/epd.fifo ] && alive $W/epd.pid || return 0
@@ -493,6 +526,7 @@ gestures_write() {
       _pp=${PASS_PX:-12}; [ "${FAST_DRAG:-1}" = 0 ] && _pp=0
       echo "BOOST_MS=${BOOST_MS:-150}"; echo "BOOST_KHZ=${BOOST_KHZ:-0}"; echo "SCROLL_PX=${SCROLL_PX:-20}"; echo "PASS_PX=$_pp"; echo "FAST_DRAG=${FAST_DRAG:-1}"
       echo "G_CORNERS=${cs:-none}"   # 只有配了动作的角才算手势，别的角的长按照样给 Android
+      echo "G_HINT=$([ "${GESTURE_HINT:-all}" = off ] && echo 0 || echo 1)"
       echo "ROTATE=$(rot_deg)"; echo "AUTO_ROTATE=${KFB_AUTO_ROTATE:-1}"; echo "PT_MAP=${PAGE_KEYS_MAP:-volume}"; echo "PT_SWAP=${PAGE_KEYS_SWAP:-0}"; } > "$gw_t" \
         && mv -f "$gw_t" $W/gestures \
         || rm -f "$gw_t"

@@ -96,7 +96,7 @@ appprof_fg() {
     # 用户在全局里明确设过按页数全刷（settings.conf 里有 KFB_FLASH=...）：内置推荐不能盖掉用户的全局设置。
     # 用户自己给这个应用存的设置（u / ub）照旧生效。
     if [ -n "$ap_new" ] && [ "$(appprof_src "$ap_pkg")" = b ]; then
-        for _gk in KFB_FLASH KFB_SMOOTH KFB_CONTRAST KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_HOLD KFB_REAGL_MIN; do
+        for _gk in KFB_FLASH KFB_SMOOTH KFB_CONTRAST KFB_LIGHTF KFB_DARKEN KFB_MODE KFB_HOLD KFB_REAGL_MIN KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN; do
             if grep -q "^${_gk}=" "$SYS/settings.conf" 2>/dev/null; then
                 ap_new=$(printf '%s\n' "$ap_new" | grep -v "^${_gk}=")
             fi

@@ -98,6 +98,9 @@ final class BlocksFiles {
     }
 
     private static String[][] roots() {
+        if (new File("/data/media/0/KindleBooks").isDirectory()) {
+            return new String[][] { { "Books（内部存储）", Transfer.BOOKS }, { "Kindle Books（共享）", "/data/media/0/KindleBooks" }, { "下载", "/data/media/0/Download" }, { "Kindle 书库", Transfer.KINDLE } };
+        }
         return new String[][] { { "Books（内部存储）", Transfer.BOOKS }, { "下载", "/data/media/0/Download" }, { "Kindle 书库", Transfer.KINDLE } };
     }
 
@@ -115,12 +118,23 @@ final class BlocksFiles {
             @Override public void onPick(int i) { if (i != seg) endSelectQuiet(); seg = i; page = 0; render(); a.changed(); }
         });
         box.addView(segBar, Blocks.match());
-        // 置顶快捷入口芯片：「Kindle 书库」直达 /mnt/us/documents（存在时显示）
+        // 置顶快捷入口芯片：「无线传书」+「Kindle 书库」
         final String kdPath = kindleDocsPath();
+        LinearLayout chipRow = new LinearLayout(a);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView xferChip = Blocks.chip(a, "无线传书");
+        xferChip.setPadding(dp(12), dp(5), dp(12), dp(5));
+        xferChip.setClickable(true);
+        xferChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                a.startActivity(new android.content.Intent(a, TransferActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                a.overridePendingTransition(0, 0);
+            }
+        });
+        Blocks.fast(xferChip);
+        chipRow.addView(xferChip);
         if (kdPath != null) {
-            LinearLayout chipRow = new LinearLayout(a);
-            chipRow.setOrientation(LinearLayout.HORIZONTAL);
-            chipRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView kdChip = Blocks.chip(a, "Kindle 书库");
             kdChip.setPadding(dp(12), dp(5), dp(12), dp(5));
             kdChip.setClickable(true);
@@ -137,11 +151,11 @@ final class BlocksFiles {
                 }
             });
             Blocks.fast(kdChip);
-            chipRow.addView(kdChip);
-            TextView kdHint = Ui.text(a, "  一键直达原机书籍", 12, false);
-            chipRow.addView(kdHint);
-            box.addView(chipRow, Blocks.gap(a, 6));
+            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            klp.leftMargin = dp(8);
+            chipRow.addView(kdChip, klp);
         }
+        box.addView(chipRow, Blocks.gap(a, 6));
         // 路径条：左边路径，右边条数
         LinearLayout pb = new LinearLayout(a);
         pb.setGravity(Gravity.CENTER_VERTICAL);
@@ -374,10 +388,10 @@ final class BlocksFiles {
         opts.add("重命名…"); acts.add(new Runnable() { @Override public void run() { renameDialog(f); } });
         opts.add("移动到…"); acts.add(new Runnable() { @Override public void run() { moveDialog(one); } });
         if (seg == 0) {
-            opts.add("从最近移除（保留文件）"); acts.add(new Runnable() { @Override public void run() {
-                Lib.removeFromRecent(a, f.getAbsolutePath());
+            opts.add("仅移除记录（保留文件）"); acts.add(new Runnable() { @Override public void run() {
+                Lib.clearHistory(a, f.getAbsolutePath());
                 render(); a.changed();
-                VeraToast.show(a, "已从最近阅读移除（文件已保留）");
+                VeraToast.show(a, "已移除阅读记录（文件已保留）");
             } });
         }
         opts.add("删除…"); acts.add(new Runnable() { @Override public void run() { deleteDialog(one); } });
@@ -509,13 +523,15 @@ final class BlocksFiles {
                                 if (f.renameTo(to)) {
                                     movedOk = true;
                                 } else if (copy(f, to)) {
-                                    if (f.delete()) movedOk = true;
-                                    else to.delete();
+                                    // Copy succeeded (e.g. from read-only KindleLibrary): keep destination even if source cannot be deleted.
+                                    movedOk = true;
+                                    if (!f.delete()) srcLeft++;
                                 } else if (Transfer.isKindleRoot(dir)) {
                                     String putName = Transfer.libputFile(a, f, f.getName());
                                     if (putName != null) {
                                         finalTo = new File(dir, putName);
-                                        if (f.delete()) movedOk = true;
+                                        movedOk = true;
+                                        if (!f.delete()) srcLeft++;
                                     }
                                 }
                                 if (movedOk) {
@@ -535,7 +551,7 @@ final class BlocksFiles {
                                 if (skipCnt > 0) msg += "（" + skipCnt + " 项已存在跳过）";
                                 if (blkCnt > 0) msg += "（" + blkCnt + " 项受保护跳过）";
                                 if (selfCnt > 0) msg += "（" + selfCnt + " 个文件夹不能移入自身）";
-                                if (leftCnt > 0) msg += "（" + leftCnt + " 个原文件夹有残留未删完，已保留目标副本）";
+                                if (leftCnt > 0) msg += "（" + leftCnt + " 项原位置受保护保留，已复制到目标目录）";
                             }
                             VeraToast.show(a, msg);
                             changedOnDisk(dir);

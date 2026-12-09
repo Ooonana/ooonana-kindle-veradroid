@@ -9,6 +9,7 @@ for m in settings memory memkeep freeze framework container input network tester
 [ "$1" = "--stale" ] || { test_on && tup > $W/test.stop0 2>/dev/null; }
 [ "$1" = "--stale" ] || echo "[$(date +%H:%M:%S)] stop.sh called (parent $PPID: $(tr '\000' ' ' < /proc/$PPID/cmdline 2>/dev/null | cut -c1-120))${VD_STOP_REASON:+ reason: $VD_STOP_REASON}" >> $LOG
 STALE=; [ "$1" = "--stale" ] && STALE=1
+[ -n "$STALE" ] || { type vd_run_user_hook >/dev/null 2>&1 && vd_run_user_hook on-stop.sh; }
 # --stale 的快速路径（社区报告：上一次退出得干干净净时，启动前这一段也要空转好几秒，单核上还和启动抢 CPU）。
 # 判断一律从严，有一点拿不准就照旧走完整流程：
 #  - $W 里只有完整停止以后本来就留着的东西（STALE_KEEP，下面的完整流程不碰它们）和这次启动自己的锁 starting；
@@ -161,6 +162,10 @@ if [ "$(cat $W/mode 2>/dev/null)" = chroot ] || [ ! -e /proc/self/ns/pid ] || { 
     type hostnet_fix_rules >/dev/null 2>&1 && hostnet_fix_rules 2>/dev/null || true
     rm -f $W/mode
 fi
+# Unmount per-file RO font bind-mounts under WeRead/Fonts cleanly before unmounting $R/$SYS
+awk '/\/data\/media\/0\/WeRead\/Fonts\// { m=$2; gsub(/\\040/, " ", m); print length(m), m }' /proc/mounts 2>/dev/null | sort -rn | while read -r _ m; do
+    umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
+done
 # Unmount ALL WeRead/app tmpfs mounts under $SYS/data/data/com.tencent.weread.eink/* before unmounting $R/$SYS so umount never hits EBUSY
 awk -v wr="$SYS/data/data/com.tencent.weread.eink/" '$3 == "tmpfs" && (index($2, wr) == 1 || $2 ~ /\/files\/xlog$/) { print length($2), $2 }' /proc/mounts | sort -rn | while read -r _ m; do
     umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
@@ -191,6 +196,9 @@ swapfile_off 2>/dev/null || true
 zram_restore
 wifi_ps_restore
 [ -z "$RS" ] && wifi_restore_iface
+# 完整退出后 Wi-Fi 交还 Kindle：用户在面板里关过 Wi-Fi 的标记不能留到下一次（$W 在 /dev/shm，一直留到重启，
+# 之后唤醒不恢复 Wi-Fi、回 Kindle 时也不清 disableInterfaces；2026-12-07 审计）
+[ -z "$RS" ] && rm -f "$W/wifi.useroff"
 rm -f $W/wifi.idleoff $W/cmdline $W/power.fifo
 if [ -f $W/usb.switched ] && [ -z "$RS" ] && [ -z "$SHUT" ]; then
     sys_holders_kill

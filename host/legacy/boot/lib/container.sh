@@ -20,6 +20,27 @@ display_prepare() {
     rm -rf $X; mkdir -p $X/ctl
     if [ -x "$FBINK" ]; then
         eval "$($FBINK -e 2>/dev/null)"
+        # If Kindle was left in landscape (90 deg left/right, e.g. KPW3 fb0/rotate=1 or 3),
+        # normalize fb0/rotate to portrait before computing $X/info so Android never boots sideways.
+        if [ -n "${viewWidth:-}" ] && [ -n "${viewHeight:-}" ] && [ "$viewWidth" -gt "$viewHeight" ] 2>/dev/null && [ -w /sys/class/graphics/fb0/rotate ]; then
+            _fbr_orig=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')
+            [ -n "$_fbr_orig" ] && [ ! -f "$W/fb0.rotate.orig" ] && printf '%s\n' "$_fbr_orig" > "$W/fb0.rotate.orig"
+            _fbr_ok=0
+            for _fbr_try in 3 0; do
+                [ "$_fbr_try" = "$_fbr_orig" ] && continue
+                echo "$_fbr_try" > /sys/class/graphics/fb0/rotate 2>/dev/null || continue
+                eval "$($FBINK -e 2>/dev/null)"
+                if [ -n "${viewWidth:-}" ] && [ -n "${viewHeight:-}" ] && [ "$viewHeight" -gt "$viewWidth" ] 2>/dev/null; then
+                    t "display: reset landscape fb0/rotate ${_fbr_orig:-?} -> $_fbr_try (${viewWidth}x${viewHeight})"
+                    _fbr_ok=1
+                    break
+                fi
+            done
+            if [ "$_fbr_ok" != 1 ] && [ -n "$_fbr_orig" ]; then
+                echo "$_fbr_orig" > /sys/class/graphics/fb0/rotate 2>/dev/null || true
+                eval "$($FBINK -e 2>/dev/null)"
+            fi
+        fi
     else
         # No FBInk (some jailbreak packages omit it): read the real framebuffer.
         # PW5 reports virtual_size=1248 (stride) while visible modes=1236.
@@ -145,7 +166,7 @@ display_start() {
     fi
     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sa2=1 ;; *) _sa2=0 ;; esac
-    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --anim-mode ${KFB_ANIM_MODE:-1} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &
+    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --qpass ${KFB_QPASS:-0} --anim-mode ${KFB_ANIM_MODE:-0} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &
     echo $! > $W/epd.pid
     [ -n "${KFB_EPD_NICE:--8}" ] && renice -n "${KFB_EPD_NICE:--8}" "$!" >/dev/null 2>&1 || true
     rot_deg > $W/rotate
@@ -267,6 +288,7 @@ sysfont_host() {   # Android 里的路径 -> 宿主上的文件。只认三个�
     case "${1%/*}" in
         /data/media/0/Fonts|/sdcard/Fonts|/storage/emulated/0/Fonts) echo "$VD/fonts/$sf_n" ;;
         /data/media/0/KindleFonts|/sdcard/KindleFonts|/storage/emulated/0/KindleFonts) echo "/usr/java/lib/fonts/$sf_n" ;;
+        /data/media/0/KindleUserFonts|/sdcard/KindleUserFonts|/storage/emulated/0/KindleUserFonts|/data/media/0/WeRead/Fonts/KindleFonts|/sdcard/WeRead/Fonts/KindleFonts) echo "/mnt/base-us/fonts/$sf_n" ;;
         /system/fonts) echo "$R/system/fonts/$sf_n" ;;
         *) return 1 ;;
     esac
@@ -607,7 +629,13 @@ run_in_ns() {
     for d in "$TOUCH" "$KEYS" "$PTKEYS"; do [ -c "$d" ] && chmod 666 "$d" 2>/dev/null; done
     [ -n "$TOUCH" ] && { touch $R/dev/input/event0; mount --bind "$TOUCH" $R/dev/input/event0; }
     [ -n "$KEYS" ]  && { touch $R/dev/input/event1; mount --bind "$KEYS" $R/dev/input/event1; }
-    [ -n "$PTKEYS" ] && [ -z "$KEYS" ] && { touch $R/dev/input/event2; mount --bind "$PTKEYS" $R/dev/input/event2; }   # 仅在 veradroid-input 未启用时回退直绑翻页键
+    if [ -n "$PTKEYS" ] && [ -z "$KEYS" ]; then                                                      # 仅在 veradroid-input 未启用时回退翻页键（用 mknod 建字符节点，避免 bind-mount 在热重载键位表时 EBUSY / 3.0 chroot 无法 umount）
+        _ptd=$(cat /sys/class/input/${PTKEYS##*/}/dev 2>/dev/null)
+        case "$_ptd" in
+            [0-9]*:[0-9]*) mknod -m 666 $R/dev/input/event2 c ${_ptd%%:*} ${_ptd#*:} ;;
+            *) touch $R/dev/input/event2; mount --bind "$PTKEYS" $R/dev/input/event2 ;;
+        esac
+    fi
     [ -n "$KFB_BTKEYS" ] && [ -c "$KFB_BTKEYS" ] && { touch $R/dev/input/event3; mount --bind "$KFB_BTKEYS" $R/dev/input/event3; }   # 蓝牙翻页器桥 veradroid-btkeys（bt.sh）
     [ -n "$KFB_STYLUS" ] && [ -c "$KFB_STYLUS" ] && { touch $R/dev/input/event4; mount --bind "$KFB_STYLUS" $R/dev/input/event4; }   # Wacom/EMR 手写笔（KS3/Scribe，input.sh）
     mount --bind $X $R/dev/kfb
@@ -711,7 +739,69 @@ run_in_ns() {
         mkdir -p $R/data/media/0/KindleFonts $R/data/media/0/Fonts
         [ -d /usr/java/lib/fonts ] && mount --bind /usr/java/lib/fonts $R/data/media/0/KindleFonts && mount -o remount,ro,bind $R/data/media/0/KindleFonts 2>/dev/null || true
         [ -d $VD/fonts ] && mount --bind $VD/fonts $R/data/media/0/Fonts
+        # 挂载 Kindle 原生用户字体目录（/mnt/base-us/fonts），只读绑进 Android 与微信读书子目录（保持 /sdcard/WeRead/Fonts 本身可写）；
+        # Android FUSE 会屏蔽符号链接，因此同时在 /sdcard/WeRead/Fonts/ 顶层按文件只读 bind-mount（最多 16 个 .ttf/.otf/.ttc），0 字节占用且 FUSE 可见。
+        if [ -d /mnt/base-us/fonts ] && [ ! -L /mnt/base-us/fonts ]; then
+            mkdir -p $R/data/media/0/KindleUserFonts $R/data/media/0/WeRead/Fonts/KindleFonts 2>/dev/null
+            chmod 777 $R/data/media/0/WeRead $R/data/media/0/WeRead/Fonts 2>/dev/null || true
+            mount --bind /mnt/base-us/fonts $R/data/media/0/KindleUserFonts 2>/dev/null && mount -o remount,ro,bind $R/data/media/0/KindleUserFonts 2>/dev/null || true
+            mount --bind /mnt/base-us/fonts $R/data/media/0/WeRead/Fonts/KindleFonts 2>/dev/null && mount -o remount,ro,bind $R/data/media/0/WeRead/Fonts/KindleFonts 2>/dev/null || true
+            # KOReader 选“系统字体”时扫的是存储根目录的 fonts/（会进子目录），看不到上面的 KindleUserFonts（QQ 群 #104，KT6）：
+            # 再只读挂一份到 fonts/Kindle。只挂子目录，不盖住用户自己放在 fonts/ 里的字体
+            mkdir -p $R/data/media/0/fonts/Kindle 2>/dev/null && mount --bind /mnt/base-us/fonts $R/data/media/0/fonts/Kindle 2>/dev/null && mount -o remount,ro,bind $R/data/media/0/fonts/Kindle 2>/dev/null || true
+            for _wf in $R/data/media/0/WeRead/Fonts/*; do
+                [ -L "$_wf" ] && rm -f "$_wf" 2>/dev/null || true
+                if [ -f "$_wf" ] && [ ! -s "$_wf" ] && ! grep -q " $_wf " /proc/mounts 2>/dev/null; then
+                    rm -f "$_wf" 2>/dev/null || true
+                fi
+            done
+            _wf_n=0
+            for _kf in /mnt/base-us/fonts/*; do
+                [ -f "$_kf" ] || continue
+                _kfn=${_kf##*/}
+                case "$_kfn" in
+                    *.ttf|*.TTF|*.otf|*.OTF|*.ttc|*.TTC)
+                        [ "$_wf_n" -ge 16 ] && break
+                        _wt="$R/data/media/0/WeRead/Fonts/$_kfn"
+                        [ -L "$_wt" ] && rm -f "$_wt" 2>/dev/null || true
+                        if [ -s "$_wt" ] && ! grep -q " $_wt " /proc/mounts 2>/dev/null; then
+                            continue
+                        fi
+                        : > "$_wt" 2>/dev/null || continue
+                        if mount --bind "$_kf" "$_wt" 2>/dev/null; then
+                            mount -o remount,ro,bind "$_wt" 2>/dev/null || true
+                            _wf_n=$((_wf_n + 1))
+                        else
+                            rm -f "$_wt" 2>/dev/null || true
+                        fi ;;
+                esac
+            done
+        fi
         chmod 777 $R/data/media/0/Fonts 2>/dev/null
+        # 共享根目录 Books 文件夹（原生 Kindle 与 VeraDroid 双向共用）：若用户在 Kindle 根目录建了 Books，绑定到 /sdcard/KindleBooks
+        if [ -d /mnt/base-us/Books ] && [ ! -L /mnt/base-us/Books ]; then
+            mkdir -p $R/data/media/0/KindleBooks 2>/dev/null
+            mount --bind /mnt/base-us/Books $R/data/media/0/KindleBooks 2>/dev/null && chmod 777 /mnt/base-us/Books $R/data/media/0/KindleBooks 2>/dev/null || true
+        fi
+        # 用户插件桥接（/mnt/base-us/veradroid/plugins/koreader -> /sdcard/koreader/plugins/）：
+        # 只读绑到隐藏子目录 .vd-user 并在顶层建相对符号链接，保持 /sdcard/koreader/plugins 可写
+        if [ -d "$VD/plugins/koreader" ] && [ ! -L "$VD/plugins/koreader" ]; then
+            mkdir -p $R/data/media/0/koreader/plugins/.vd-user 2>/dev/null
+            chmod 777 $R/data/media/0/koreader $R/data/media/0/koreader/plugins 2>/dev/null || true
+            if mount --bind "$VD/plugins/koreader" $R/data/media/0/koreader/plugins/.vd-user 2>/dev/null; then
+                mount -o remount,ro,bind $R/data/media/0/koreader/plugins/.vd-user 2>/dev/null || true
+                for _kp in $R/data/media/0/koreader/plugins/*; do
+                    [ -L "$_kp" ] && [ ! -e "$_kp" ] && rm -f "$_kp" 2>/dev/null || true
+                done
+                for _up in "$VD/plugins/koreader"/*; do
+                    [ -e "$_up" ] || continue
+                    _upn=${_up##*/}
+                    case "$_upn" in ''|.*) continue ;; esac
+                    [ -e "$R/data/media/0/koreader/plugins/$_upn" ] && [ ! -L "$R/data/media/0/koreader/plugins/$_upn" ] && continue
+                    ln -sf ".vd-user/$_upn" "$R/data/media/0/koreader/plugins/$_upn" 2>/dev/null || true
+                done
+            fi
+        fi
         sysfont_mount        # 系统字体（SYSTEM_FONT）：上面 sysfont_prepare 准备好的才绑
         hosts_mount          # 容器 /etc/hosts（hosts_prepare）
         sysbin_wrap_mount    # dex2oat / cmd 的包装（boot/*-wrap.sh）

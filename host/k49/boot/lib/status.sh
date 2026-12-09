@@ -21,6 +21,16 @@ status_bat_poke() {
     done
     return 0
 }
+status_batt_write() {
+    case "$1" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$1" -ge 0 ] && [ "$1" -le 100 ] 2>/dev/null || return 0
+    _sb_chg=0; [ "$2" = 1 ] && _sb_chg=1
+    _sb_p=$$; read -r _sb_p _ < /proc/self/stat 2>/dev/null || true
+    { echo "battery=$1"; echo "charging=$_sb_chg"; } > "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null \
+        && chmod 0644 "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null \
+        && mv -f "$X/ctl/batt.tmp.$_sb_p" "$X/ctl/batt" 2>/dev/null \
+        || rm -f "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null
+}
 status_write() {
     status_bat_poke
     p=com.lab126.powerd
@@ -31,6 +41,12 @@ status_write() {
     warm=$(lipc-get-prop $p currentAmberLevel 2>/dev/null)
     [ "${HAS_WARMTH:-1}" = 0 ] && warm=
     wifi=$(wifi_state)
+    ssid=
+    if [ "$wifi" = 1 ]; then
+        ssid=$(iwgetid -r 2>/dev/null | tr -d '\r\n')
+        [ -n "$ssid" ] || ssid=$(vd_timeout 2 lipc-get-prop com.lab126.wifid currentEssid 2>/dev/null | tr -d '\r\n')
+        case "$ssid" in ''|none|null) ssid= ;; esac
+    fi
     slp=$(lipc-get-prop $p screenSaverTimeout 2>/dev/null)
     lan=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
     [ -n "$lan" ] || lan=$(ifconfig mlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
@@ -43,7 +59,7 @@ status_write() {
     {
         echo "battery=${bat:-0}"; echo "charging=${chg:-0}"
         echo "light=${fl:-0}"; echo "lightmax=${flmax:-24}"; echo "warmth=${warm:-0}"
-        echo "wifi=${wifi:-1}"; echo "invert=${inv:-0}"; echo "sleep=${slp:-600}"; echo "lanip=$lan"
+        echo "wifi=${wifi:-1}"; echo "ssid=$ssid"; echo "invert=${inv:-0}"; echo "sleep=${slp:-600}"; echo "lanip=$lan"
         # 机型 / 固件能力（vd-fwcheck 实测）：只有 PW6 有暖光（currentAmberLevel）；5.16 及更老的固件没有
         # screenSaverTimeout，自动休眠时间改不了。桌面据此隐藏色温、自动休眠设置。
         # 低内存模式（lib/settings.sh）：lowmem = 现在是否生效，lowmem_setting = 用户的选择（auto / on / off），
@@ -77,7 +93,13 @@ status_write() {
         ps=$(type wifi_ps_state >/dev/null 2>&1 && wifi_ps_state); [ -n "$ps" ] && echo "wifips=$ps"
         echo "wifipsmode=${WIFI_PS:-auto}"
         if [ -e /lib/ld-linux-armhf.so.3 ]; then _vdk="$VD/bin/vdkaf"; else _vdk="$VD/bin/vdkaf-sf"; fi
-        if [ -f /etc/upstart/framework.conf ] && [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ] && [ -x "$_vdk" ]; then echo "hasdirectboot=1"; else echo "hasdirectboot=0"; fi
+        if [ -f /etc/upstart/framework.conf ] && [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ] && [ -x "$_vdk" ]; then echo "hasdirectboot=1"; else echo "hasdirectboot=0"
+            # 不支持的原因给桌面看（以前开关直接不显示，用户以为找错了地方：#105 PW5 2.10.68）
+            if [ ! -f /etc/upstart/framework.conf ]; then echo "directbootwhy=noframework"
+            elif [ ! -f "$VD/boot/direct-boot/enable-direct-boot.sh" ]; then echo "directbootwhy=noscript"
+            else echo "directbootwhy=nokaf"; fi
+        fi
         if [ -f "$VD/state/direct-boot.on" ] && [ -f /etc/upstart/veradroid-boot.conf ]; then echo "directboot=1"; else echo "directboot=0"; fi
     } > "$X/ctl/status.tmp.$_sp" && mv -f "$X/ctl/status.tmp.$_sp" $X/ctl/status
+    status_batt_write "$bat" "$chg"
 }

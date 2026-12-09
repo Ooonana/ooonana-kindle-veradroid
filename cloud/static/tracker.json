@@ -1,7 +1,7 @@
 {
   "updated_at": "2026-12-05",
   "summary": {
-    "fixed": 120,
+    "fixed": 105,
     "verifying": 0,
     "located": 4,
     "investigating": 6,
@@ -1335,106 +1335,6 @@
       "problem": "PW4 固件 5.13.6 (4.1.15-lab126) 暂无对应 binder.ko 内核模块",
       "status": "planned",
       "note": "已在社区 #34 回复：当前 PW4 已适配 5.15.1–5.18.1，建议先保留 Hotfix 升级固件或等待后续补充 5.13.6 binder 模块。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-083",
-      "reporter": "Scribe Colorsoft 用户",
-      "source": "实机验证",
-      "device": "Scribe Colorsoft (KSC3)",
-      "problem": "powerd SEGV 崩溃触发背光亮度循环呼吸闪烁",
-      "status": "fixed",
-      "note": "PW6 2.0.22 修复 status.sh/cmd.sh/watchdog.sh 中 powerd 异常重启与亮度读取竞态，避免背光循环呼吸闪烁。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-084",
-      "reporter": "Scribe Colorsoft 用户",
-      "source": "实机验证",
-      "device": "Scribe Colorsoft (KSC3)",
-      "problem": "底部边缘上滑手势及微信读书三分屏区域返回桌面手势不灵敏",
-      "status": "fixed",
-      "note": "PW6 2.0.22（K49 2.10.18 / Legacy 0.9.23 同步）优化 veradroid-input 底部边缘上滑与三分屏返回桌面判定。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-085",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "VeraHome 桌面",
-      "problem": "设置页分页割裂、层级重复、图标色彩不统一及动画设置偶发未即时生效",
-      "status": "fixed",
-      "note": "VeraHome 214 (2.0.14) 实现设置页连续分页、去重设置层级、统一单色墨水屏图标，并确保动画开关确定性即时生效。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-086",
-      "reporter": "Scribe Colorsoft 用户",
-      "source": "实机验证",
-      "device": "Scribe Colorsoft (KSC3 / KS3)",
-      "problem": "KS3 仍通过 LIPC 读取电量与背光状态，偶发触发 powerd SIGSEGV 导致亮度循环闪烁",
-      "status": "fixed",
-      "note": "PW6 2.0.23 在 status.sh / energy.sh / watchdog.sh 全面切换零 LIPC 的 sysfs 电量与状态读取，彻底消除 powerd SIGSEGV 亮度循环闪烁。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-087",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "全机型 / VeraHome 桌面",
-      "problem": "刷新率设置入口分散、全局 KFB_SMOOTH 刷新模式容易被内置 appprofiles 静默覆盖，以及图标精细度不足",
-      "status": "fixed",
-      "note": "PW6 2.0.23 / K49 2.10.19 / Legacy 0.9.24 + VeraHome 215 新增文石风格 E-Ink 中心与 Canvas 矢量图标，且 appprof.sh / settings.sh 不再静默覆盖用户全局 KFB_SMOOTH 刷新模式。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-088",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "VeraHome 桌面",
-      "problem": "设置页翻页与滑动仍有过渡动画，在墨水屏上造成多余残影与延迟",
-      "status": "fixed",
-      "note": "VeraHome 215 (2.0.15) 移除设置页翻页/滑动过渡动画，实现零动画瞬时切换。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-089",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "VeraDroid 应用商店",
-      "problem": "应用商店同一包名无法同时展示轻量版与新版，导致微信读书 1.9.7 与 2.1.2 无法共存选择",
-      "status": "fixed",
-      "note": "应用商店支持同应用多版本共存展示，微信读书 1.9.7 (37MB) 与 2.1.2 (122MB) 现均可见并可按需选择安装。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-090",
-      "reporter": "Scribe Colorsoft 用户",
-      "source": "实机验证",
-      "device": "Scribe Colorsoft (KS3 / KSC3)",
-      "problem": "写入 power_supply/*/uevent change 事件在 fp9967 机型上触发 powerd parse_uevent SIGSEGV 崩溃",
-      "status": "fixed",
-      "note": "PW6 2.0.24 在 status.sh / watchdog.sh 中对 fp9967 机型跳过 power_supply/*/uevent change 写入，彻底避免 powerd parse_uevent SIGSEGV。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-091",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "全机型 / Colorsoft 彩墨",
-      "problem": "彩墨屏纯黑白页面刷新偏慢、快速滚动后残影清理滞后，以及快捷面板与 E-Ink 中心 4 模式不同步",
-      "status": "fixed",
-      "note": "PW6 2.0.24 / K49 2.10.20 / Legacy 0.9.25 + VeraHome 216 在 epd.c 新增 BOOX Kaleido 3 自动黑白快路径与 240ms BSR 滚停清残影，并在 Panel.java 同步 4 模式 E-Ink 中心。",
-      "updated_at": "2026-12-05"
-    },
-    {
-      "id": "VD-092",
-      "reporter": "社区用户",
-      "source": "实机验证",
-      "device": "VeraHome 桌面",
-      "problem": "二级设置页图标风格不统一，对比度/字体加黑/全刷频率调节需要多层弹窗点击",
-      "status": "fixed",
-      "note": "VeraHome 216 (2.0.16) 为二级设置页统一绘制 Canvas 矢量图标，并将对比度、字体加黑、全刷频率升级为一键分段条 (SegBar) 控制。",
       "updated_at": "2026-12-05"
     }
   ]

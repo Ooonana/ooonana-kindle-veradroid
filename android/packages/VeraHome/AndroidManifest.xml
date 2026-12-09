@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.veradroid.home"
-    android:versionCode="217"
-    android:versionName="2.0.17">
+    android:versionCode="243"
+    android:versionName="2.0.43">
     <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="25" />
     <uses-permission android:name="android.permission.MANAGE_ACTIVITY_STACKS" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -226,7 +226,7 @@
             android:taskAffinity="com.veradroid.home.switcher"
             android:screenOrientation="nosensor"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
-        <!-- 显示与刷新 / 系统与性能、锁屏密码、屏保挑选；同时兜底 android.settings.SETTINGS 等常见系统设置意图（修复用户诊断 092A032524017 中 Legado 跳系统设置闪退） -->
+        <!-- 显示与刷新 / 系统与性能、锁屏密码、屏保挑选；同时兜底 android.settings.SETTINGS 等常见系统设置意图（修复用户诊断 中 Legado 跳系统设置闪退） -->
         <activity
             android:name=".HostSettingsActivity"
             android:exported="true"

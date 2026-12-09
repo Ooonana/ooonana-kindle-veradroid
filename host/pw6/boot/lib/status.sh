@@ -8,7 +8,8 @@ status_bat_poke() {
     { [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ]; } && return 0
     # KS3 / KSC (bd718xx-power / Linux 6.6): writing 'change' to power_supply/*/uevent crashes powerd with SIGSEGV (2ms later),
     # causing Upstart respawn -> FL_Open(0) -> brightness ramp loop on every panel pull-down! healthd updates natively on KS3.
-    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && return 0
+    # 只有 KS3 / KSC 跳过：PW6 / PW7 也有 fp9967-bl0，以前按背光节点判断，把它们的电池 uevent 也停了，Android 里电量不动（2026-12-07 审计）
+    case "$(cat "$SYS/model" 2>/dev/null)" in ks3|ksc) return 0 ;; esac
     _sbp_st=
     for sbp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
         [ "$(cat $sbp_d/type 2>/dev/null)" = Battery ] && [ -r $sbp_d/status ] && { _sbp_st=1; break; }
@@ -24,13 +25,23 @@ status_bat_poke() {
     done
     return 0
 }
+status_batt_write() {
+    case "$1" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$1" -ge 0 ] && [ "$1" -le 100 ] 2>/dev/null || return 0
+    _sb_chg=0; [ "$2" = 1 ] && _sb_chg=1
+    _sb_p=$$; read -r _sb_p _ < /proc/self/stat 2>/dev/null || true
+    { echo "battery=$1"; echo "charging=$_sb_chg"; } > "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null \
+        && chmod 0644 "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null \
+        && mv -f "$X/ctl/batt.tmp.$_sb_p" "$X/ctl/batt" 2>/dev/null \
+        || rm -f "$X/ctl/batt.tmp.$_sb_p" 2>/dev/null
+}
 status_write() {
     status_bat_poke
     p=com.lab126.powerd
     _vt=; type vd_timeout >/dev/null 2>&1 && _vt="vd_timeout 5"
     _is_fp9967=0
+    # Only KS3 / KSC bypass powerd LIPC (KPW6 also has fp9967-bl0 but relies on powerd LIPC for accurate cool/warm mixing)
     case "$(cat "$SYS/model" 2>/dev/null)" in ks3|ksc) _is_fp9967=1 ;; esac
-    [ -r /sys/class/backlight/fp9967-bl0/brightness ] && _is_fp9967=1
     if [ "$_is_fp9967" = 1 ]; then
         # KS3 / KSC (5.18+ / Linux 6.6): ANY legacy lipc-get-prop to com.lab126.powerd (battLevel/isCharging/flIntensity/screenSaverTimeout)
         # can trigger powerd SIGSEGV & Upstart respawn (which resets fp9967 to 0 and ramps brightness up in a loop!).
@@ -44,6 +55,15 @@ status_write() {
             [ -n "$bat" ] && break
         done
         fl=; flmax=24; warm=
+        # cmd.sh fl_fp9967_apply 记下的逻辑亮度 / 暖光优先（通道值是混合过的，不能直接当 light / warmth）；
+        # 硬件已经全灭而记录还亮着 = 别处改过（Kindle 那边），不用记录
+        if [ -r "$W/fp9967.logical" ]; then
+            read -r _lg_l _lg_w < "$W/fp9967.logical" 2>/dev/null
+            _lg_b=$(cat /sys/class/backlight/fp9967-bl0/brightness 2>/dev/null)
+            case "$_lg_l:$_lg_w" in [0-9]*:[0-9]*)
+                if [ "$_lg_l" = 0 ] || [ "${_lg_b:-0}" != 0 ]; then fl=$_lg_l; warm=$_lg_w; fi ;;
+            esac
+        fi
     else
         bat=$(lipc-get-prop $p battLevel 2>/dev/null)
         chg=$(lipc-get-prop $p isCharging 2>/dev/null)
@@ -87,6 +107,12 @@ status_write() {
         case "$_wb:$_wm" in [0-9]*:[1-9]*) warm=$(( (_wb * 24 + _wm / 2) / _wm )) ;; esac
     fi
     wifi=$(wifi_state)
+    ssid=
+    if [ "$wifi" = 1 ]; then
+        ssid=$(iwgetid -r 2>/dev/null | tr -d '\r\n')
+        [ -n "$ssid" ] || ssid=$(vd_timeout 2 lipc-get-prop com.lab126.wifid currentEssid 2>/dev/null | tr -d '\r\n')
+        case "$ssid" in ''|none|null) ssid= ;; esac
+    fi
     if [ "$_is_fp9967" = 1 ]; then
         slp=
     else
@@ -103,7 +129,7 @@ status_write() {
     {
         echo "battery=${bat:-0}"; echo "charging=${chg:-0}"
         echo "light=${fl:-0}"; echo "lightmax=${flmax:-24}"; echo "warmth=${warm:-0}"
-        echo "wifi=${wifi:-1}"; echo "invert=${inv:-0}"; echo "sleep=${slp:-600}"; echo "lanip=$lan"
+        echo "wifi=${wifi:-1}"; echo "ssid=$ssid"; echo "invert=${inv:-0}"; echo "sleep=${slp:-600}"; echo "lanip=$lan"
         # 机型 / 固件能力（vd-fwcheck 实测）：只有 PW6 有暖光（currentAmberLevel）；5.16 及更老的固件没有
         # screenSaverTimeout，自动休眠时间改不了。桌面据此隐藏色温、自动休眠设置。
         # 低内存模式（lib/settings.sh）：lowmem = 现在是否生效，lowmem_setting = 用户的选择（auto / on / off），
@@ -142,7 +168,13 @@ status_write() {
         ps=$(type wifi_ps_state >/dev/null 2>&1 && wifi_ps_state); [ -n "$ps" ] && echo "wifips=$ps"
         echo "wifipsmode=${WIFI_PS:-auto}"
         if [ -e /lib/ld-linux-armhf.so.3 ]; then _vdk="$VD/bin/vdkaf"; else _vdk="$VD/bin/vdkaf-sf"; fi
-        if [ -f /etc/upstart/framework.conf ] && [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ] && [ -x "$_vdk" ]; then echo "hasdirectboot=1"; else echo "hasdirectboot=0"; fi
+        if [ -f /etc/upstart/framework.conf ] && [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ] && [ -x "$_vdk" ]; then echo "hasdirectboot=1"; else echo "hasdirectboot=0"
+            # 不支持的原因给桌面看（以前开关直接不显示，用户以为找错了地方：#105 PW5 2.10.68）
+            if [ ! -f /etc/upstart/framework.conf ]; then echo "directbootwhy=noframework"
+            elif [ ! -f "$VD/boot/direct-boot/enable-direct-boot.sh" ]; then echo "directbootwhy=noscript"
+            else echo "directbootwhy=nokaf"; fi
+        fi
         if [ -f "$VD/state/direct-boot.on" ] && [ -f /etc/upstart/veradroid-boot.conf ]; then echo "directboot=1"; else echo "directboot=0"; fi
     } > "$X/ctl/status.tmp.$_sp" && mv -f "$X/ctl/status.tmp.$_sp" $X/ctl/status
+    status_batt_write "$bat" "$chg"
 }

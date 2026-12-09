@@ -138,6 +138,9 @@ keepawake_heal() {
     lipc-set-prop -i com.lab126.powerd preventScreenSaver "$kh_v" >/dev/null 2>&1 && rm -f $kh_f && t "restored preventScreenSaver=$kh_v left by an installer that was killed"
 }
 keepawake_heal 2>/dev/null
+wifi_wifid_heal 2>/dev/null || true   # 旧版本留下的 wifid enable=0：原系统打不开 Wi-Fi（#72）
+# 自愈旧版本/异常退出残留的 disableInterfaces.wifi=(1)，避免 KPW3/KO3 一直连不上 Wi-Fi
+[ "$(wifi_dis wifi 2>/dev/null)" = 1 ] && wifi_restore_iface 2>/dev/null && t "wifi: cleared stale disableInterfaces.wifi=1 at start"
 # 电源键进不了屏保的另一种情况：preventScreenSaver 是 1，又不是安装器留下的（没有 keepawake.orig）——诊断包的 SSH 防休眠、
 # 别的扩展或手动设的。不替用户改，只在日志里留一句，诊断时一眼能看到（Oasis 2 用户：“VeraDroid 里按电源键没反应”）
 [ "$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null)" = 1 ] && t "note: powerd preventScreenSaver=1 at start: the power button will not put the Kindle to sleep until it is 0$([ -f /var/tmp/veradroid-ssh/keep-awake ] && echo ' (set by the SSH diagnostic package)')"
@@ -149,6 +152,7 @@ open_app() { echo "$APP" > $X/ctl/app.tmp && mv -f $X/ctl/app.tmp $X/ctl/app; t 
 
 start_helpers() {
     rm -rf $W/exiting $W/exit.ack     # 上一次回到 Kindle 的锁（do_exit）：解冻 / 重新开始后不再算数
+    lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 >/dev/null 2>&1 || true
     kill $(cat $W/cmd.pid 2>/dev/null) 2>/dev/null   # 上次留下的命令监听（冻结期间还活着）
     watchdog &
     echo $! > $W/watchdog.pid
@@ -182,6 +186,31 @@ start_helpers() {
     host_oom_protect      # watchdog.sh：宿主进程不让 lowmemorykiller 挑中
 }
 
+
+# 完整版与 Mini 共存保护（社区 KPW6 反馈：重启后先开 Mini 再退回 Kindle 冻结在内存，再开完整版卡 12%）：
+# 两者共用 /dev/vndbinder（只能有一个 servicemanager）、uinput、epd 和 zram。启动或解冻完整版前若 Mini 仍活着/冻着，先干净停掉 Mini。
+peer_edition_stop() {
+    _pw=/dev/shm/veradroid-mini
+    _pvd=/mnt/base-us/veradroid-mini
+    _psp=$(cat /tmp/veradroid-mini-stop.pid 2>/dev/null)
+    _pi=0
+    while [ -n "$_psp" ] && kill -0 "$_psp" 2>/dev/null && grep -q stop /proc/$_psp/cmdline 2>/dev/null; do
+        [ $_pi -eq 0 ] && t "coexist: waiting for Mini stop.sh (pid $_psp)"
+        _pi=$((_pi + 1)); [ $_pi -gt 60 ] && break
+        sleep 1
+    done
+    _pp=$(cat "$_pw/pid" 2>/dev/null)
+    if { [ -n "$_pp" ] && kill -0 "$_pp" 2>/dev/null; } || [ -f "$_pw/frozen" ] || [ -d "$_pw/starting" ]; then
+        t "coexist: VeraDroid Mini is active/frozen (pid ${_pp:-none}): stopping it before starting full VeraDroid"
+        splash "正在关闭 Mini 版 VeraDroid，切换到完整版…" 36 || eips 1 2 "Stopping VeraDroid Mini before starting full..." >/dev/null 2>&1
+        if [ -f "$_pvd/boot/stop.sh" ]; then
+            VD="$_pvd" VD_STOP_REASON="switch-to-full" sh "$_pvd/boot/stop.sh" >/dev/null 2>&1
+        elif [ -n "$_pp" ]; then
+            kill -9 "$_pp" 2>/dev/null
+        fi
+    fi
+}
+peer_edition_stop
 
 P=$(cat $W/pid 2>/dev/null)
 # 社区（KPW6 KUAL 越狱）：“不时出 bug 之后点启动就进不去系统，只能用更新脚本进”。更新脚本能进是因为它先完整 stop.sh、再冷启动；
@@ -244,6 +273,10 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
         trap 'rm -f $W/thawing/pid; rmdir $W/thawing 2>/dev/null' EXIT
         t "thaw requested"
         framework_stop
+        # Kindle OS 自动旋转（如 KO2/KO3/OA1）可能把 fb0/rotate 翻到 2：解冻回 Android 前归零，防止显示与触摸 180° 倒置
+        if [ -w /sys/class/graphics/fb0/rotate ] && [ "$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')" = "2" ]; then
+            echo 0 > /sys/class/graphics/fb0/rotate 2>/dev/null && t "thaw: reset fb0/rotate 2 -> 0"
+        fi
         # Kindle 画面停着的时候先给个提示，避免看起来像卡死
         splash "正在恢复" 40
         # 冻结期间积压的触摸丢掉；解冻后让容器整屏重画
@@ -262,7 +295,16 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
         # 冻结期间 Kindle 上改了时区 / 12、24 小时制：告诉 Android（tz.sh，没变就什么都不做）
         ( sleep 3; tz_sync_live; time_format_apply ) </dev/null >>$LOG 2>&1 &
         type net_heal_kick >/dev/null 2>&1 && net_heal_kick thaw   # 冻着的时候 Kindle 的网络可能变了（network.sh）
+        # 从默认入口（home）恢复：默认留在冻结前的界面，不再把人带回桌面（#96）；THAW_HOME=1 时照旧回桌面
+        if [ "$APP" = home ] && [ "${THAW_HOME:-0}" != 1 ]; then
+            THAW_STAY=1; _thp=$(cat $W/appprof.pkg 2>/dev/null)
+            [ -n "$_thp" ] && type appprof_fg >/dev/null 2>&1 && appprof_fg "$_thp"
+            t "thaw: staying in ${_thp:-the app that was in front} (THAW_HOME=0)"
+        fi
         t "thawed"
+        # 插电空闲自动息屏（sleep_charge_idle_tick）的计时从这里重新算：以前只在屏保唤醒时写，从 Kindle 回来（在 Kindle 里看书超过
+        # 空闲时长）20 秒内就被模拟电源键息屏（2026-12-07 审计）
+        date +%s > "$W/wake.t" 2>/dev/null || true
     fi
     # Android 活着、没冻结，Kindle 界面却没有暂停（$FWD/paused 不在）：只可能是上一次退出 / 启动互相踩了（旧版本里 stop.sh 还没跑完
     # 就又点了启动），Android 在 Kindle 界面后面空转，显示通道多半已经被清掉。以前这里只是 open_app 然后退出——屏幕上什么都不发生，
@@ -275,7 +317,7 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
         storage_mount; log_reopen
         t "restart after inconsistent state: stopped, starting again"
     else
-    open_app
+    [ -n "$THAW_STAY" ] || open_app
     vd_slog "android already running (pid $P): opened $APP"
     exit 0
     fi
@@ -330,12 +372,25 @@ sh $VD/boot/stop.sh --stale >/dev/null 2>&1
 rm -f $SYS/settings.app $W/appprof.pkg      # 上次运行时某个应用的显示参数：冷启动从桌面开始
 storage_mount || { vd_notice "VeraDroid：系统盘还被上次运行占用，没能启动。请长按电源键重启 Kindle 后再试" "VeraDroid: the system image is still in use by the last run. Restart the Kindle (hold power), then try again"; exit 1; }
 settings_load
-kmod_load
 [ -d $R ] && [ -e $R/init -o -f $R/.demo ] || { t "no system image at $R"; vd_notice "VeraDroid：找不到系统文件，请重新运行安装脚本" "VeraDroid: system files missing, run the installer again"; exit 1; }
 # 只在模拟器上验证过的机型：独立的看护进程（开机超时 / 启动脚本中途死掉时自己回到 Kindle）+ 开机后自检（tester.sh）
 test_begin
+# 没有 binder、也没有这个内核的模块：Kindle 界面还没动，直接提示后退出（以前要等容器失败，屏幕上没有任何说明）
+if ! kmod_binder_possible; then
+    t "no binder: kernel $(uname -r) $(uname -v) has none and no module set matches; not starting"
+    vd_notice "VeraDroid：这台 Kindle 的内核（$(uname -r)）还没有对应的 binder 模块，没有启动，Kindle 不受影响。请检查更新；更新后仍这样，请上传诊断" \
+        "VeraDroid: no binder module for kernel $(uname -r) yet, not started. Check for updates"
+    exit 1
+fi
+# Parallel cold-boot overlap: load kernel modules concurrently with Kindle framework_stop
+( kmod_load ) &
+_kmod_pid=$!
 FRAMEWORK_AFTER_SAVE='splash_begin 正在准备 3'
-framework_stop || { t "cannot pause kindle ui"; vd_notice "VeraDroid：没能暂停 Kindle 界面，没有启动" "VeraDroid: could not pause the Kindle UI, not started"; exit 1; }
+framework_stop || { wait "$_kmod_pid" 2>/dev/null || true; t "cannot pause kindle ui"; vd_notice "VeraDroid：没能暂停 Kindle 界面，没有启动" "VeraDroid: could not pause the Kindle UI, not started"; exit 1; }
+wait "$_kmod_pid" 2>/dev/null || true
+# 模块有、但没加载上（insmod 失败）：回 Kindle 并说明，不用等容器失败
+kmod_binder_ready || { t "binder module did not load: back to Kindle"; log_release; sh $VD/boot/stop.sh >/dev/null 2>&1
+    vd_notice "VeraDroid：binder 模块没能加载，已回到 Kindle。请重启 Kindle 后再试；仍不行请上传诊断" "VeraDroid: the binder module did not load, back to Kindle. Restart the Kindle and try again"; exit 1; }
 splash_update 12
 splash_after_stop &
 [ -x "$FBINK" ] || { t "no fbink; continuing with framebuffer/eips fallback"; FBINK=; }
@@ -438,6 +493,7 @@ type media_prepare >/dev/null 2>&1 && media_prepare   # 用户在存储页点过
 container_start || { log_release; sh $VD/boot/stop.sh >/dev/null 2>&1; vd_notice "VeraDroid：系统没能启动（容器起不来），已回到 Kindle" "VeraDroid: Android could not be started, back to Kindle"; exit 1; }
 bat_baseline       # 电量统计起点（energy.sh）
 net_start
+type vd_run_user_hook >/dev/null 2>&1 && ( vd_run_user_hook on-boot.sh ) </dev/null >/dev/null 2>&1 3>&- &
 echo "$APP" > $X/ctl/app
 splash_update 20
 dedup_start

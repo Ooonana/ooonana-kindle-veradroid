@@ -453,20 +453,45 @@ final class HostLink {
         }
     }
 
+    /**
+     * 电量优先对齐 Kindle 原生桌面（powerd battLevel，由宿主写入 $X/ctl/batt，每 3 分钟及拉面板时同步）：
+     * Kindle 桌面显示的是 powerd 映射后的百分比（如 74%），而 Android healthd 读原始 sysfs capacity（约低 4%，如 70%）。
+     * 读不到宿主电量（如 QEMU 或老宿主未写 ctl/batt）时再回退到 Android 的 ACTION_BATTERY_CHANGED。
+     */
+    static int[] hostBattery() {
+        try {
+            Map<String, String> b = kv(CTL + "batt");
+            int p = num(b, "battery", -1);
+            if (p >= 0 && p <= 100) return new int[] { p, "1".equals(b.get("charging")) ? 1 : 0 };
+        } catch (Throwable ignored) { }
+        try {
+            Map<String, String> s = kv(CTL + "status");
+            int p = num(s, "battery", -1);
+            if (p > 0 && p <= 100) return new int[] { p, "1".equals(s.get("charging")) ? 1 : 0 };
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
     static Map<String, String> status(android.content.Context c) {
         Map<String, String> st = new HashMap<String, String>(kv(CTL + "status"));
         init(c);
         initBattery(c);
-        int pct = cachedBattPct, chg = cachedBattChg;
-        if (pct >= 0) {
-            st.put("battery", String.valueOf(pct));
-            st.put("charging", chg == 1 ? "1" : "0");
+        int[] hb = hostBattery();
+        if (hb != null) {
+            st.put("battery", String.valueOf(hb[0]));
+            st.put("charging", hb[1] == 1 ? "1" : "0");
+        } else {
+            int pct = cachedBattPct, chg = cachedBattChg;
+            if (pct >= 0) {
+                st.put("battery", String.valueOf(pct));
+                st.put("charging", chg == 1 ? "1" : "0");
+            }
         }
         return st;
     }
 
     static Map<String, String> kv(String path) {
-        boolean hot = path.equals(CTL + "status") || path.equals(KFB + "settings");
+        boolean hot = path.equals(CTL + "status") || path.equals(CTL + "batt") || path.equals(KFB + "settings");
         if (!hot) return kv0(path);
         long now = android.os.SystemClock.uptimeMillis(), mt = 0, len = 0, ino = -1;
         try {

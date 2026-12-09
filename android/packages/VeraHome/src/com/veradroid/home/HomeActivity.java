@@ -57,11 +57,13 @@ import java.util.Map;
 public class HomeActivity extends Activity {
     // “恢复默认设置”交给宿主恢复默认的设置项（显示、手势、返回方式）
     static final String[] RESET_KEYS = { "KFB_SETTLE", "KFB_MODE", "KFB_FLASH", "KFB_CONTRAST", "KFB_DITHER", "KFB_INVERT", "KFB_LIGHTF", "KFB_DARKEN", "KFB_GESTURES",
-        "RETURN_MODE", "KFB_ANIM_MODE", "KFB_ANIM_STEPS", "KFB_ANIM_DIR", "KFB_ANIM_MIN", "KFB_SMOOTH", "KFB_PACE", "KFB_HOLD", "KFB_CLEAN", "KFB_REAGL_MIN",
-        "KFB_SCROLLDU", "KFB_SCROLLWFM", "KFB_IMG", "KFB_NEWWIN", "KFB_HZ", "KFB_COLOR", "KFB_SAVER_TRANS",
+        "RETURN_MODE", "KFB_ANIM_MODE", "KFB_ANIM_STEPS", "KFB_ANIM_DIR", "KFB_ANIM_MIN", "KFB_SWIPE", "KFB_SMOOTH", "KFB_PACE", "KFB_HOLD", "KFB_CLEAN", "KFB_REAGL_MIN",
+        "KFB_SCROLLDU", "KFB_SCROLLWFM", "KFB_IMG", "KFB_NEWWIN", "KFB_HZ", "KFB_COLOR", "KFB_STYLUS_INK", "KFB_SAVER_TRANS",
+        "KFB_ROTATE", "KFB_AUTO_ROTATE", "PAGE_KEYS_SWAP", "PAGE_KEYS_MAP", "SYSTEM_FONT", "WEBVIEW", "KLIB_BIND", "STORAGE_AUTO",
         "IDLE_FREEZE", "SAVER_EXIT_H", "BG_FREEZE", "LOWMEM", "KINDLE_UI",
         "DNS_MODE", "WIFI_PS", "APP_COMPILE", "TIME_12_24", "TZ_OVERRIDE", "GESTURE_HINT", "G_EDGE_SENS", "USB_ASK",
-        "G_TL", "G_TR", "G_BL", "G_BR", "G_EDGE_BACK", "G_EDGE_PANEL", "G_TWO_TAP", "G_TWO_LONG", "G_TWO_BACK", "G_TWO_SLIDE", "G_BACK_EXCLUDE",
+        "G_TL", "G_TR", "G_BL", "G_BR", "G_EDGE_BACK", "G_EDGE_PANEL", "G_TWO_TAP", "G_TWO_LONG", "G_TWO_TAP_ACT", "G_TWO_LONG_ACT",
+        "G_TWO_BACK", "G_TWO_SLIDE", "G_BACK_EXCLUDE",
         "G_EDGE_THIRDS", "G_EB_L", "G_EB_M", "G_EB_R", "G_EB_HOLD", "G_EB_HOLD_MS" };
 
     private final Handler handler = new Handler();
@@ -93,17 +95,17 @@ public class HomeActivity extends Activity {
     // choices the host applies (labels / values)
     private static final String[] CONTRAST_L = { "1.0 柔和", "1.3 标准", "1.6 较黑", "1.9 很黑", "2.2 最黑" };
     private static final String[] CONTRAST_V = { "1.0", "1.3", "1.6", "1.9", "2.2" };
-    private static final String[] DITHER_L = { "关", "Floyd-Steinberg", "Atkinson", "有序点阵" };
-    private static final String[] DITHER_V = { "0", "1", "2", "3" };
-    private static final String[] MODE_L = { "均衡（少残影、不闪屏）", "高灰度（适合图文、略慢）", "极速（纯黑白、残影较多）" };
+    private static final String[] DITHER_L = { "关", "开" };   // 宿主 / 显示桥只有开关（settings.sh：1/2/3 都是开，同一种算法）
+    private static final String[] DITHER_V = { "0", "3" };
+    private static final String[] MODE_L = { "均衡（少残影、不闪屏）", "高灰度（适合图文、略慢）", "最快（纯黑白、残影较多）" };   // 宿主 KFB_MODE=2 叫“最快”；“极速”是刷新档 4（A2）
     private static final String[] MODE_V = { "0", "1", "2" };
-    private static final String[] FLASH_L = { "关闭（不自动全刷）", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" };
+    private static final String[] FLASH_L = { "关闭（不自动全刷）", "每页（残影最少）", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页", "每 50 页", "每 100 页" };
     // 宿主默认 KFB_FLASH=8（boot/lib/settings.sh）；选项里没有 8 时设置页会错误地显示成“不按页数全刷”
-    private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
+    private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20", "50", "100" };
     private static final String[] SETTLE_L = { "关", "快（40 毫秒）", "标准（120 毫秒）", "强（250 毫秒）" };
     private static final String[] SETTLE_V = { "0", "40", "120", "250" };
-    private static final String[] ANIM_L = { "自动前后页", "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" };
-    private static final String[] ANIM_V = { "6", "1", "2", "3", "4", "5", "0" };
+    private static final String[] ANIM_L = { "自动前后页", "单手模式", "跟随手势", "左滑", "右滑", "上滑", "下滑", "关闭（硬刷新）" };
+    private static final String[] ANIM_V = { "6", "7", "1", "2", "3", "4", "5", "0" };
     private static final String[] ANIM_STEP_L = { "快（6 步）", "标准（12 步）", "慢（24 步）" };
     private static final String[] ANIM_STEP_V = { "6", "12", "24" };
     private static final String[] ONOFF_L = { "关", "开" };
@@ -118,7 +120,7 @@ public class HomeActivity extends Activity {
     private static final String[] HOLD_MS_V = { "300", "500", "800", "1200" };
     // 哪些应用在前台时不做“底边上划返回”（这些应用自己用上划，例如微信读书的阅读工具栏）
     private static final String[] EXCL_L = { "不排除", "微信读书", "微信读书、番茄、晋江" };
-    private static final String[] EXCL_V = { "none", "com.tencent.weread.eink", "com.tencent.weread.eink,com.dragon.read,com.jjwxc.reader" };
+    private static final String[] EXCL_V = { "none", "com.tencent.weread.eink,com.tencent.weread", "com.tencent.weread.eink,com.tencent.weread,com.dragon.read,com.jjwxc.reader" };
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -259,8 +261,30 @@ public class HomeActivity extends Activity {
         if (standalone || getIntent().getBooleanExtra("settings", false)) openSettingsEntry();
         else if (getIntent().getBooleanExtra("library", false) && libOn()) showMain(TAB_LIB);
         else showHome();
-        if (!standalone) handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) DiagConsent.askIfPending(HomeActivity.this); } }, 3000);
+        if (!standalone) {
+            if (!Store.isPersistent()) {
+                storeWasFallback = true;
+                handler.postDelayed(storeStyleSync, 1500);
+                handler.postDelayed(storeStyleSync, 3500);
+                handler.postDelayed(storeStyleSync, 6000);
+            }
+            handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) DiagConsent.askIfPending(HomeActivity.this); } }, 3000);
+        }
     }
+
+    private boolean storeWasFallback;
+    private final Runnable storeStyleSync = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed() || !storeWasFallback) return;
+            if (!Store.isPersistent()) return;
+            storeWasFallback = false;
+            prefs = Store.prefs(HomeActivity.this, "home");
+            String want = styleName(Blocks.on(HomeActivity.this));
+            if (shownStyle != null && !shownStyle.equals(want)) {
+                applyStyle(want);
+            }
+        }
+    };
 
     /**
      * 主页的网格重搭以后（改了列数 / 大小）：按真实高度排好那一页之前不让窗口画（最多等 ms 毫秒），
@@ -297,6 +321,7 @@ public class HomeActivity extends Activity {
 
     private final BroadcastReceiver pkgReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (storeWasFallback) handler.post(storeStyleSync);
             SwitcherActivity.LABELS.clear();
             SwitcherActivity.ICONS.clear();
             handler.removeCallbacks(reloadSoon);
@@ -413,6 +438,7 @@ public class HomeActivity extends Activity {
         HostLink.cmd("status");
         long tv = Theme.version();
         if (tv != themeVer) { themeVer = tv; wallApplied = ""; }   // 在传书网页换了壁纸 / 图标
+        prefs = Store.prefs(this, "home");
         if (!standalone && shownStyle != null && !shownStyle.equals(styleName(Blocks.on(this)))) applyStyle(styleName(Blocks.on(this)));
         if (standalone) { if (appsLoadedAt == 0) reload(); refreshStatus(); }
         else if (!inSettings) {
@@ -572,6 +598,7 @@ public class HomeActivity extends Activity {
 
     /** 换界面风格（经典 / 方块）：存下来，马上按新风格显示主页（一次刷新）。 */
     void setStyle(String style) {
+        prefs = Store.prefs(this, "home");
         prefs.edit().putString(Blocks.STYLE_KEY, style).commit();
         applyStyle(style);
     }
@@ -747,10 +774,20 @@ public class HomeActivity extends Activity {
         warmBmp = null; warmCv = null;
     }
 
-    /** 面板 / 宿主里的“设置”：方块风格打开“我的”（方块的设置），经典风格打开经典设置。 */
+    /** 面板 / 宿主里的“设置”：方块风格打开上次的设置页（默认“我的”），经典风格打开上次的设置页。 */
     private void openSettingsEntry() {
-        if (Blocks.on(this)) { tab = -1; blocksReturn = -1; showBlocks(BlocksHome.ME); changed(); }
-        else showSettings();
+        if (Blocks.on(this)) {
+            tab = -1; blocksReturn = -1;
+            int saved = prefs.getInt("last_blocks_set", BlocksHome.ME);
+            if (saved != BlocksHome.ME && (saved < 10 || saved == BlocksHome.S_LIBRARY || saved > BlocksHome.S_CATS + CAT_COUNT)) saved = BlocksHome.ME;
+            showBlocks(saved);
+            if (saved >= 10 && blocks != null) blocks.backTo = BlocksHome.ME;
+            changed();
+        } else {
+            int saved = prefs.getInt("last_settings_tab", -1);
+            if (saved >= -1 && saved < CATS.length) tab = saved;
+            showSettings();
+        }
     }
 
     private void showBlocks(int key) {
@@ -1017,8 +1054,8 @@ public class HomeActivity extends Activity {
         final boolean cardsItem = blocks != null && Blocks.on(this) && !inSettings && blocks.current() == BlocksHome.HOME;
         final int off = cardsItem ? 1 : 0;
         String[] names = cardsItem
-            ? new String[] { "添加 / 管理卡片", "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" }
-            : new String[] { "传书", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" };
+            ? new String[] { "添加 / 管理卡片", "手机管理", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" }
+            : new String[] { "手机管理", "软件商店", "使用统计", "全部设置", "整屏刷新一次", "回到 Kindle", "关机…" };
         new VeraDialog.Builder(this)
             .items(names, new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
@@ -1027,7 +1064,7 @@ public class HomeActivity extends Activity {
                     case 0: startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
                     case 1: startActivity(new Intent(HomeActivity.this, StoreActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
                     case 2: startActivity(new Intent(HomeActivity.this, StatsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); break;
-                    case 3: openSettingsCat(-1); changed(); break;
+                    case 3: if (Blocks.on(HomeActivity.this)) openSettingsCat(-1); else openSettingsEntry(); changed(); break;
                     case 4: HostLink.cmd("clear"); break;
                     case 5: HostLink.cmd("exit"); break;
                     default: powerMenu(); break;
@@ -1103,13 +1140,13 @@ public class HomeActivity extends Activity {
                 .positive("知道了", null).show();
         } });
         items.add("默认阅读器…"); acts.add(new Runnable() { @Override public void run() { readerDefaultDialog(); } });
-        if (!b.hideRecent) {
-            items.add("从最近移除（保留文件）"); acts.add(new Runnable() { @Override public void run() {
-                Lib.removeFromRecent(HomeActivity.this, b.path);
-                VeraToast.show(HomeActivity.this, "已从最近阅读移除（文件已保留）");
+        if (b.lastRead > 0 || b.percent > 0 || b.done || !b.hideRecent) {
+            items.add("仅移除记录（保留文件）"); acts.add(new Runnable() { @Override public void run() {
+                Lib.clearHistory(HomeActivity.this, b.path);
+                VeraToast.show(HomeActivity.this, "已移除阅读记录（文件已保留）");
             } });
         }
-        items.add("删除…"); acts.add(new Runnable() { @Override public void run() {
+        items.add("删除文件…"); acts.add(new Runnable() { @Override public void run() {
             confirm("删除《" + b.title + "》？", "文件会从设备上删掉，不能恢复。", new Runnable() {
                 @Override public void run() { if (!Lib.delete(HomeActivity.this, b)) VeraToast.show(HomeActivity.this, "删不掉（权限或只读）"); }
             });
@@ -1180,7 +1217,7 @@ public class HomeActivity extends Activity {
         }
         if (row != null) for (int k = (to - from) % c; k != 0 && k < c; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         if (apps.isEmpty() && gridPage == 0) {
-            TextView empty = text("还没有安装其他应用。\n\n点右上角菜单里的“传书”，或把 APK 放进 veradroid/apps。\n\n软件商店在左上角。", 16, false);
+            TextView empty = text("还没有安装其他应用。\n\n点右上角菜单里的“手机管理”，或把 APK 放进 veradroid/apps。\n\n软件商店在左上角。", 16, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(24), dp(32), 0);
             gridHolder.addView(empty);
@@ -1703,7 +1740,7 @@ public class HomeActivity extends Activity {
     /** 检查系统更新：先列出新版本的更新内容，用户选“更新”才开始（SysUpdate）。 */
     void fullUpdateDialog() { SysUpdate.check(this); }
 
-    private void fontDialog() {
+    void fontDialog() {
         final java.util.List<Books.Font> fonts = Books.fonts();
         final String[] names = new String[fonts.size()];
         int selected = 0;
@@ -1782,6 +1819,7 @@ public class HomeActivity extends Activity {
                     String t = input.getText().toString().trim();
                     if (t.length() > max) t = t.substring(0, max);
                     prefs.edit().putString(key, t).commit();
+                    refreshStatus();
                     showSettings();
                 }
             }).show();
@@ -1997,8 +2035,8 @@ public class HomeActivity extends Activity {
 
     /** 电源菜单：返回 Kindle / 关机，替代 Android 原生关机提示。 */
     void powerMenu() {
-        box("电源", "返回 Kindle：冻结在后台，再打开几秒。\n关机：完全退出，下次打开约 15 秒。",
-            new String[] { "取消", "返回 Kindle", "关机" },
+        box("电源", "返回 Kindle：冻结在后台，再打开几秒。\n关闭安卓：完全退出 Android（Kindle 不关机），下次打开约 15 秒。",
+            new String[] { "取消", "返回 Kindle", "关闭安卓" },
             new Runnable[] { null,
                 new Runnable() { @Override public void run() { HostLink.cmd("exit"); } },
                 new Runnable() { @Override public void run() { HostLink.cmd("stop"); } } });
@@ -2094,9 +2132,9 @@ public class HomeActivity extends Activity {
     // ------------------------------------------------------------------ settings (Kindle 式：一页分类，每类一个子页面)
 
     /** 分类。tab = -1 是分类列表，0..N-1 是各个子页面。 */
-    private static final String[] CATS = { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "传书", "设备与更新", "关于" };
-    private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、刷新方式、翻页动画、残影、对比度", "边缘滑动、双指手势、四角长按、导航键",
-        "应用网格、壁纸、图标、面板、状态栏、输入法", "用手机或电脑把书和应用传进来", "账号、系统更新、存储空间、日志、重启、卸载", "版本、内存、问题反馈" };
+    private static final String[] CATS = { "Wi-Fi 与蓝牙", "显示与刷新", "手势", "应用与桌面", "手机管理", "设备与更新", "关于" };
+    private static final String[] CAT_HINT = { "联网、已保存的网络、蓝牙设备、DNS", "字体、屏保、刷新方式、翻页动画、残影", "边缘滑动、双指手势、四角长按、导航键",
+        "应用网格、壁纸、图标、面板、状态栏、输入法", "用手机或电脑浏览器传书、装应用、管文件和设置", "账号、系统更新、存储空间、日志、重启、卸载", "版本、内存、问题反馈" };
     private static final Icons.Kind[] CAT_ICON = { Icons.Kind.WIFI, Icons.Kind.EYE, Icons.Kind.SWIPE, Icons.Kind.GRID, Icons.Kind.UPLOAD, Icons.Kind.SLIDERS, Icons.Kind.INFO };
     private static final int CAT_XFER = 4, CAT_ABOUT = 6;
 
@@ -2130,6 +2168,7 @@ public class HomeActivity extends Activity {
         }
         Perf.measure(page, tab < 0 ? "settings" : "settings page " + tab);
         inSettings = true;
+        prefs.edit().putInt("last_settings_tab", tab).apply();
         handler.removeCallbacks(prebuild);
         handler.removeCallbacks(xferTick);
         applyWallpaper(false);
@@ -2187,7 +2226,8 @@ public class HomeActivity extends Activity {
             String k = e.getKey();
             // 和设置页显示无关、又经常变的键：应用最近打开时间、检查更新的时间、每应用显示 / 字号、收件箱同步、书库的排序筛选
             if (k.startsWith("t_") || k.startsWith("update_") || k.startsWith("appdisp_") || k.startsWith("appfont_")
-                || k.startsWith("font_") || k.startsWith("inbox") || k.startsWith("lib_") || k.startsWith("label_") || k.equals("reader_default")) continue;
+                || k.startsWith("font_") || k.startsWith("inbox") || k.startsWith("lib_") || k.startsWith("label_")
+                || k.equals("reader_default") || k.equals("last_settings_tab") || k.equals("last_blocks_set")) continue;
             sb.append(e.getKey()).append('=').append(e.getValue()).append(';');
         }
         sb.append(Transfer.get(this).running()).append('|').append(Theme.hasWallpaper());
@@ -2355,6 +2395,11 @@ public class HomeActivity extends Activity {
             action(list, "显示与刷新", "屏幕旋转、显示档位（流畅 / 均衡 / 画质），局部刷新和整页刷新分开设。", "打开", new View.OnClickListener() {
                 @Override public void onClick(View v) { HostSettingsActivity.open(HomeActivity.this, "display"); }
             });
+            // 屏保原来在“设备与更新”里（用户 2026-12-08：“屏保功能居然在设备与更新里”），挪到显示这一类，单独一组
+            section(list, "休眠与屏保");
+            action(list, "屏保", "休眠时显示什么：Kindle 自带、轮换你的图片，或只用一张。", "选择", new View.OnClickListener() {
+                @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, ScreensaverActivity.class)); }
+            });
             section(list, "刷新");
             hostChoice(list, host, "刷新方式", "屏幕上只有一小块变化时（点按钮、翻列表）用的刷新方式。均衡：反应快，残影少；灰度最准：颜色最准，稍慢；最快：只有黑白，最灵敏，残影多。",
                 "KFB_MODE", MODE_L, MODE_V, "0");
@@ -2385,7 +2430,7 @@ public class HomeActivity extends Activity {
             hostChoice(list, host, "启用手势", "下面所有手势的总开关。关掉后它们都不起作用，单指点按的反应也会快一点；“从最下边往上划：返回”只看它自己的开关。", "KFB_GESTURES", ONOFF_L, ONOFF_V, "1");
             section(list, "单个手势（每个都能单独关，立即生效）");
             hostChoice(list, host, "从最下边往上划：返回", "从屏幕最下边一小条往上划，相当于返回键。和应用自己的上划冲突时可以关掉，或者用下一项只在某些应用里关掉。", "G_EDGE_BACK", ONOFF_L, ONOFF_V, "1");
-            hostChoice(list, host, "这些应用里不用上划返回", "微信读书在阅读页上划会呼出底部工具栏。这些应用在前台时，上划直接交给应用；要返回可以用两根手指左右滑。", "G_BACK_EXCLUDE", EXCL_L, EXCL_V, "com.tencent.weread.eink");
+            hostChoice(list, host, "这些应用里不用上划返回", "微信读书在阅读页上划会呼出底部工具栏。这些应用在前台时，底边上划直接交给应用（含三段模式）；返回或回桌面可用顶部下拉面板或两指左右滑。", "G_BACK_EXCLUDE", EXCL_L, EXCL_V, "com.tencent.weread.eink,com.tencent.weread");
             hostChoice(list, host, "底边分三段", "开：从最下边的左、中、右三分之一往上划分别做下面三项，往上划后停住不动做“上划停住”。关：整条底边上划都是返回。要上面的“从最下边往上划”开着。",
                 "G_EDGE_THIRDS", ONOFF_L, ONOFF_V, "1");
             hostChoice(list, host, "　左段上划", "默认：当前应用的显示设置（应用优化；在桌面上打开面板）。", "G_EB_L", ACT_L, ACT_V, "appopt");
@@ -2432,15 +2477,21 @@ public class HomeActivity extends Activity {
             }
             localChoice(list, "图标样式", "原样：应用自己的图标；黑白描框：转成灰度，外面加一圈黑色圆角框，桌面更整齐。单个应用的图标可以长按它换。", "iconstyle", ICONSTYLE_L, 0, 0);
             section(list, "外观");
-            action(list, "桌面标题", "主页和书库最上面、时间旁边的那行字。当前：" + (prefs.getString("name", "VeraDroid").length() == 0 ? "（不显示）" : prefs.getString("name", "VeraDroid")) + "。可以改成一句话，留空就不显示。", "修改", new View.OnClickListener() {
+            action(list, "桌面标题", (Blocks.on(this) ? "首页最上面的大标题（顶栏左边的小字在下面“顶栏文字”里单独改）。" : "主页和书库最上面、时间旁边的那行字。") + "当前：" + (prefs.getString("name", "VeraDroid").length() == 0 ? "（不显示）" : prefs.getString("name", "VeraDroid")) + "。可以改成一句话，留空就不显示。", "修改", new View.OnClickListener() {
                 @Override public void onClick(View v) { titleDialog(); }
             });
+            if (Blocks.on(this)) {
+                final String tn = prefs.getString(BlocksHome.TOPNAME_KEY, "VeraDroid");
+                action(list, "顶栏文字", "主页最上面那条细栏左边的小字（和桌面标题分开设）。当前：" + (tn.length() == 0 ? "（不显示）" : tn) + "。", "修改", new View.OnClickListener() {
+                    @Override public void onClick(View v) { textDialog("顶栏文字", "主页顶栏左边的小字，最多 16 个字；留空就不显示。", BlocksHome.TOPNAME_KEY, "VeraDroid", 16); }
+                });
+            }
             styleChoice(list);
             localSwitch(list, "英文小字", "方块风格里每个中文标题上面那行小号英文（CONTINUE、THIS WEEK…）。", Blocks.CAPS_KEY, true);
             localSwitch(list, "书库", "主页底部的“书库”标签和顶上的搜索框。只用来开应用的话可以关掉：书库页不再显示，也不再读书的索引、不扫描书的文件夹。", "library", true);
             localSwitch(list, "回到 Kindle 前确认", "点主页左上角“回到 Kindle”按钮时先问一句，防止误触。默认开。", EXIT_CONFIRM_KEY, true);
             tzChoice(list, host);
-            localSwitch(list, "12 小时制", "时间显示成 上午 / 下午 几点。默认 24 小时制。", "clock12", false);
+            hostChoice(list, host, "时间制式", "跟随 Kindle：与原系统一致；也可以固定成 24 小时或 12 小时制。", "TIME_12_24", BlocksSettings.TIME_L, BlocksSettings.TIME_V, "auto");
             localSwitch(list, "单手模式", "主页的顶栏和应用挪到下半屏，上面多一个大的“下拉面板”按钮。", OneHand.KEY, false);
             localSwitch(list, "状态栏", "在别的应用顶部显示时间和电量，点它打开下拉面板。桌面自己已经有顶栏，所以桌面不重复显示。", "statusbar", false);
             localSwitch(list, "阅读时显示 Wi-Fi / 电量小图标", "在别的应用的一个角上显示 Wi-Fi 图标（实线 = 已连接，虚线 = 开着但没连上，划掉 = 已关）和电量 %，点 Wi-Fi 图标可以开 / 关 Wi-Fi。只在状态变化时才重画，不会多刷屏。默认关；上面的“状态栏”开着时不显示。", MiniStatusService.KEY_ON, false);
@@ -2531,9 +2582,6 @@ public class HomeActivity extends Activity {
             action(list, "锁屏密码", "开机和从 Kindle 屏保醒来时要输入 4–6 位数字密码。忘了可以用 USB 重置。", "设置", new View.OnClickListener() {
                 @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, LockSettingsActivity.class)); }
             });
-            action(list, "屏保", "配置待机休眠画面，可选用系统默认屏保、单张固定图片或多图轮换。", "选择", new View.OnClickListener() {
-                @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, ScreensaverActivity.class)); }
-            });
             action(list, "存储空间", "查看 Android 容器的磁盘容量与已用空间，支持调整上限与按需自动扩容。", "查看", new View.OnClickListener() {
                 @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, StorageActivity.class)); }
             });
@@ -2561,8 +2609,17 @@ public class HomeActivity extends Activity {
             action(list, "恢复默认设置", "显示、手势、系统和桌面设置回到默认值。已安装的应用和数据不受影响。", "恢复", new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     confirm("恢复默认设置？", "显示、手势、系统和桌面设置都会回到默认值。", new Runnable() { @Override public void run() {
-                        prefs.edit().remove("cols").remove("sort").remove("size").remove("flashui").remove("iconstyle").remove("wallmode").remove("navmode").remove("clock12").commit();
+                        prefs.edit()
+                            .remove("cols").remove("sort").remove("size").remove("flashui").remove("iconstyle")
+                            .remove("wallmode").remove("wallpaperdim").remove(Blocks.WALLCARD_KEY).remove("navmode").remove("clock12")
+                            .remove("ui_expert").remove("blk_simple").remove("blk_quick").remove("blk_readers").remove(BlocksCards.KEY)
+                            .remove("blk_anim").remove("blk_density").remove("quick").remove("panelname").remove("name")
+                            .remove("font_weight").remove("statusbar").remove(MiniStatusService.KEY_ON).remove(MiniStatusService.KEY_POS)
+                            .remove(MiniStatusService.KEY_CLOCK).remove("onehand").remove("library")
+                            .commit();
                         NavBarService.apply(HomeActivity.this);   // 导航方式回到“手势”：下面又把手势打开了，按键条不能还留着
+                        StatusBarService.refresh(HomeActivity.this);
+                        MiniStatusService.sync(HomeActivity.this, true);
                         // 不写死数值：KEY=default 让宿主删掉用户改过的值，回到宿主的默认（含机型默认，比如 PW5 的抖动关、REAGL 50%）。
                         // 以前这里写 KFB_DITHER=3 等固定值，把 PW5 的机型默认又盖回去了。
                         StringBuilder r = new StringBuilder();
@@ -2703,7 +2760,7 @@ public class HomeActivity extends Activity {
 
     private void buildTransfer(LinearLayout list) {
         final Transfer t = Transfer.get(this);
-        LinearLayout r = row(list, "无线传输", "手机和 Kindle 连同一个 Wi-Fi，在手机浏览器打开下面的地址，输入 PIN，就能上传书和 APK（APK 会自动安装），也能粘贴 http(s) 直链下载。");
+        LinearLayout r = row(list, "手机管理网页", "手机和 Kindle 连同一个 Wi-Fi，在手机浏览器打开下面的地址，输入 PIN，就能传书、装应用（APK 自动安装）、管理文件和应用、改设置，也能粘贴 http(s) 直链下载。");
         Icons.Toggle.Listener xl = new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 if (on) {
@@ -2754,7 +2811,7 @@ public class HomeActivity extends Activity {
         }
 
         updateTransferInfo();
-        action(list, "传书页面", "单独一页显示地址和 PIN，字更大，方便照着在手机上输入。", "打开", new View.OnClickListener() {
+        action(list, "从手机管理 VeraDroid", "单独一页大字显示地址、PIN 和二维码：手机扫一扫，就能传书、装应用、管文件和设置。", "打开", new View.OnClickListener() {
             @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); overridePendingTransition(0, 0); }
         });
         // 无线调试（adb）：默认关，只认传书网页里添加过的电脑公钥，30 分钟后自动关（AdbWifi / 宿主 webadmin.sh）
@@ -3002,6 +3059,11 @@ public class HomeActivity extends Activity {
                 @Override public void onStep(int i) {
                     String body = ("KFB_MODE".equals(key) || "KFB_SETTLE".equals(key)) ? "KFB_SMOOTH=0\n" + key + "=" + values[i] + "\n" : key + "=" + values[i] + "\n";
                     if (!HostLink.settings(body)) say("保存失败");
+                    if ("TIME_12_24".equals(key)) {
+                        if ("auto".equals(values[i])) prefs.edit().remove("clock12").apply();
+                        else prefs.edit().putBoolean("clock12", "12".equals(values[i])).apply();
+                        refreshStatusNow();
+                    }
                 }
             }));
             return;
@@ -3014,6 +3076,11 @@ public class HomeActivity extends Activity {
                 b.setText(labels[at[0]]);
                 String body = ("KFB_MODE".equals(key) || "KFB_SETTLE".equals(key)) ? "KFB_SMOOTH=0\n" + key + "=" + values[at[0]] + "\n" : key + "=" + values[at[0]] + "\n";
                 if (!HostLink.settings(body)) say("保存失败");
+                if ("TIME_12_24".equals(key)) {
+                    if ("auto".equals(values[at[0]])) prefs.edit().remove("clock12").apply();
+                    else prefs.edit().putBoolean("clock12", "12".equals(values[at[0]])).apply();
+                    refreshStatusNow();
+                }
             }
         });
         ((LinearLayout) r.getTag()).addView(b);

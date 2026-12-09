@@ -83,9 +83,16 @@ tz_from_offset() { # +0530
         +0430) echo Asia/Kabul ;; +0330) echo Asia/Tehran ;; +0930) echo Australia/Darwin ;;
         +1030) echo Australia/Adelaide ;; +0845) echo Australia/Eucla ;; +1245|+1345) echo Pacific/Chatham ;;
         -0330) echo America/St_Johns ;; -0230) echo America/St_Johns ;; -0930) echo Pacific/Marquesas ;;
-        [+-][0-9][0-9]00)
-            sg=${1%${1#?}}; hh=${1#?}; hh=${hh%??}; hh=${hh#0}; [ -n "$hh" ] || hh=0
+        [+-][0-9][0-9][0-9][0-9])
+            sg=${1%${1#?}}; hm=${1#?}; hh=${hm%??}; mm=${hm#??}
+            hh=${hh#0}; [ -n "$hh" ] || hh=0
+            mm=${mm#0}; [ -n "$mm" ] || mm=0
+            if [ "$mm" -ge 55 ]; then hh=$((hh + 1)); mm=0
+            elif [ "$mm" -le 5 ]; then mm=0
+            else return 1; fi
             [ "$hh" = 0 ] && { echo Etc/UTC; return 0; }
+            [ "$hh" -gt 14 ] && return 1
+            [ "$sg" = "+" ] && [ "$hh" = 8 ] && { echo Asia/Shanghai; return 0; }
             [ "$sg" = "+" ] && echo "Etc/GMT-$hh" || echo "Etc/GMT+$hh" ;;
         *) return 1 ;;
     esac
@@ -137,8 +144,14 @@ tz_kindle_name() {
     esac
     case "$raw" in
         GMT|UTC|GMT[+-]0|GMT[+-]00|GMT[+-]0:00|GMT[+-]00:00|UTC[+-]0|UTC[+-]00|UTC[+-]0:00|UTC[+-]00:00)
-            echo Etc/UTC; return 0 ;;
+            _cur_off=$(date +%z 2>/dev/null)
+            case "$_cur_off" in +0000|-0000|'') echo Etc/UTC; return 0 ;; esac
+            return 1 ;;
         GMT[+-]*|UTC[+-]*)
+            # 若宿主 date +%z 已有非零偏移，直接交由 tz_kindle_rule / tz_from_offset 处理（ISO 符号无歧义：+0800 -> Etc/GMT-8）；
+            # 仅当 /etc/localtime 未设置（+0000）时才解析 tzVar 里的 GMT±N，且 IANA Etc/GMT 符号与 ISO 相反（GMT+8 = 东8区 = Etc/GMT-8）。
+            _cur_off=$(date +%z 2>/dev/null)
+            case "$_cur_off" in +0000|-0000|'') ;; *) return 1 ;; esac
             _t=${raw#GMT}; _t=${_t#UTC}
             _sg=${_t%${_t#?}}; _hm=${_t#?}
             case "$_hm" in
@@ -148,7 +161,8 @@ tz_kindle_name() {
             _hm=${_hm#0}
             case "$_hm" in
                 [1-9]|1[0-4])
-                    n="Etc/GMT${_sg}${_hm}"
+                    [ "$_sg" = "+" ] && _inv="-" || _inv="+"
+                    n="Etc/GMT${_inv}${_hm}"
                     tz_known "$n" && { echo "$n"; return 0; } ;;
             esac ;;
     esac
@@ -162,9 +176,24 @@ tz_override_name() {
     tz_known "$to" || return 1
     echo "$to"
 }
+# 若 Kindle 未配置时区（/etc/localtime 缺失或为 UTC 且 tzVar 无具体地区/偏移）且系统语言为中文，默认 Asia/Shanghai，避免新机时间差 8/16 小时
+tz_default_fallback() {
+    _tdf_loc=$(cat /var/local/system/locale /mnt/base-us/system/locale 2>/dev/null | tr '\n' ' ')
+    case "$_tdf_loc" in
+        *en_US*|*en_GB*|*ja_JP*|*de_DE*|*fr_FR*|*es_ES*|*it_IT*|*pt_BR*|*ru_RU*|*ko_KR*)
+            echo Etc/UTC ;;
+        *)
+            echo Asia/Shanghai ;;
+    esac
+}
 tz_android_name() {
     z=$(tz_override_name) && [ -n "$z" ] && { echo "$z"; return 0; }
-    z=$(tz_kindle_name) && [ -n "$z" ] && { echo "$z"; return 0; }
+    z=$(tz_kindle_name) && [ -n "$z" ] && {
+        if [ "$z" = Etc/UTC ] && [ ! -e /etc/localtime ] && [ ! -f /var/local/system/tz ]; then
+            tz_default_fallback; return 0
+        fi
+        echo "$z"; return 0
+    }
     rule=$(tz_kindle_rule)
     if [ -n "$rule" ]; then
         z=$(tz_from_rule "$rule") && tz_known "$z" && { echo "$z"; return 0; }
@@ -178,7 +207,13 @@ tz_android_name() {
             touch $W/tz.search
         fi
     fi
-    tz_from_offset "$(date +%z)"
+    z=$(tz_from_offset "$(date +%z)")
+    if [ "$z" = Etc/UTC ] || [ -z "$z" ]; then
+        if [ ! -e /etc/localtime ] && [ ! -f /var/local/system/tz ]; then
+            tz_default_fallback; return 0
+        fi
+    fi
+    echo "$z"
 }
 # 开机前：写 persist.sys.timezone（init 从 /data/property 读）
 tz_prepare() {

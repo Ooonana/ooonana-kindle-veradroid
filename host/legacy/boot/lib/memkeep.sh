@@ -134,9 +134,10 @@ bg_pids_protected() {
     done
     return 1
 }
-# 音频 / 下载活跃检查（与 idle.sh / wifi_idle_tick 保持一致：VD_AUDIO=1 或音频标志，或 dl.active 35 秒内活跃）
+# 音频 / 蓝牙音频 / 下载 / 传书活跃检查（与 idle.sh / wifi_idle_tick 保持一致）
 bg_audio_active() {
-    [ "${VD_AUDIO:-0}" != 0 ] || [ -f "$W/audio.active" ]
+    [ "${VD_AUDIO:-0}" != 0 ] || [ -f "$W/audio.active" ] || [ -f "$W/bt.audio" ] && return 0
+    grep -qs '^state: RUNNING' /proc/asound/card*/pcm*/sub*/status 2>/dev/null
 }
 bg_dl_active() {
     [ -f "$W/dl.active" ] || return 1
@@ -144,8 +145,17 @@ bg_dl_active() {
     bd_now=$(date +%s)
     [ $((bd_now - bd_mt)) -lt 35 ] 2>/dev/null
 }
+# 无线传书 / 无线 ADB / USB 传输 / 安装或预编译活跃检查
+bg_transfer_active() {
+    [ -f "$W/fwd.id" ] || [ -s "$W/fwd.port" ] || [ -f "$W/adbfwd.id" ] || [ -f "$W/usb.active" ] && return 0
+    type pkg_busy >/dev/null 2>&1 && pkg_busy && return 0
+    return 1
+}
 bg_freeze_skip() {
-    case "$1" in ""|home|com.veradroid.*|android|com.android.*) return 0 ;; esac
+    case "$1" in
+        ""|home|com.veradroid.*|android|com.android.*) return 0 ;;
+        *bluetooth*|*tts*|*inputmethod*|*keyboard*|*ime|*ime.*|*download*|*syncthing*|*davx5*|*calibre*) return 0 ;;
+    esac
     appprof_valid_pkg "$1" 2>/dev/null || return 0
     [ "$(mem_knob "$1" KEEPALIVE)" = 1 ] && return 0
     case ",${IDLE_FREEZE_EXCLUDE:-}," in *",$1,"*) return 0 ;; esac
@@ -225,6 +235,7 @@ bg_freeze_sweep() {
     if [ "${BG_FREEZE:-0}" != 1 ]; then bg_thaw_all; return 0; fi
     bg_audio_active && return 0
     bg_dl_active && return 0
+    bg_transfer_active && return 0
     [ -s "$W/memfg.bg" ] || return 0
     memfg_lock || return 0
     _bfp=$$; [ -r /proc/self/stat ] && read -r _bfp _ < /proc/self/stat 2>/dev/null || true
@@ -389,7 +400,15 @@ boot_block_apply() {
 wifi_idle_tick() {
     [ "${WIFI_IDLE_OFF_MIN:-0}" -gt 0 ] 2>/dev/null || return 0
     type wifi_dev >/dev/null 2>&1 && type wifi_set >/dev/null 2>&1 || return 0
-    [ -f $W/wifi.idleoff ] && return 0
+    if [ -f $W/wifi.idleoff ]; then
+        # 关掉以后又有人碰屏幕：开回来。以前只在换应用时开，一直在微信读书里看书、想查百科时就上不了网（#101，PW6 2.0.72）
+        wi_lt=$(stat -c %Y $X/lasttouch 2>/dev/null || echo 0); wi_ot=$(stat -c %Y $W/wifi.idleoff 2>/dev/null || echo 0)
+        if [ "$wi_lt" -gt "$wi_ot" ] 2>/dev/null; then
+            rm -f $W/wifi.idleoff $W/wifi.idle
+            wifi_set 1 && t "wifi: back on (screen touched after idle off)"
+        fi
+        return 0
+    fi
     [ -f $W/fwd.id ] && { rm -f $W/wifi.idle; return 0; }       # 传书网页开着
     [ -f $W/dl.active ] && [ $(( $(date +%s) - $(stat -c %Y $W/dl.active 2>/dev/null || echo 0) )) -lt 35 ] && { rm -f $W/wifi.idle; return 0; }   # 下载进行中不关 Wi-Fi
     wi_d=$(wifi_dev); wi_now=$(cut -d. -f1 /proc/uptime)
@@ -404,6 +423,9 @@ wifi_idle_tick() {
         wi_since=$wi_now
     fi
     echo "$wi_now $wi_b $wi_since" > $W/wifi.idle
+    # 人还在用（这段时间里碰过屏幕，比如一直在翻页看书）：网络再闲也不关，免得要联网时 Wi-Fi 已经没了
+    wi_lt=$(stat -c %Y $X/lasttouch 2>/dev/null || echo 0)
+    [ $(( $(date +%s) - wi_lt )) -lt $((WIFI_IDLE_OFF_MIN * 60)) ] 2>/dev/null && return 0
     if [ $((wi_now - wi_since)) -ge $((WIFI_IDLE_OFF_MIN * 60)) ]; then
         wifi_set 0 && { touch $W/wifi.idleoff; rm -f $W/wifi.idle; t "wifi: idle ${WIFI_IDLE_OFF_MIN} min, turned off (on again at the next app switch)"; }
     fi

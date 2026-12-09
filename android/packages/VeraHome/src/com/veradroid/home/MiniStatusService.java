@@ -38,8 +38,10 @@ public class MiniStatusService extends Service {
     private static final String TAG = "VeraMiniStatus";
     static final String KEY_ON = "mini_on", KEY_POS = "mini_pos", KEY_CLOCK = "mini_clock";
     private static volatile boolean active;
+    private static volatile boolean reserving;
 
     private WindowManager wm;
+    private View reserve;   // 顶部角落模式下的透明 TYPE_STATUS_BAR 占位窗口：让应用顶栏（如微信读书搜索栏）自动下移不重叠
     private WifiIcon icon;
     private StatusBarService.BtIconView btIcon;
     private InfoView info;
@@ -53,17 +55,45 @@ public class MiniStatusService extends Service {
     private boolean receivers;
     private boolean clockReceiver;
     private final Handler handler = new Handler();
+    private static long toNextMinute() { return 60000 - System.currentTimeMillis() % 60000 + 300; }
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            redraw();
+            if (clockReceiver) handler.postDelayed(this, toNextMinute());
+        }
+    };
+    private void scheduleClockTick() {
+        handler.removeCallbacks(clockTick);
+        if (clockReceiver) handler.postDelayed(clockTick, toNextMinute());
+    }
 
     /** 设置或抑止变了：按当前设置开 / 关。可以从任何地方多次调用。 */
     static void sync(Context c) { sync(c, false); }
 
-    /** reload = 设置（开关 / 位置 / 时间）变了：整个重搭；否则只是抑止状态变了，已经在跑就只重画一次判断。 */
-    static void sync(Context c, boolean reload) {
-        boolean want = false;
+    /** 角落小状态开启且位于屏幕顶部（左上/右上）时，需要释放系统顶部状态栏占位，避免遮挡微信读书右上角搜索栏。 */
+    static boolean wantsTopReserve(Context c) {
+        if (c == null) return false;
         try {
             android.content.SharedPreferences p = Store.prefs(c, "home");
-            want = p.getBoolean(KEY_ON, false) && !p.getBoolean("statusbar", false);
+            return p.getBoolean(KEY_ON, false)
+                && !p.getBoolean("statusbar", false)
+                && MiniLogic.top(MiniLogic.clampPos(p.getInt(KEY_POS, MiniLogic.TOP_RIGHT)));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean reserving() { return reserving; }
+
+    /** reload = 设置（开关 / 位置 / 时间）变了：整个重搭；否则只是抑止状态变了，已经在跑就只重画一次判断。 */
+    static void sync(Context c, boolean reload) {
+        boolean want = false, sbOn = false;
+        try {
+            android.content.SharedPreferences p = Store.prefs(c, "home");
+            sbOn = p.getBoolean("statusbar", false);
+            want = p.getBoolean(KEY_ON, false) && !sbOn;
         } catch (Throwable ignored) { }
+        if (!sbOn) StatusBarService.syncPolicy(c, false);
         if (want) c.startService(new Intent(c, MiniStatusService.class).putExtra("reload", reload));
         else if (active) c.stopService(new Intent(c, MiniStatusService.class));
     }
@@ -77,23 +107,32 @@ public class MiniStatusService extends Service {
         @Override public void onReceive(Context c, Intent i) {
             String a = i.getAction();
             if (Intent.ACTION_BATTERY_CHANGED.equals(a)) {
-                int lv = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                if (lv >= 0 && sc > 0) pctNow = Math.min(100, lv * 100 / sc);
-                int st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                chargingNow = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
+                int[] hb = HostLink.hostBattery();
+                if (hb != null) {
+                    pctNow = hb[0];
+                    chargingNow = hb[1] == 1;
+                } else {
+                    int lv = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    if (lv >= 0 && sc > 0) pctNow = Math.min(100, lv * 100 / sc);
+                    int st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    chargingNow = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
+                }
                 redraw();
             } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
                 HostLink.cmd("status");
+                redraw();
+                scheduleClockTick();
             } else {
                 redraw();   // 分钟 / 改时间
+                scheduleClockTick();
             }
         }
     };
 
     private final CtlWatch.Listener ctl = new CtlWatch.Listener() {
         @Override public void onCtl(String name) {
-            if (!"status".equals(name)) return;
-            handler.post(new Runnable() { @Override public void run() { readStatus(); redraw(); } });
+            if (!"status".equals(name) && !"batt".equals(name)) return;
+            handler.post(new Runnable() { @Override public void run() { readStatus(); redraw(); scheduleClockTick(); } });
         }
     };
 
@@ -103,6 +142,11 @@ public class MiniStatusService extends Service {
             wifiNow = MiniLogic.wifiState(st.get("wifi"), st.get("lanip"));
             btSup = "1".equals(st.get("btsupported"));
             btNow = MiniLogic.btState(st.get("bton"), st.get("btdev"));
+            int[] hb = HostLink.hostBattery();
+            if (hb != null) {
+                pctNow = hb[0];
+                chargingNow = hb[1] == 1;
+            }
         } catch (Throwable ignored) { }
     }
 
@@ -142,6 +186,7 @@ public class MiniStatusService extends Service {
         readStatus();
         HostLink.cmd("status");
         redraw();
+        scheduleClockTick();
         return START_STICKY;
     }
 
@@ -178,7 +223,7 @@ public class MiniStatusService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         boolean right = MiniLogic.right(pos), top = MiniLogic.top(pos);
         int grav = (top ? Gravity.TOP : Gravity.BOTTOM) | (right ? Gravity.RIGHT : Gravity.LEFT);
-        int iconW = dp(22), h = dp(18), edge = 0;   // 贴顶紧凑：不遮挡应用右上角搜索栏/菜单按钮
+        int iconW = dp(24), h = dp(20), edge = 0;   // 贴顶紧凑：清晰易读且不遮挡应用右上角搜索栏/菜单按钮
         icon = new WifiIcon(this);
         icon.set(wifiNow);
         icon.setOnTouchListener(new View.OnTouchListener() {
@@ -189,17 +234,18 @@ public class MiniStatusService extends Service {
         });
         info = new InfoView(this);
         try {
+            if (top) addReserve(h);
             WindowManager.LayoutParams ip = lp(iconW, h, grav, edge, edge, false, "VeraMiniWifi");
             wm.addView(icon, ip);
             // 固定宽度（不用 WRAP_CONTENT：窗口大小跟着文字变会让显示桥丢掉这一块）；有时间就宽一点
             boolean withClock = Store.prefs(this, "home").getBoolean(KEY_CLOCK, false);
-            int infoW = dp(withClock ? 82 : 44);
+            int infoW = dp(withClock ? 94 : 52);
             WindowManager.LayoutParams tp = lp(infoW, h, grav, edge + iconW, edge, true, "VeraMiniInfo");
             wm.addView(info, tp);
             if (btSup) {
                 btIcon = new StatusBarService.BtIconView(this, true);
                 btIcon.setState(btNow);
-                wm.addView(btIcon, lp(dp(18), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
+                wm.addView(btIcon, lp(dp(20), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
             }
             shown = true;
         } catch (Throwable t) {
@@ -227,13 +273,50 @@ public class MiniStatusService extends Service {
         redraw();
     }
 
+    private void addReserve(int h) {
+        if (reserve != null) {
+            try {
+                WindowManager.LayoutParams rl = (WindowManager.LayoutParams) reserve.getLayoutParams();
+                if (rl.height != h) { rl.height = h; wm.updateViewLayout(reserve, rl); }
+            } catch (Throwable ignored) { }
+            return;
+        }
+        View v = new View(this);
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, h,
+            WindowManager.LayoutParams.TYPE_STATUS_BAR,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSPARENT);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.windowAnimations = 0;
+        p.setTitle("VeraMiniStatusReserve");
+        try {
+            wm.addView(v, p);
+            reserve = v;
+            reserving = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "mini status reserve not added: " + t);
+        }
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (!shown) return;
+        removeViews();
+        lastSig = null;
+        redraw();
+    }
+
     private void removeViews() {
         if (wm != null) {
             if (icon != null) try { wm.removeViewImmediate(icon); } catch (Throwable ignored) { }
             if (btIcon != null) try { wm.removeViewImmediate(btIcon); } catch (Throwable ignored) { }
             if (info != null) try { wm.removeViewImmediate(info); } catch (Throwable ignored) { }
+            if (reserve != null) try { wm.removeViewImmediate(reserve); } catch (Throwable ignored) { }
         }
-        icon = null; btIcon = null; info = null; shown = false;
+        icon = null; btIcon = null; info = null; reserve = null; shown = false; reserving = false;
     }
 
     private void teardown() {
@@ -242,6 +325,9 @@ public class MiniStatusService extends Service {
         if (receivers || clockReceiver) { try { unregisterReceiver(rx); } catch (Throwable ignored) { } receivers = false; clockReceiver = false; }
         CtlWatch.remove(ctl);
         handler.removeCallbacksAndMessages(null);
+        try {
+            if (!Store.prefs(this, "home").getBoolean("statusbar", false)) StatusBarService.syncPolicy(this, false);
+        } catch (Throwable ignored) { }
     }
 
     @Override public void onDestroy() { teardown(); super.onDestroy(); }
@@ -254,7 +340,7 @@ public class MiniStatusService extends Service {
             super(c);
             bg.setColor(Color.WHITE);
             line.setColor(Color.BLACK); line.setStyle(Paint.Style.STROKE); line.setStrokeWidth(Math.max(1, dp(1)));
-            txt.setColor(Color.BLACK); txt.setTextSize(dp(10)); txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(Color.BLACK); txt.setTextSize(dp(12)); txt.setTextAlign(Paint.Align.CENTER);
             txt.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             txt.setAntiAlias(false); txt.setSubpixelText(false);
         }

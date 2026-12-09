@@ -181,7 +181,7 @@ if [ "$PURGE" != 1 ] && [ -d "$SYS/data/media" ]; then
     if [ "$LOOPIMG" = 1 ]; then
         # 清掉无用户数据的临时文件与指向容器根的符号链接（vfat 不支持符号链接，cp -a 会失败导致卸载中止）
         rm -rf "$SYS/data/media/0/.upload" 2>/dev/null
-        for _kl in "$SYS/data/media/0/KindleLibrary" "$SYS/data/media/0/KindleFonts" "$SYS/data/media/0/Fonts"; do
+        for _kl in "$SYS/data/media/0/KindleLibrary" "$SYS/data/media/0/KindleBooks" "$SYS/data/media/0/KindleFonts" "$SYS/data/media/0/Fonts"; do
             [ -L "$_kl" ] && rm -f "$_kl" 2>/dev/null
         done
         # 系统盘里的 data/media 和 /mnt/base-us 不是同一个文件系统：先完整拷出来，核对，再删镜像

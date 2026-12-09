@@ -432,6 +432,12 @@ final class Transfer {
         // 浏览器就会让那个网站的脚本来访问这里（比如慢慢试 PIN）。Kindle 屏幕上给的地址本来就是 IP。
         if (!hostOk(r.h.get("host"))) { send(out, 403, "text/plain; charset=utf-8", "请用 Kindle 屏幕上显示的 IP 地址打开".getBytes("UTF-8"), null); return; }
         if (r.method.equals("GET") && (r.path.equals("/") || r.path.equals("/index.html"))) {
+            String qpin = r.q.get("pin");
+            if (qpin != null && qpin.length() > 0 && checkPin(qpin.trim()) == 0) {
+                send(out, 302, "text/plain", new byte[0],
+                    "Location: /\r\nSet-Cookie: vdt=" + session + "; Path=/; HttpOnly; SameSite=Strict\r\n");
+                return;
+            }
             send(out, 200, "text/html; charset=utf-8", page(), null);
             return;
         }
@@ -560,13 +566,64 @@ final class Transfer {
         return n.endsWith(".sh") || n.startsWith(".") || name.trim().startsWith(".");
     }
 
+    private static boolean isExpectedRoot(String which, File canonDir) {
+        if (canonDir == null) return false;
+        String p = canonDir.getPath();
+        if ("kindle".equals(which)) {
+            return p.equals(KINDLE) || p.equals("/kindle_library") || p.equals("/mnt/kindle-docs")
+                || p.equals("/mnt/base-us/documents") || p.equals("/mnt/us/documents")
+                || p.equals("/storage/emulated/0/KindleLibrary");
+        }
+        return p.equals(BOOKS) || p.equals("/vdmedia/Books")
+            || p.equals("/storage/emulated/0/Books");
+    }
+
+    private static boolean isRegularNoFollow(File f) {
+        try {
+            android.system.StructStat st = android.system.Os.lstat(f.getPath());
+            return android.system.OsConstants.S_ISREG(st.st_mode);
+        } catch (LinkageError e) {
+            return !WebAdmin.isLink(f) && f.isFile();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private JSONObject delete(String which, String name) {
-        if (name.contains("/") || name.contains("..") || name.isEmpty()) return obj("ok", false, "msg", "文件名不对");
-        if (isScript(name)) return obj("ok", false, "msg", "这个文件不能在这里删除");
-        File f = new File(dirFor(which), name);
-        if (!f.isFile()) return obj("ok", false, "msg", "文件不存在");
+        if (!"kindle".equals(which) && !"books".equals(which))
+            return obj("ok", false, "msg", "目录参数不对");
+        if (name == null || name.isEmpty() || ".".equals(name) || "..".equals(name)
+                || name.contains("/") || name.contains("\\") || name.contains(".."))
+            return obj("ok", false, "msg", "文件名不对");
+        if (WebAdmin.isProtected(name)) return obj("ok", false, "msg", "这个文件不能在这里删除");
+        File dir = dirFor(which);
+        File canonDir;
+        try {
+            canonDir = dir.getCanonicalFile();
+        } catch (IOException e) {
+            return obj("ok", false, "msg", "目录不可访问");
+        }
+        if (!isExpectedRoot(which, canonDir))
+            return obj("ok", false, "msg", "目录路径异常，拒绝删除");
+        String effectiveWhich = isKindleRoot(canonDir) ? "kindle" : ("kindle".equals(which) ? "kindle" : "sd");
+        String ro = WebAdmin.readOnlyWhy(effectiveWhich, canonDir);
+        if (ro != null) return obj("ok", false, "msg", ro);
+        File f = new File(canonDir, name);
+        if (WebAdmin.isLink(f) || !isRegularNoFollow(f)) return obj("ok", false, "msg", "文件不存在或为符号链接");
+        try {
+            if (!canonDir.equals(f.getCanonicalFile().getParentFile()))
+                return obj("ok", false, "msg", "文件路径异常，拒绝删除");
+        } catch (IOException e) {
+            return obj("ok", false, "msg", "文件路径校验失败");
+        }
         if (!f.delete()) return obj("ok", false, "msg", "删除失败（文件受保护或书库为只读挂载）");
-        if (Lib.isBook(name)) { Lib.purgeReaderState(ctx, f.getAbsolutePath()); Lib.scan(ctx, 0); }
+        if (Lib.isBook(name)) {
+            String origPath = new File(dir, name).getAbsolutePath();
+            String canonPath = f.getAbsolutePath();
+            Lib.purgeReaderState(ctx, origPath);
+            if (!canonPath.equals(origPath)) Lib.purgeReaderState(ctx, canonPath);
+            Lib.scan(ctx, 0);
+        }
         return obj("ok", true);
     }
 

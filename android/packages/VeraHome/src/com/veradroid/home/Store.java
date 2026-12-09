@@ -29,6 +29,11 @@ final class Store {
 
     private static volatile boolean ready;
 
+    /** True once /data/media/0/.vdhome/state is writable (afterboot chown completed after upgrade). */
+    static boolean isPersistent() {
+        return ready || dir(null).canWrite();
+    }
+
     /** Google Drive was removed by user request; erase any refresh/access token left by an older build. */
     static void purgeLegacyCloud() {
         try { new File(DIR, "cloud.json").delete(); } catch (Throwable ignored) { }
@@ -64,11 +69,13 @@ final class Store {
         File d = dir(null);
         if (!d.canWrite()) return app.getSharedPreferences(name, Context.MODE_PRIVATE);   // fallback: never crash
         SharedPreferences sp = app.getSharedPreferences(new File(d, name + ".xml"), Context.MODE_PRIVATE);
-        if (!sp.getBoolean("__migrated", false)) {
-            SharedPreferences old = app.getSharedPreferences(name, Context.MODE_PRIVATE);
+        SharedPreferences old = app.getSharedPreferences(name, Context.MODE_PRIVATE);
+        Map<String, ?> oldAll = old.getAll();
+        if (!sp.getBoolean("__migrated", false) || (oldAll != null && !oldAll.isEmpty() && !old.getBoolean("__drained", false))) {
             SharedPreferences.Editor e = sp.edit();
-            for (Map.Entry<String, ?> en : old.getAll().entrySet()) {
-                if (sp.contains(en.getKey())) continue;
+            for (Map.Entry<String, ?> en : oldAll.entrySet()) {
+                if ("__drained".equals(en.getKey())) continue;
+                if (sp.getBoolean("__migrated", false) && sp.contains(en.getKey()) && old.getBoolean("__drained", false)) continue;
                 Object v = en.getValue();
                 if (v instanceof Boolean) e.putBoolean(en.getKey(), (Boolean) v);
                 else if (v instanceof Integer) e.putInt(en.getKey(), (Integer) v);
@@ -78,6 +85,7 @@ final class Store {
                 else if (v instanceof java.util.Set) e.putStringSet(en.getKey(), (java.util.Set<String>) v);
             }
             e.putBoolean("__migrated", true).commit();
+            old.edit().clear().putBoolean("__drained", true).commit();
         }
         PREFS.put(name, sp);
         return sp;

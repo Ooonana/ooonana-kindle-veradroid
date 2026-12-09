@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+	<information>
+		<name>VeraDroid 完整版管理</name>
+		<version>1.0</version>
+		<author>VeraDroid</author>
+		<id>VeraDroidManager</id>
+	</information>
+	<menus>
+		<menu type="json" dynamic="true">menu.json</menu>
+	</menus>
+</extension>

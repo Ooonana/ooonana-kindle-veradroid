@@ -11,7 +11,7 @@ bat_level() {
             [ "$(cat "$_ps/type" 2>/dev/null)" = Battery ] && b=$(cat "$_ps/capacity" 2>/dev/null) && [ -n "$b" ] && break
         done
     else
-        b=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+        b=$(vd_timeout 5 lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
     fi
     case "$b" in ''|*[!0-9]*)
         b=
@@ -37,7 +37,7 @@ bat_charging() {
         done
         return 1
     fi
-    [ "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ]
+    [ "$(vd_timeout 5 lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)" = 1 ]
 }
 bat_baseline() { # 起算点：uptime 秒 电量
     b=$(bat_level); case "$b" in ''|*[!0-9]*) return 0 ;; esac

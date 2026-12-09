@@ -174,6 +174,37 @@ final class Lib {
         changed(true);
     }
 
+    /** 仅移除阅读记录（清除进度/书签/最近记录，保留磁盘文件）。 */
+    static void clearHistory(Context c, String path) {
+        if (c == null || path == null || path.length() == 0) return;
+        purgeReaderState(c, path);
+        Store.prefs(c, "reader").edit().putBoolean("hr:" + path, true).apply();
+        Book b = known.get(path);
+        if (b != null) {
+            b.percent = 0;
+            b.done = false;
+            b.lastRead = 0;
+            b.hideRecent = true;
+            if (!inLibraryDirs(b.file)) {
+                books.remove(b);
+                known.remove(path);
+                covers.remove(path);
+                saveIndex(c);
+            }
+        }
+        changed(true);
+    }
+
+    private static boolean inLibraryDirs(File f) {
+        if (f == null) return false;
+        File parent = f.getParentFile();
+        if (parent == null) return false;
+        String p = parent.getAbsolutePath();
+        return p.equals(Transfer.BOOKS) || p.equals("/data/media/0/Download")
+            || p.equals("/data/media/0/KindleBooks")
+            || p.equals(Transfer.KINDLE) || p.equals(Transfer.KINDLE + "/Downloads");
+    }
+
     // ------------------------------------------------------------------ scan (background)
 
     /** 后台重新扫一遍书的目录；和手里的一样就不通知任何人。minAgeMs：离上次扫描不到这么久就不扫。任意线程可调。 */
@@ -208,6 +239,7 @@ final class Lib {
                     try {
                         final java.util.HashSet<String> seen = new java.util.HashSet<String>();
                         File[] dirs = { new File(Transfer.BOOKS), new File("/data/media/0/Download"),
+                                        new File("/data/media/0/KindleBooks"),
                                         new File(Transfer.KINDLE), new File(Transfer.KINDLE + "/Downloads") };
                         List<File[]> lists = new ArrayList<File[]>();
                         for (File dir : dirs) lists.add(dir.listFiles());

@@ -25,8 +25,8 @@ final class BlocksSettings {
     private final SharedPreferences prefs;
 
     static final String[] SMOOTH_L = { "自定义", "快速", "均衡", "高清", "极速" };
-    static final String[] FLASH_L = { "关闭（不自动全刷）", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" };
-    static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };
+    static final String[] FLASH_L = { "关闭（不自动全刷）", "每页", "3 页", "6 页", "8 页", "10 页", "20 页", "50 页", "100 页" };
+    static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20", "50", "100" };
     static final String[] CONTRAST_L = { "1.0 柔和", "1.3 标准", "1.6 较黑", "1.9 很黑", "2.2 最黑" };
     static final String[] CONTRAST_V = { "1.0", "1.3", "1.6", "1.9", "2.2" };
     static final String[] SLEEP_L = { "5 分钟", "10 分钟", "30 分钟", "1 小时" };
@@ -35,16 +35,12 @@ final class BlocksSettings {
     static final String[] RETURN_V = { "freeze", "off" };
     static final String[] TIME_L = { "跟随 Kindle", "24 小时", "12 小时" };
     static final String[] TIME_V = { "auto", "24", "12" };
-    static final String[] MODE_L = { "均衡", "灰度最准", "最快", "自动" };
-    static final String[] MODE_V = { "0", "1", "2", "3" };
-    static final String[] ANIM_L = { "关", "自动前后页", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
-    static final String[] ANIM_V = { "0", "6", "1", "2", "3", "4", "5" };
+    static final String[] ANIM_L = { "关", "自动前后页", "单手模式", "跟随手势", "右→左", "左→右", "下→上", "上→下" };
+    static final String[] ANIM_V = { "0", "6", "7", "1", "2", "3", "4", "5" };
     static final String[] ROTATE_L = { "竖屏 0°", "横屏 90°（充电口在右）", "倒竖 180°", "横屏 270°（充电口在左）" };
     static final String[] ROTATE_V = { "0", "90", "180", "270" };
     static final String[] HZ_L = { "30 Hz 省电", "60 Hz 跟手" };
     static final String[] HZ_V = { "30", "60" };
-    static final String[] REAGL_L = { "三成", "翻页默认", "一半", "七成", "近整屏" };
-    static final String[] REAGL_V = { "30", "35", "50", "70", "85" };
     static final String[] DNS_L = { "自动（路由器）", "阿里 223", "腾讯 119", "Google 8.8" };
     static final String[] DNS_V = { "auto", "aliyun", "tencent", "google" };
     static final String[] FONT_L = { "小", "标准", "大", "特大" };
@@ -171,18 +167,19 @@ final class BlocksSettings {
 
     private View toggle(boolean on, Icons.Toggle.Listener l) { return new Blocks.Switch(a, on, l); }
 
-    /** 简洁模式下将次要/工程项收纳进可展开的「进阶设置 ▸」容器，保持主设置页清爽。 */
+    /** 简洁模式下将次要/工程项收纳进可展开的「进阶设置」容器，保持主设置页清爽。 */
     private void addCollapsibleAdvanced(LinearLayout parent, final String title, final LinearLayout advBody) {
         final boolean[] open = { false };
         advBody.setVisibility(View.GONE);
-        final TextView hdr = Ui.text(a, title + " ▸", 15, true);
+        // ▸ ▾ 方块风格的粗体字里没有，会显示成方框：用文字
+        final TextView hdr = Ui.text(a, title + "  展开 ›", 15, true);
         hdr.setPadding(dp(12), dp(12), dp(12), dp(12));
         hdr.setBackground(Blocks.frame(a));
         hdr.setClickable(true);
         hdr.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 open[0] = !open[0];
-                hdr.setText(title + (open[0] ? " ▾" : " ▸"));
+                hdr.setText(title + (open[0] ? "  收起" : "  展开 ›"));
                 advBody.setVisibility(open[0] ? View.VISIBLE : View.GONE);
                 a.changed();
             }
@@ -239,17 +236,17 @@ final class BlocksSettings {
         smRow.setOrientation(LinearLayout.VERTICAL);
         smRow.setPadding(dp(12), dp(8), dp(10), dp(10));
         smRow.addView(Ui.text(a, "一键刷新模式（全局立即生效）", 17, true));
-        final String[] booxNames = { "高清阅读", "日常均衡", "极速滑屏", "超级极速" };
+        final String[] booxNames = { "高清阅读", "日常均衡", "快速滑屏", "极速 A2" };   // 和设置页同名：3 高清 / 2 均衡 / 1 快速 / 4 极速（A2）
         final int[] booxMap = { 3, 2, 1, 4 };
         final String[] booxDesc = {
             "【高清阅读 · 类似文石普通模式】16 级灰度最锐利，字迹如纸、几乎无残影；适合纯文字书、PDF 与论文。",
-            "【日常均衡 · 类似文石快速模式】清晰与流畅兼顾、翻页快且自动清残影；微信读书与漫画首选（推荐）。",
-            "【极速滑屏 · 类似文石极速模式】列表拖动和刷网页丝滑跟手，停手后自动补刷清晰文字。",
-            "【超级极速 · 类似文石 X 模式】A2 最高帧率刷新，适合高频滑动与动态页面，停手自动清残影。"
+            "【漫画 / 图文均衡 · 类似文石快速模式】清晰与流畅兼顾、翻页快且自动清残影；漫画、图文与微信读书首选（推荐）。",
+            "【快速滑屏 · 类似文石极速模式】DU 快刷，列表拖动和刷网页跟手，停手后自动补刷清晰文字。",
+            "【极速 A2 · 类似文石 X 模式】A2 最高帧率刷新，适合高频滑动与动态页面，停手自动清残影。"
         };
-        int booxSel = 1;
+        int booxSel = -1;
         for (int bi = 0; bi < booxMap.length; bi++) if (booxMap[bi] == sm) { booxSel = bi; break; }
-        final TextView descView = Ui.text(a, booxDesc[booxSel], 13, false);
+        final TextView descView = Ui.text(a, booxSel >= 0 ? booxDesc[booxSel] : "【自定义刷新】当前为专家自定义底层参数，点下方任一档位可切换为开箱即用预设。", 13, false);
         descView.setPadding(0, dp(4), 0, dp(8));
         smRow.addView(descView);
         smRow.addView(new Blocks.SegBar(a, booxNames, booxSel, new Blocks.SegBar.Listener() {
@@ -274,16 +271,38 @@ final class BlocksSettings {
             idx(Panel.LIGHTF_V, cfg.get("KFB_LIGHTF"), 0), new Blocks.SegBar.Listener() {
                 @Override public void onPick(int i) { host("KFB_LIGHTF=" + Panel.LIGHTF_V[i]); VeraToast.show(a, "已生效：去灰底 → " + Panel.LIGHTF_L[i]); }
             }));
-        final String[] qFlashL = { "关", "3 页", "6 页", "10 页", "20 页" };
-        final String[] qFlashV = { "0", "3", "6", "10", "20" };
+        final String[] qFlashL = { "关", "3 页", "6 页", "8 页", "10 页", "20 页" };
+        final String[] qFlashV = { "0", "3", "6", "8", "10", "20" };
         add(g, segRow("自动全刷防残影", "每翻几页自动全屏闪刷彻底清残影",
-            qFlashL, idx(qFlashV, cfg.get("KFB_FLASH"), 2), new Blocks.SegBar.Listener() {
+            qFlashL, idx(qFlashV, cfg.get("KFB_FLASH"), 3), new Blocks.SegBar.Listener() {
                 @Override public void onPick(int i) { host("KFB_FLASH=" + qFlashV[i]); VeraToast.show(a, "已生效：自动全刷 → " + qFlashL[i]); }
             }));
+        if (!"0".equals(HostLink.status(a).get("hasanim"))) {
+            boolean animExp = HostLink.animExperimental(a);
+            add(g, Blocks.row(a, animExp ? "阅读翻页动画（实验）" : "阅读翻页动画", "仅看书时生效，设置页绝不触发（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
+                @Override public void onStep(int i) {
+                    String kv = "KFB_ANIM_MODE=" + ANIM_V[i];
+                    if (!"0".equals(ANIM_V[i]) && "0".equals(cfg.get("KFB_SWIPE"))) kv += "\nKFB_SWIPE=2";
+                    host(kv);
+                    VeraToast.show(a, "已生效：阅读翻页动画 → " + ANIM_L[i]);
+                } })));
+        }
+        if (cfg.containsKey("KFB_IMG")) {
+            add(g, Blocks.row(a, "漫画 / 图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
+                @Override public void onToggle(boolean on) { host("KFB_SMOOTH=0\nKFB_IMG=" + (on ? 25 : 0)); VeraToast.show(a, on ? "已开启漫画/图片二次清晰刷新" : "已关闭漫画/图片二次清晰刷新"); } })));
+        }
+        if (cfg.containsKey("KFB_DITHER")) {
+            final String[] dithL = { "关", "开" };   // 显示桥只有开关：以前三个算法名都是同一种效果，名字还和设置页对调
+            final String[] dithV = { "0", "3" };
+            add(g, segRow("漫画网点抖动", "漫画 / 插图用细密网点模拟更多灰阶（推荐开）",
+                dithL, "0".equals(cfg.get("KFB_DITHER")) ? 0 : 1, new Blocks.SegBar.Listener() {
+                    @Override public void onPick(int i) { host("KFB_DITHER=" + dithV[i]); VeraToast.show(a, "已生效：漫画网点抖动 → " + dithL[i]); }
+                }));
+        }
         if (HostLink.num(st, "hascolor", 0) == 1) {
             final String[] colorL = { "黑白", "标准彩色", "鲜艳彩色" };
             final String[] colorV = { "0", "1", "2" };
-            add(g, Blocks.row(a, "彩色显示", "Kaleido 3 彩色显示（纯看文字可切黑白提速）", new Blocks.Stepper(a, colorL, idx(colorV, cfg.get("KFB_COLOR"), 1), new Blocks.Stepper.Listener() {
+            add(g, Blocks.row(a, "彩色显示", "Colorsoft 彩色屏显示（纯看文字可切黑白提速）", new Blocks.Stepper(a, colorL, idx(colorV, cfg.get("KFB_COLOR"), 1), new Blocks.Stepper.Listener() {
                 @Override public void onStep(int i) { host("KFB_COLOR=" + colorV[i]); VeraToast.show(a, "已生效：彩色显示 → " + colorL[i]); } })));
         }
         add(g, Blocks.row(a, "反色（夜间模式）", "黑底白字显示，夜晚关灯阅读更护眼", toggle("1".equals(cfg.get("KFB_INVERT")), new Icons.Toggle.Listener() {
@@ -298,7 +317,12 @@ final class BlocksSettings {
                 } })));
         }
 
-        LinearLayout fg = group(c, Icons.Kind.FONT, "阅读字号与单应用优化");
+        LinearLayout fg = group(c, Icons.Kind.FONT, "字体、字号与单应用优化");
+        // 系统字体 / 字体商店：经典风格的“显示与刷新”里一直有，方块风格 1.07 起这页没有入口（12-09 两台 0.9.76 机内反馈：“方块风格里显示选项没有字体调节”）
+        add(fg, Blocks.navRow(a, "系统字体", "当前：" + Store.prefs(a, "home").getString("system_font_name", "系统默认") + " · 桌面、设置、阅读器一起换", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.fontDialog(); } }));
+        add(fg, Blocks.navRow(a, "字体商店", "下载大家分享的字体，或用 Kindle fonts 文件夹里的字体", new View.OnClickListener() {
+            @Override public void onClick(View v) { FontStoreActivity.open(a); } }));
         float fs = AppFont.user(a);
         int fi = 0;
         for (int i = 0; i < FONT_S.length; i++) if (Math.abs(FONT_S[i] - fs) < Math.abs(FONT_S[fi] - fs)) fi = i;
@@ -375,22 +399,8 @@ final class BlocksSettings {
         LinearLayout advDisp = new LinearLayout(a);
         advDisp.setOrientation(LinearLayout.VERTICAL);
         LinearLayout gAdv = group(advDisp, Icons.Kind.SLIDERS, "专业进阶调节");
-        if (!"0".equals(HostLink.status(a).get("hasanim"))) {
-            boolean animExp = HostLink.animExperimental(a);
-            add(gAdv, Blocks.row(a, animExp ? "阅读翻页动画（实验）" : "阅读翻页动画", "仅看书时生效，设置页绝不触发（点中间可直选）", new Blocks.Stepper(a, ANIM_L, idx(ANIM_V, cfg.get("KFB_ANIM_MODE"), 0), new Blocks.Stepper.Listener() {
-                @Override public void onStep(int i) {
-                    String kv = "KFB_ANIM_MODE=" + ANIM_V[i];
-                    if (!"0".equals(ANIM_V[i]) && "0".equals(cfg.get("KFB_SWIPE"))) kv += "\nKFB_SWIPE=2";
-                    host(kv);
-                    VeraToast.show(a, "已生效：阅读翻页动画 → " + ANIM_L[i]);
-                } })));
-        }
         add(gAdv, Blocks.row(a, "细字加深", "把很淡的细笔画额外加黑（可能略增锯齿）", toggle("1".equals(cfg.get("KFB_DARKEN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_DARKEN=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启细字加深" : "已关闭细字加深"); } })));
-        if (cfg.containsKey("KFB_IMG")) {
-            add(gAdv, Blocks.row(a, "图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度，关闭可减少二次闪烁", toggle(HostLink.num(cfg, "KFB_IMG", 0) > 0, new Icons.Toggle.Listener() {
-                @Override public void onToggle(boolean on) { host("KFB_IMG=" + (on ? 25 : 0)); VeraToast.show(a, on ? "已开启图片二次清晰刷新" : "已关闭图片二次清晰刷新"); } })));
-        }
         add(gAdv, Blocks.row(a, "切软件时整屏清残影", "切换前台软件时首屏整屏闪刷一次", toggle("1".equals(cfg.get("KFB_NEWWIN")), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { host("KFB_NEWWIN=" + (on ? 1 : 0)); VeraToast.show(a, on ? "已开启切软件整屏清残影" : "已关闭切软件整屏清残影"); } })));
         if (expert) {
@@ -401,7 +411,7 @@ final class BlocksSettings {
                     @Override public void onClick(View v) { HostSettingsActivity.open(a, "webview"); } }));
             }
         }
-        addCollapsibleAdvanced(c, "专业进阶调节（翻页动画 / 60Hz / 波形）", advDisp);
+        addCollapsibleAdvanced(c, expert ? "专业进阶调节（细字加深 / 60Hz / 网页内核）" : "专业进阶调节（细字加深 / 切软件清残影）", advDisp);
         return shell("E-Ink Center", "显示与刷新", c);
     }
 
@@ -467,6 +477,9 @@ final class BlocksSettings {
                     }
                 })));
             }
+        } else {
+            // 不支持时也显示这一行并说明原因：以前直接不显示，用户以为找错了菜单（#105，PW5 2.10.68）
+            add(g, Blocks.row(a, "开机直启 VeraDroid", "暂不可用：" + ("noframework".equals(st.get("directbootwhy")) ? "这台 Kindle 缺原生界面的启动配置" : "noscript".equals(st.get("directbootwhy")) ? "缺开机直启脚本，先“检查更新”更新一次" : "所需工具没有执行权限，先更新一次系统"), null));
         }
         LinearLayout btns = new LinearLayout(a);
         btns.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -474,7 +487,8 @@ final class BlocksSettings {
         View s1 = new View(a); btns.addView(s1, Blocks.lp(dp(8), 1));
         btns.addView(Blocks.button(a, "重启系统", false, new View.OnClickListener() { @Override public void onClick(View v) { a.confirmRestart(); } }), Blocks.weight(1));
         View s2 = new View(a); btns.addView(s2, Blocks.lp(dp(8), 1));
-        btns.addView(Blocks.button(a, "关机…", true, new View.OnClickListener() { @Override public void onClick(View v) { a.powerMenu(); } }), Blocks.weight(1));
+        // 和“回 Kindle”“重启系统”一样描边：实心黑底在这套界面里表示“当前选中”，关机这种操作不该像是已经选上了
+        btns.addView(Blocks.button(a, "关机…", false, new View.OnClickListener() { @Override public void onClick(View v) { a.powerMenu(); } }), Blocks.weight(1));
         add(g, btns);
         LinearLayout tools = new LinearLayout(a);
         tools.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -512,10 +526,10 @@ final class BlocksSettings {
                     } }), Blocks.match());
             add(gAdv, bk);
         }
+        add(g, Blocks.navRow(a, "锁屏壁纸 / 屏保", "自定义休眠锁屏壁纸与屏保图片", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
         add(gAdv, Blocks.navRow(a, "锁屏密码", "开机 / 唤醒时输入 PIN", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, LockSettingsActivity.class)); } }));
-        add(gAdv, Blocks.navRow(a, "屏保", "休眠时显示的图片", new View.OnClickListener() {
-            @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
 
         LinearLayout op = group(c, Icons.Kind.SLIDERS, expert ? "输入与手势" : "输入法与系统更新");
         add(op, Blocks.navRow(a, "输入法切换", "启用或切换已安装的第三方输入法", new View.OnClickListener() {
@@ -535,9 +549,11 @@ final class BlocksSettings {
                     });
                 } }));
             backupRows(opAdv, BlocksHome.S_POWER);
-            add(opAdv, Blocks.navRow(a, "阅读统计", "查看电量、阅读时长与多设备同步", new View.OnClickListener() {
+            // 阅读统计、问题反馈不是“输入法与系统更新”：单独一组（简洁模式下照旧收在进阶设置里）
+            LinearLayout misc = simple ? gAdv : group(c, Icons.Kind.CHART, "统计与反馈");
+            add(misc, Blocks.navRow(a, "阅读统计", "查看电量、阅读时长与多设备同步", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.startActivity(new Intent(a, StatsActivity.class)); a.overridePendingTransition(0, 0); } }));
-            add(opAdv, Blocks.navRow(a, "问题反馈", "遇到卡顿或报错可一键附日志反馈", new View.OnClickListener() {
+            add(misc, Blocks.navRow(a, "问题反馈", "遇到卡顿或报错可一键附日志反馈", new View.OnClickListener() {
                 @Override public void onClick(View v) { a.feedbackDialog(); } }));
         }
 
@@ -567,7 +583,8 @@ final class BlocksSettings {
             add(t, note);
         }
         if (advPow != null) addCollapsibleAdvanced(c, "进阶设置", advPow);
-        return shell(expert ? "Power / interaction" : "System / update", expert ? "电源与交互" : "系统与更新", c);
+        // 页标题和设置首页上的入口同名（入口叫“电源与系统”，点进来以前标题是“系统与更新”）
+        return shell(expert ? "Power / interaction" : "Power / system", expert ? "电源与交互" : "电源与系统", c);
     }
 
     // ------------------------------------------------------------------ 网络与传书
@@ -604,17 +621,17 @@ final class BlocksSettings {
                 } }));
         }
 
-        LinearLayout w = group(c, Icons.Kind.UPLOAD, "手机网页传书");
+        LinearLayout w = group(c, Icons.Kind.UPLOAD, "手机管理");
         final Transfer t = Transfer.get(a);
-        add(w, Blocks.row(a, "网页传书", "同一 Wi-Fi 下用手机/电脑传电子书和 APK", toggle(t.running(), new Icons.Toggle.Listener() {
+        add(w, Blocks.row(a, "手机管理网页", "同一 Wi-Fi 下用手机/电脑浏览器传书、装应用、管文件和设置", toggle(t.running(), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 if (on) {
                     t.setIdleMinutes(prefs.getInt("xfer_idle", 30));
                     if (!t.start()) VeraToast.show(a, "打不开传输服务：" + t.lastError());
-                    else UiMode.guide(a, "已开启网页传书：用手机或电脑浏览器打开下方地址即可传书");
+                    else UiMode.guide(a, "已开启手机管理：用手机或电脑浏览器打开下方地址");
                 } else {
                     t.stop();
-                    UiMode.guide(a, "已关闭网页传书服务");
+                    UiMode.guide(a, "已关闭手机管理网页");
                 }
                 HostLink.cmd("status");
                 a.handler().postDelayed(new Runnable() { @Override public void run() { if (h.current() == BlocksHome.S_STORAGE) { h.show(BlocksHome.S_STORAGE); a.changed(); } } }, 900);
@@ -625,7 +642,7 @@ final class BlocksSettings {
             : "打开后，手机和 Kindle 连同一个 Wi-Fi，在浏览器里输入这里显示的地址和 PIN。", t.running() ? 20 : 13, t.running());
         addr.setPadding(dp(12), dp(8), dp(12), dp(10));
         add(w, addr);
-        add(w, Blocks.navRow(a, "大字传书页面", "全屏大字显示传书网址与 PIN 码", new View.OnClickListener() {
+        add(w, Blocks.navRow(a, "从手机管理 VeraDroid", "全屏大字显示网址、PIN 和二维码，手机扫一扫就连上", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)); a.overridePendingTransition(0, 0); } }));
         if (expert) {
             // 无线调试（adb）：仅资深模式显示
@@ -659,7 +676,7 @@ final class BlocksSettings {
         add(g, use);
         add(g, Blocks.navRow(a, "扩容与空间管理", "调大调小 Android 可用空间、快满自动扩容", new View.OnClickListener() {
             @Override public void onClick(View v) { a.startActivity(new Intent(a, StorageActivity.class)); } }));
-        return shell("Network / transfer", "网络与传书", c);
+        return shell("Network / phone", "网络与手机管理", c);
     }
 
     /**
@@ -719,9 +736,9 @@ final class BlocksSettings {
         new VeraDialog.Builder(a).title("优化哪个应用").items(names, new VeraDialog.OnPick() {
             @Override public void onPick(int w) {
                 if (off > 0 && w == 0) {
-                    new VeraDialog.Builder(a).title("全部恢复默认").message("单独设置过的应用都回到内置推荐 / 全局设置（字号的单独设置不变）。")
+                    new VeraDialog.Builder(a).title("全部恢复默认").message("单独设置过的应用显示优化都回到内置推荐 / 全局设置（保活、精简、字号等不受影响）。")
                         .negative("取消", null).positive("恢复", new Runnable() { @Override public void run() {
-                            AppProf.save("*", ""); VeraToast.show(a, "已恢复默认"); } }).show();
+                            AppProf.resetDisplayAll(); VeraToast.show(a, "已恢复默认"); } }).show();
                     return;
                 }
                 ResolveInfo ri = apps.get(w - off);
@@ -882,6 +899,8 @@ final class BlocksSettings {
             } }));
         add(ui, Blocks.row(a, "英文装饰小字", "标题上方的英文辅助标签", toggle(Blocks.caps(a), new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) { prefs.edit().putBoolean(Blocks.CAPS_KEY, on).commit(); h.show(BlocksHome.S_CARDS); a.changed(); } })));
+        add(ui, Blocks.navRow(a, "锁屏壁纸 / 屏保", "设置休眠锁屏时显示的壁纸图片", new View.OnClickListener() {
+            @Override public void onClick(View v) { a.startActivity(new Intent(a, ScreensaverActivity.class)); } }));
         add(ui, Blocks.navRow(a, "壁纸、图标与状态栏", "自定义壁纸 · 图标包 · 顶部状态栏开关", new View.OnClickListener() {
             @Override public void onClick(View v) { h.openCat(3); } }));
         return shell("Home / appearance", "桌面与外观", c);

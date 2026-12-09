@@ -34,6 +34,8 @@ import java.util.List;
  */
 public class FontStoreActivity extends Activity {
     static final String DIR = "/data/media/0/Fonts";
+    /** Kindle 自己的 fonts 文件夹（USB 里的 fonts/）：系统字体、阅读字体里一直能选，这里以前不列（QQ 群 #86）。只列、不删。 */
+    static final String KINDLE_DIR = "/data/media/0/KindleUserFonts";
     private static final String SAMPLE = "阅读是一座随身携带的避难所。\n天地玄黄 宇宙洪荒 日月盈昃\nThe quick brown fox 0123456789";
 
     static final class Item {
@@ -164,6 +166,13 @@ public class FontStoreActivity extends Activity {
         File[] fs = new File(DIR).listFiles();
         if (fs != null) for (File f : fs) if (f.isFile() && isFont(f.getName()) && f.length() >= 1024) out.add(f);
         java.util.Collections.sort(out);
+        File[] kf = new File(KINDLE_DIR).listFiles();
+        if (kf != null) {
+            List<File> k = new ArrayList<File>();
+            for (File f : kf) if (f.isFile() && !f.getName().startsWith(".") && isFont(f.getName()) && f.length() >= 1024) k.add(f);
+            java.util.Collections.sort(k);
+            out.addAll(k);
+        }
         return out;
     }
 
@@ -425,7 +434,8 @@ public class FontStoreActivity extends Activity {
         if (it.local == null) {
             d.positive("下载", new Runnable() { @Override public void run() { download(it); } });
         } else {
-            d.items(new String[] { "设为系统字体", "设为阅读字体", "删除这个字体" }, new VeraDialog.OnPick() {
+            final boolean kindleFont = KINDLE_DIR.equals(it.local.getParent());   // Kindle 的 fonts 文件夹里的：在这里不给删
+            d.items(kindleFont ? new String[] { "设为系统字体", "设为阅读字体" } : new String[] { "设为系统字体", "设为阅读字体", "删除这个字体" }, new VeraDialog.OnPick() {
                 @Override public void onPick(int which) {
                     if (which == 0) useSystem(it);
                     else if (which == 1) useReader(it);

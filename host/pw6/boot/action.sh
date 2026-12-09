@@ -49,15 +49,28 @@ escape_text() {
 }
 # 交给桌面（VeraHome 的 HostService）处理的手势：它收到就写 $X/home/act.ack 并把文件删掉。3 秒后文件还在且无 ack = Android 没接，换成“没有响应”，留 3 秒
 watch_ctl() {   # watch_ctl <ctl 里的文件名>
-    [ "${GESTURE_HINT:-all}" = off ] && return 0
-    ( sleep 3
+    ( sleep 2
       [ -e "$X/ctl/$1" ] || exit 0
       if [ -f "$X/home/act.ack" ] && [ ! -L "$X/home/act.ack" ] && [ ! "$X/ctl/$1" -nt "$X/home/act.ack" ]; then
           _ack=$(head -n 1 "$X/home/act.ack" 2>/dev/null)
           [ "$_ack" = "$1" ] && exit 0
       fi
+      # 休眠/LMK 杀掉 VeraHome HostService 时自动拉起并重投递一次，避免锁屏醒来后下拉面板无响应
+      case "$1" in
+          act.panel|act.home|act.switch|act.appopt|act.back)
+              if [ ! -f "$W/saver_frozen" ] && [ ! -f "$W/frozen" ]; then
+                  echo "[$(date +%T)] watch_ctl: $1 unacked after 2s, kicking HostService" >> $AL
+                  send "hostsvc_kick $1"
+                  sleep 2
+                  [ -e "$X/ctl/$1" ] || exit 0
+                  if [ -f "$X/home/act.ack" ] && [ ! -L "$X/home/act.ack" ] && [ ! "$X/ctl/$1" -nt "$X/home/act.ack" ]; then
+                      _ack=$(head -n 1 "$X/home/act.ack" 2>/dev/null)
+                      [ "$_ack" = "$1" ] && exit 0
+                  fi
+              fi ;;
+      esac
       echo "[$(date +%T)] no response: $1" >> $AL
-      badge 3000 "$POS" stuck "NO RESPONSE|没有响应|$(escape_text)" ) </dev/null >/dev/null 2>&1 &
+      [ "${GESTURE_HINT:-all}" = off ] || badge 3000 "$POS" stuck "NO RESPONSE|没有响应|$(escape_text)" ) </dev/null >/dev/null 2>&1 &
 }
 # 回到 Kindle 必须总能做到。命令监听一次只做一条：Android 换页卡死时它可能还卡在上一条命令里，exit 排在后面一直轮不到
 # （2026-11-21 用户：番茄卡住后“回到 Kindle”没反应，只能强制重启；同一天 PW5 512 MB 的诊断里番茄编译把交换区占满）。
@@ -110,8 +123,24 @@ run_action() {
             case "$pkg" in ''|*[!A-Za-z0-9._]*) ;; *) hint app "OPEN APP|打开应用"; echo "$pkg" > $X/ctl/app.tmp && mv -f $X/ctl/app.tmp $X/ctl/app; watch_ctl app ;; esac ;;
     esac
 }
+# KS3 / KSC：powerd 的 fl* LIPC 会让 powerd SIGSEGV、Upstart 重启后亮度循环（cmd.sh / status.sh 早就改走 fp9967 sysfs）。
+# 手势调光以前还直接 lipc-set-prop flIntensity / currentAmberLevel（2026-12-07 审计）：这两款改成读 ctl/status 里的逻辑值，
+# 交给 cmd.sh 的 light / warmth（light_set / warmth_set，四通道 sysfs）。
+fp_model() { case "$(cat $SYS/model 2>/dev/null)" in ks3|ksc) return 0 ;; esac; return 1; }
+fp_get() { sed -n "s/^$1=//p" $X/ctl/status 2>/dev/null | head -1; }
 # 前光：frontlight = 开关（关之前记下亮度，开时恢复；记不到就开到一半），lighton / lightoff
 frontlight() {
+    if fp_model; then
+        cur=$(fp_get light); case "$cur" in ''|*[!0-9]*) return 0 ;; esac
+        case "$1" in lightoff) want=off ;; lighton) want=on ;; *) [ "$cur" -gt 0 ] && want=off || want=on ;; esac
+        if [ $want = off ]; then [ "$cur" -gt 0 ] && echo "$cur" > $W/fl.saved; send "light 0"
+        else
+            [ "$cur" -gt 0 ] && return 0
+            n=$(cat $W/fl.saved 2>/dev/null); case "$n" in ''|*[!0-9]*|0) max=$(fp_get lightmax); n=$(( ${max:-24} / 2 )) ;; esac
+            send "light $n"
+        fi
+        return 0
+    fi
     p=com.lab126.powerd
     cur=$(lipc-get-prop $p flIntensity 2>/dev/null); case "$cur" in ''|*[!0-9]*) return 0 ;; esac
     case "$1" in
@@ -132,6 +161,15 @@ frontlight() {
     fi
 }
 step() {   # $1 = 属性 $2 = + / -  按 2 档调，范围 0..最大
+    if fp_model; then
+        k=light; [ $1 = flIntensity ] || k=warmth
+        cur=$(fp_get $k); max=$(fp_get lightmax); case "$cur" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$2" = "+" ] && n=$((cur + 2)) || n=$((cur - 2))
+        [ $n -lt 0 ] && n=0; [ $n -gt ${max:-24} ] && n=${max:-24}
+        send "$k $n"
+        if [ $k = light ]; then hint light "LIGHT|亮度 $n"; else hint warm "WARMTH|暖光 $n"; fi
+        return 0
+    fi
     p=com.lab126.powerd
     cur=$(lipc-get-prop $p $1 2>/dev/null); max=$(lipc-get-prop $p flMaxIntensity 2>/dev/null)
     [ -n "$cur" ] && [ -n "$max" ] || return
@@ -157,6 +195,7 @@ case "$1" in
     hint)   case "$2" in back) POS=b; hint back "BACK|返回" ;; esac ;;   # 底边上滑 / 双指左右滑：返回键已经由 veradroid-input 发出
     auto-rotate-0|auto-rotate-90|auto-rotate-180|auto-rotate-270)
             send "rotate ${1#auto-rotate-}" ;;
-    poke)   touch $W/lastinput 2>/dev/null   # 最近一次触摸（后台预编译据此判断“有人在用”，compile.sh）
+    poke)   [ -f "$X/ctl/sleep" ] || [ -f "$W/saver_frozen" ] && exit 0
+            touch $W/lastinput 2>/dev/null   # 最近一次触摸（后台预编译据此判断“有人在用”，compile.sh）
             lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
 esac

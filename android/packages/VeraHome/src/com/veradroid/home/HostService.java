@@ -195,6 +195,7 @@ public class HostService extends Service {
             profPkg = prof;
         }
         Stats.onForeground(this, pkg, cls);
+        StatusBarService.onForeground(this, pkg);
         if (pkg.equals(lastFg)) return;
         Cleaner.onForeground(this, pkg);   // 后台保留应用：用户应用到了前台，3 秒后按设置清掉多出来的
         try {
@@ -453,7 +454,7 @@ public class HostService extends Service {
             t.setPadding(0, 0, 0, Ui.dp(c, 10));
             box.addView(t);
             android.widget.TextView m = Ui.text(c, "会退回 Kindle，电脑上就能看到 Kindle 盘；拔线后在书库点“VeraDroid 启动”，一键回到安卓。"
-                + "\n\n不想离开安卓：用“传书”（设置 → 传书，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。", 16, false);
+                + "\n\n不想离开安卓：用“手机管理”（设置 → 手机管理，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。", 16, false);
             m.setPadding(0, 0, 0, Ui.dp(c, 16));
             box.addView(m);
             android.widget.LinearLayout row = new android.widget.LinearLayout(c);

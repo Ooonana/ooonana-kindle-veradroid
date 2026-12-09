@@ -157,6 +157,24 @@ final class Blocks {
                 }
             }
         }
+        /**
+         * 分页把这个框切成两半时补的那条边（PageScrollView）：y 是切口（画布坐标），l / r 是框的左右（r 含投影）。
+         * top = 下一页顶上的边（画在切口下面），否则是这一页底下的边（画在切口上面）。双线框连里面那条细线一起补。
+         */
+        void drawCut(Canvas c, int l, int rWithShadow, int y, boolean top) {
+            if (filled) return;
+            int r = rWithShadow - sh, w1 = Math.max(1, st / 2);
+            p.setColor(Color.BLACK);
+            p.setStyle(Paint.Style.FILL);
+            if (top) {
+                c.drawRect(l, y, r, y + st, p);
+                if (inner > 0) c.drawRect(l + inner, y + inner, r - inner, y + inner + w1, p);
+            } else {
+                c.drawRect(l, y - st, r, y, p);
+                if (inner > 0) c.drawRect(l + inner, y - inner - w1, r - inner, y - inner, p);
+            }
+        }
+        int edge() { return st + inner + 2; }
         @Override public void setAlpha(int a) { }
         @Override public void setColorFilter(android.graphics.ColorFilter f) { }
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
@@ -345,7 +363,7 @@ final class Blocks {
     static LinearLayout.LayoutParams gap(Context c, int topDp) { LinearLayout.LayoutParams p = match(); p.topMargin = dp(c, topDp); return p; }
 
     /** 设置行：左边中文 + 英文小字，右边一个控件；下面一条细线。 */
-    static LinearLayout row(Context c, String zh, String en, View control) {
+    static LinearLayout row(Context c, String zh, String en, final View control) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -355,9 +373,27 @@ final class Blocks {
         left.setOrientation(LinearLayout.VERTICAL);
         TextView t = Ui.text(c, zh, 17, true);
         left.addView(t);
-        left.addView(cap(c, en));
+        // 第二行本来是英文小字（全大写、10 号字、“显示英文小字”关掉就隐藏）。很多设置行在这里传的是中文说明：
+        // 夹在里面的英文被转成大写（“直接进入 VERADROID”），字比同一组里别的行的说明小，关掉英文小字时说明整行消失。
+        // 含中文的就按 navRow 的说明文字显示。
+        if (en != null && !en.matches("[\\x00-\\x7F]*")) {
+            TextView h = Ui.text(c, en, 12, false);
+            h.setSingleLine(false);
+            h.setMaxLines(2);
+            h.setEllipsize(TextUtils.TruncateAt.END);
+            left.addView(h);
+        } else left.addView(cap(c, en));
         r.addView(left, weight(1));
-        if (control != null) r.addView(control);
+        if (control != null) {
+            r.addView(control);
+            if (control instanceof Switch || control instanceof Icons.Toggle) {
+                r.setClickable(true);
+                r.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { control.performClick(); }
+                });
+                fast(r);
+            }
+        }
         return r;
     }
 
@@ -1147,6 +1183,17 @@ final class Blocks {
             String a = String.valueOf(page1), b = " / " + pages;
             if (!a.contentEquals(cur.getText())) cur.setText(a);
             if (!b.contentEquals(total.getText())) total.setText(b);
+            // 第一页的“上一页”、最后一页的“下一页”变灰、点了没反应（以前末页“下一页”和别的页一样黑，看着还能翻）
+            edge(getChildAt(0), page1 > 1);
+            edge(getChildAt(4), page1 < pages);
+        }
+
+        private static void edge(View v, boolean on) {
+            if (!(v instanceof TextView)) return;
+            TextView t = (TextView) v;
+            int col = on ? Color.BLACK : 0xFFAAAAAA;
+            if (t.getCurrentTextColor() != col) t.setTextColor(col);
+            if (t.isEnabled() != on) t.setEnabled(on);
         }
     }
 

@@ -16,7 +16,28 @@ saver_restore_page() {
     usleep 250000 2>/dev/null || sleep 1
     touch "$X/ctl/sleep"
 }
+# 可选外部屏保渲染钩子（GitHub #54，默认关闭零开销）：设置 KFB_SAVER_HOOK 或放置可执行 $VD/screensaver/hook.sh 时，
+# 限时 5s 渲染 PNG 到 $W/saver-hook.png 并校验 PNG 头字节后交给 saver_draw；超时或异常静默回退原生屏保。
+saver_try_hook() {
+    _sh_bin="${KFB_SAVER_HOOK:-}"
+    [ -n "$_sh_bin" ] || { [ -x "$VD/screensaver/hook.sh" ] && _sh_bin="$VD/screensaver/hook.sh"; }
+    [ -n "$_sh_bin" ] && [ -x "$_sh_bin" ] || return 1
+    _sh_out="$W/saver-hook.png"
+    rm -f "$_sh_out"
+    if command -v vd_timeout >/dev/null 2>&1; then
+        vd_timeout 5 "$_sh_bin" "$_sh_out" "${1:-0}" >/dev/null 2>&1 || { rm -f "$_sh_out"; return 1; }
+    else
+        "$_sh_bin" "$_sh_out" "${1:-0}" >/dev/null 2>&1 || { rm -f "$_sh_out"; return 1; }
+    fi
+    [ -s "$_sh_out" ] || return 1
+    _sh_sig=$(dd if="$_sh_out" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_sh_sig" = "89504e47" ] || { rm -f "$_sh_out"; return 1; }
+    saver_draw "$_sh_out" "$_sh_bin" "${1:-0}" && return 0
+    return 1
+}
 screensaver_show() {
+    if saver_trans_on; then _sh_tr=1; else _sh_tr=0; fi
+    if saver_try_hook "$_sh_tr"; then return 0; fi
     # 每次休眠轮换一张。用户自己放的图优先（有就只用它们）：
     #   Kindle 上的 veradroid/screensaver/（USB 可见），或 Android 里的 Screensaver 文件夹（传书网页可传）。
     # 没有用户图时用 Kindle 自带的屏保图；固件里找不到才用封面缓存 / 包里的 default.png。
@@ -130,6 +151,13 @@ saver_exit_check() {
     [ -n "$h" ] || h=${SAVER_EXIT_H:-0}
     case "$h" in ''|*[!0-9]*) return 0 ;; esac
     [ "$h" -gt 0 ] || return 0
+    # “直接进入”模式（开机直接进 Android，Kindle 框架停着）：用户就是要一直留在 Android 里。以前照样按 SAVER_EXIT_H 退出，
+    # 醒来时 Android 被停掉、Kindle 框架整个重新拉起，看上去像“待机久了杀安卓、重启进 Kindle”（2026-12-07 P0，feedback #74；
+    # 诊断 0000604240E8：SAVER_EXIT_H=8 冻结 523 / 579 分钟后两次退出）。直接进入模式下不退出。
+    if [ "${VD_DIRECT_BOOT:-0}" = 1 ] || [ -f "$W/direct-boot.active" ]; then
+        type t >/dev/null 2>&1 && t "screensaver: SAVER_EXIT_H=$h ignored in direct-boot mode (thawing normally)"
+        return 0
+    fi
     s0=$(cat $W/saver.t0 2>/dev/null); now=$(date +%s 2>/dev/null)
     case "$s0" in ''|*[!0-9]*) return 0 ;; esac
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
@@ -153,6 +181,45 @@ sleep_plog() {
     fi
     read -r spl_up _ < /proc/uptime 2>/dev/null
     printf '[%s up=%s] %s\n' "$(date '+%F %T' 2>/dev/null)" "${spl_up:-?}" "$*" >> "$spl_f" 2>/dev/null
+}
+# 息屏省电（4.9+/5.x 默认开启；3.0/4.1 老内核 powerd 本身休眠即断 Wi-Fi，默认 0 避免 KPW3/KO3 唤醒后连不上 Wi-Fi，settings.conf 可显式覆盖）
+sleep_wifi_off() {
+    case "$(uname -r 2>/dev/null)" in 3.*|4.1.*) _swo_def=0 ;; *) _swo_def=1 ;; esac
+    [ "${SLEEP_WIFI_OFF:-$_swo_def}" = 1 ] || return 0
+    # 用户在面板里关过 Wi-Fi：若现在其实开着（在 Kindle 那边又打开了），标记作废；还关着就不用息屏代关（2026-12-07 审计）
+    if [ -f "$W/wifi.useroff" ]; then
+        if type wifi_state >/dev/null 2>&1 && [ "$(wifi_state 2>/dev/null)" = 1 ]; then rm -f "$W/wifi.useroff"; else return 0; fi
+    fi
+    [ -f "$W/saver_frozen" ] || return 0
+    [ ! -f "$W/wifi.sleepoff" ] || return 0
+    if type bat_charging >/dev/null 2>&1 && bat_charging; then return 0; fi
+    if type wifi_state >/dev/null 2>&1 && [ "$(wifi_state 2>/dev/null)" = 1 ] && type wifi_set >/dev/null 2>&1; then
+        wifi_set 0 && touch "$W/wifi.sleepoff" && t "screensaver: wifi turned off for standby (SLEEP_WIFI_OFF=1)"
+    fi
+    return 0
+}
+sleep_wifi_restore() {
+    [ -f "$W/wifi.sleepoff" ] || return 0
+    if type wifi_set >/dev/null 2>&1; then
+        (
+            for _swr_try in 0 3 3; do
+                [ "$_swr_try" -gt 0 ] && sleep "$_swr_try"
+                [ -f "$W/wifi.useroff" ] && { rm -f "$W/wifi.sleepoff"; exit 0; }
+                wifi_set 1
+                vd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 1 >/dev/null 2>&1 || true
+                if type wifi_state >/dev/null 2>&1 && [ "$(wifi_state 2>/dev/null)" = 1 ]; then
+                    rm -f "$W/wifi.sleepoff"
+                    t "screensaver off: wifi restored"
+                    exit 0
+                fi
+            done
+            rm -f "$W/wifi.sleepoff"
+            t "screensaver off: wifi restore retries finished"
+        ) </dev/null >/dev/null 2>&1 3>&- &
+    else
+        rm -f "$W/wifi.sleepoff"
+    fi
+    return 0
 }
 # 进 / 出屏保。$1 = saver | active（powerd 的事件或状态换算来的）。当前状态记在 $W/sleep.cur（事件处理在管道的子 shell 里跑，变量带不出来）
 sleep_apply() {
@@ -196,7 +263,12 @@ sleep_apply_body() {
             dl_age=$(( $(date +%s) - $(stat -c %Y $W/dl.active 2>/dev/null || echo 0) ))
             [ "$dl_age" -lt 35 ] && dl_busy=1
         fi
-        if pkg_busy || [ -f $W/fwd.id ] || [ "$dl_busy" = 1 ]; then
+        # 开机画面还在（Android 还没开完机）：不冻。Mini 诊断 #782（oa1）：启动后 5 秒进屏保被冻在半路，boot watch 当成卡 45%
+        if [ -f $W/splash.on ]; then
+            [ "$(freezer_state)" != THAWED ] && android_thaw 2>/dev/null
+            rm -f $W/saver_frozen; touch $W/saver_nofreeze
+            t "screensaver: android still booting (splash on), android left running"
+        elif pkg_busy || [ -f $W/fwd.id ] || [ "$dl_busy" = 1 ]; then
             [ "$(freezer_state)" != THAWED ] && android_thaw 2>/dev/null
             rm -f $W/saver_frozen; touch $W/saver_nofreeze
             t "screensaver: install/compile/transfer/download active, android left running"
@@ -216,7 +288,13 @@ sleep_apply_body() {
                 if android_freeze; then rm -f $W/saver_nofreeze; touch $W/saver_frozen; else rm -f $W/saver_frozen; touch $W/saver_nofreeze; fi
             fi
         fi
+        if alive $W/bt.pid && type bt_on >/dev/null 2>&1 && bt_on && type bt_hash >/dev/null 2>&1; then
+            ( bt_hash ListConnected | cut -f1 > $W/bt.last_connected.tmp && mv -f $W/bt.last_connected.tmp $W/bt.last_connected ) </dev/null >/dev/null 2>&1 3>&- &
+        fi
         type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
+        # 记下进屏保前 Kindle 的 Wi-Fi 是不是开着（醒来后 Kindle 自己没开回去时，net_heal / wifi_wake_heal 据此开回去）
+        if type wifi_state >/dev/null 2>&1 && [ "$(wifi_state 2>/dev/null)" = 1 ]; then touch $W/wifi.wason; else rm -f $W/wifi.wason; fi
+        sleep_wifi_off
         type cpu_gov_tune_restore >/dev/null 2>&1 && cpu_gov_tune_restore 2>/dev/null || true
         if [ "${sv:-0}" != 1 ] && [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && [ "$(sleep_state)" != active ]; then
             screensaver_show; sv=1
@@ -243,6 +321,10 @@ sleep_apply_body() {
             return 0
         fi
         rm -f $X/ctl/sleep
+        # Scribe / PW6 / MTK: Kindle powerd/accel may flip fb0/rotate to 2 during sleep -> reset to 0 on wake
+        if [ -w /sys/class/graphics/fb0/rotate ] && [ "$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')" = "2" ]; then
+            echo 0 > /sys/class/graphics/fb0/rotate 2>/dev/null && t "screensaver off: reset fb0/rotate 2 -> 0"
+        fi
         if [ -x "$VD/bin/veradroid-epd" ] && ! alive $W/epd.pid; then
             t "screensaver off: display bridge was gone, restarting it"
             display_start 3>&-
@@ -255,11 +337,27 @@ sleep_apply_body() {
         # 兜底盖掉 Kindle 原生 blanket 晚到的「正在唤醒」遮罩（Colorsoft 长休眠后偶发）
         ( usleep 800000 2>/dev/null || sleep 1; [ ! -f "$X/ctl/sleep" ] && [ "$(cat "$W/sleep.cur" 2>/dev/null)" = active ] && epd_send FULL ) </dev/null >/dev/null 2>&1 3>&- &
         t "screensaver off, android thawed"
+        date +%s > "$W/wake.t" 2>/dev/null || true
         sleep_plog "wake active (thawed, display restored)"
         # 休眠期间充电/耗电后 Android（healthd）刚解冻，不等 watchdog（最长 120s 轮询）：立即触发电池 uevent 并更新 ctl/status
         ( sleep 1; [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ] && { type status_write >/dev/null 2>&1 && status_write || { type status_bat_poke >/dev/null 2>&1 && status_bat_poke; }; } ) </dev/null >/dev/null 2>&1 3>&- &
+        # 唤醒后确保 cmd_listen 与 VeraHome HostService 存活，避免长休眠后顶部下拉面板无响应
+        ( sleep 2; [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ] && vd_timeout 8 adb_sh 'am startservice com.veradroid.home/.HostService' >/dev/null 2>&1 || true ) </dev/null >/dev/null 2>&1 3>&- &
         # 休眠期间 Wi-Fi 断过、重连（可能换了地址 / DNS）：等 Kindle 连上后从 Android 里查一次，不通就修（network.sh）
-        type net_heal_kick >/dev/null 2>&1 && net_heal_kick resume 3>&- ;;
+        sleep_wifi_restore
+        type net_heal_kick >/dev/null 2>&1 && net_heal_kick resume 3>&-
+        # 休眠期间 BLE 翻页器可能被 Kindle 断链：唤醒后后台尝试 ensureBTconnection 重连上次已连设备
+        if [ -s "$W/bt.last_connected" ] && type bt_on >/dev/null 2>&1 && bt_on; then
+            (
+                sleep 2
+                [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ] || exit 0
+                while IFS= read -r _bt_m; do
+                    [ -n "$_bt_m" ] || continue
+                    _bt_a=$(type bt_addr >/dev/null 2>&1 && bt_addr "$_bt_m" || echo "$_bt_m")
+                    lipc-set-prop -s "${BTF:-com.lab126.btfd}" ensureBTconnection "$_bt_a" >/dev/null 2>&1 || true
+                done < "$W/bt.last_connected"
+            ) </dev/null >/dev/null 2>&1 3>&- &
+        fi ;;
     esac
 }
 sleep_raw_state() { # powerd 原始状态；超时 / 调用失败时输出 __TIMEOUT__
@@ -271,12 +369,22 @@ sleep_raw_state() { # powerd 原始状态；超时 / 调用失败时输出 __TIM
         echo __TIMEOUT__
     fi
 }
+# KO3 等机型插电进入屏保时 powerd state 可能上报 charging 但 isScreenSaver=1：区分插电屏保 vs 插电亮屏，避免误唤醒
+sleep_charging_state() {
+    _scs=$(vd_timeout 3 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
+    case "$_scs" in
+        1) echo saver ;;
+        0) echo active ;;
+        *) [ "$(cat "$W/sleep.cur" 2>/dev/null)" = saver ] && echo saver || echo active ;;
+    esac
+}
 sleep_state() {   # powerd 现在的状态 -> saver / active（读不到或在中间状态时什么都不输出）
     # lipc 调用限时 8 秒：powerd 忙（刚唤醒、在等别的服务）时 lipc-get-prop 可以挂很久，而 sleep_watch / 看门狗都靠它，
     # 一挂住就没人处理醒来（PW4 5.16.2.1 反馈：一直停在屏保，直到长按重启）。限时到了什么都不输出 = 这一轮不动，下一轮再问
     case "$(sleep_raw_state)" in
-    screenSaver|screenSaverOn|suspended|suspending|sleeping|readyToSuspend) echo saver ;;
-    active|charging) echo active ;;
+    screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping|t1|t2|preSuspend|readyForSuspend|deferSuspend|deferredSuspend|deepSleep|hibernating|userShutdown|*[Ss]creen*[Ss]aver*|*[Ss]uspend*|*[Ss]leep*|*[Hh]ibernat*) echo saver ;;
+    active|Active) echo active ;;
+    charging|Charging) sleep_charging_state ;;
     esac
 }
 # powerd 的状态和 VeraDroid 记下的（$W/sleep.cur）对不上：漏了一个进 / 出屏保事件。隔 2 秒再看一次（KPW4 刚出屏保时 state
@@ -285,8 +393,9 @@ sleep_state() {   # powerd 现在的状态 -> saver / active（读不到或在�
 sleep_reconcile() {
     sr_raw=$(sleep_raw_state)
     case "$sr_raw" in
-    active|charging) rm -f $W/sleep.powerd_stuck; sr_s=active ;;
-    screenSaver|screenSaverOn|suspended|suspending|sleeping|readyToSuspend)
+    active|Active) rm -f $W/sleep.powerd_stuck; sr_s=active ;;
+    charging|Charging) rm -f $W/sleep.powerd_stuck; sr_s=$(sleep_charging_state) ;;
+    screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping|t1|t2|preSuspend|readyForSuspend|deferSuspend|deferredSuspend|deepSleep|hibernating|userShutdown|*[Ss]creen*[Ss]aver*|*[Ss]uspend*|*[Ss]leep*|*[Hh]ibernat*)
         # 刚从 powerd 卡死态强制唤醒过：忽略滞留的 screenSaver / readyToSuspend，直到真正的 active|charging 清除标记
         [ -f $W/sleep.powerd_stuck ] && return 0
         sr_s=saver ;;
@@ -299,69 +408,109 @@ sleep_reconcile() {
         echo active > $W/sleep.cur
         return 0
     fi
+    # 正在返回 Kindle（do_exit 拿着 exiting 锁、还没冻好）：ctl/sleep 是它挡上的、冻结器正处在 FREEZING，不是屏保卡住。以前这里判成
+    # “stuck”把 Android 解冻，冻结失败变成完全退出，再进来就是重新开机、回到桌面（#96；pw5-5192 模拟器复现）
+    if [ -d $W/exiting ] && [ ! -f $W/frozen ]; then
+        sr_ep=$(cat $W/exiting/pid 2>/dev/null)
+        [ -n "$sr_ep" ] && kill -0 "$sr_ep" 2>/dev/null && return 0
+    fi
     sr_stuck=0
     if [ "$sr_s" = active ] && [ ! -f $W/frozen ]; then
-        if [ -f $W/saver_frozen ] || [ -f $W/saver_nofreeze ] || [ -f $X/ctl/sleep ] || [ "$(freezer_state)" != THAWED ]; then
+        if [ -f $W/saver_frozen ] || [ -f $W/saver_nofreeze ] || [ -f $X/ctl/sleep ] || { [ ! -f $W/idlefz ] && [ "$(freezer_state)" != THAWED ]; }; then
             sr_stuck=1
         fi
     fi
     [ "$sr_s" != "$sr_c" ] || [ "$sr_stuck" = 1 ] || return 0
     if [ "$sr_s" = active ]; then usleep 300000 2>/dev/null || sleep 1; else sleep 2; fi
     [ "$(sleep_state)" = "$sr_s" ] || return 0
-    t "sleep: powerd is ${sr_s} (${sr_raw}) but VeraDroid had ${sr_c:-nothing}${sr_stuck:+ (stuck saver/frozen state)}: applying ${sr_s}"
-    sleep_plog "reconcile pstate=${sr_raw} cur=${sr_c:-none}${sr_stuck:+ stuck} -> ${sr_s}"
+    # sr_stuck 总是 0 或 1，${sr_stuck:+…} 每条都带上“stuck”（统计里核对次数被夸大）：只在 1 时写
+    sr_stk=; [ "$sr_stuck" = 1 ] && sr_stk=1
+    t "sleep: powerd is ${sr_s} (${sr_raw}) but VeraDroid had ${sr_c:-nothing}${sr_stk:+ (stuck saver/frozen state)}: applying ${sr_s}"
+    sleep_plog "reconcile pstate=${sr_raw} cur=${sr_c:-none}${sr_stk:+ stuck} -> ${sr_s}"
     sleep_apply "$sr_s"
 }
 # 屏保中（Android 冻着、显示桥被 ctl/sleep 挡着）：不再订阅事件，隔一小段时间问一次 powerd 的 state，醒来了就立刻处理。
 # 为什么不用事件：lipc-wait-event 单次等待收到一个事件就退出，重新订阅要一两秒（fork + 连 lipc），powerd 唤醒时 wakeupFromSuspend
 # 和 outOfScreenSaver 几乎连着发，后一个正好落在两次订阅之间被漏掉（PW4 5.16.2.1 的诊断：一半以上的唤醒是靠核对补上的，晚几秒到几十秒）。
-# 轮询不依赖事件：前 SLEEP_POLL_FAST_N（120）次每秒一次，之后每 SLEEP_POLL_SAVER_S（2）秒一次；深度休眠时内核停着，计时也停，不耗电，
+# 轮询不依赖事件：前 SLEEP_POLL_FAST_N（15）次每秒一次，之后每 SLEEP_POLL_SAVER_S（5）秒一次；深度休眠时内核停着，计时也停，不耗电，
 # 醒来后第一次轮询就会发现。返回 0 = 已离开屏保（回主循环），1 = 监视该退出了。
 # 同时兜底 powerd 彻底无响应（lipc-get-prop 连续 3 次 8s 超时，共 >=24s，且 CPU 保持清醒）：
 # 正常休眠态（readyToSuspend / suspending / suspended / sleeping）一律视为正常屏保，绝不误唤醒。
 # 开机以来的秒数 -> $sw_n（读 /proc/uptime，不 fork）
+# /proc/stat CPU tick 合计：深度休眠时 CPU 停走无 tick 增长，跳过多余 lipc 探测（GitHub #55）
+sleep_cpu_tick() {
+    read -r sct_c sct_u sct_n sct_s sct_i sct_w sct_q sct_si sct_st _ < /proc/stat 2>/dev/null
+    case "$sct_u$sct_n$sct_s$sct_i$sct_w$sct_q$sct_si" in ''|*[!0-9]*) sct_t=0 ;;
+    *) sct_t=$((sct_u + sct_n + sct_s + sct_i + sct_w + sct_q + sct_si)) ;; esac
+}
 sw_now() { sw_n=; read -r sw_n _ < /proc/uptime 2>/dev/null; sw_n=${sw_n%%.*}; case "$sw_n" in ''|*[!0-9]*) sw_n=$(date +%s) ;; esac; }
 sleep_poll_saver() {
     sp_i=0; sp_stuck_t0=; sp_to_n=0; sp_unk_n=0
     while kill -0 "$me" 2>/dev/null && [ -f $W/sleep.pid ]; do
         sp_c=; read -r sp_c < $W/sleep.cur 2>/dev/null
         [ "$sp_c" = saver ] || [ -f $W/saver_frozen ] || return 0
-        if [ $sp_i -lt ${SLEEP_POLL_FAST_N:-120} ]; then sleep 1; sp_i=$((sp_i + 1)); else sleep ${SLEEP_POLL_SAVER_S:-2}; fi
+        if [ $sp_i -lt ${SLEEP_POLL_FAST_N:-15} ]; then sleep 1; sp_i=$((sp_i + 1)); else sleep ${SLEEP_POLL_SAVER_S:-5}; fi
         [ -f $W/sleep.pid ] || return 1
+        sleep_cpu_tick; sp_tick0=$sct_t
         sp_raw=$(sleep_raw_state)
         case "$sp_raw" in
-        active|charging)
+        active|Active)
             sp_stuck_t0=; sp_to_n=0; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
             sleep_apply active
             return 0 ;;
-        screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping)
+        charging|Charging)
+            sp_stuck_t0=; sp_to_n=0; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
+            if [ "$(sleep_charging_state)" = active ]; then
+                sleep_apply active
+                return 0
+            fi ;;
+        screenSaver|screenSaverOn|readyToSuspend|suspending|suspended|sleeping|t1|t2|preSuspend|readyForSuspend|deferSuspend|deferredSuspend|deepSleep|hibernating|userShutdown|*[Ss]creen*[Ss]aver*|*[Ss]uspend*|*[Ss]leep*|*[Hh]ibernat*)
             sp_stuck_t0=; sp_to_n=0; sp_unk_n=0; rm -f $W/sleep.powerd_stuck ;;
         __TIMEOUT__)
-            # 屏保中 lipc-get-prop 超时不直接视为唤醒；连续 >=2 次超时时额外探测 isScreenSaver，确认已离屏保（0）才触发唤醒
-            sp_to_n=$((sp_to_n + 1)); sp_unk_n=0
-            if [ "$sp_to_n" -ge 2 ]; then
-                sp_ss=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
-                if [ "$sp_ss" = 0 ]; then
-                    t "sleep: lipc-get-prop timed out (${sp_to_n}x) but isScreenSaver=0; waking"
-                    sleep_plog "lipc timeout (${sp_to_n}x) + isScreenSaver=0 -> wake"
-                    sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
-                    sleep_apply active
-                    return 0
-                fi
-                if [ "$sp_to_n" -eq 2 ] || [ $((sp_to_n % 10)) -eq 0 ]; then
-                    t "sleep: lipc-get-prop timed out (${sp_to_n}x) while in saver (isScreenSaver=${sp_ss:-err}); staying in saver"
-                    sleep_plog "lipc timeout (${sp_to_n}x) in saver (isScreenSaver=${sp_ss:-err})"
+            # 屏保中 lipc-get-prop 超时：若 CPU tick 几乎未增长说明在深度休眠，直接清零不探测（GitHub #55）
+            sleep_cpu_tick; sp_tick1=$sct_t
+            if [ $((sp_tick1 - sp_tick0)) -lt ${SLEEP_STUCK_MIN_TICK:-50} ]; then
+                sp_to_n=0; sp_unk_n=0
+            else
+                sp_to_n=$((sp_to_n + 1)); sp_unk_n=0
+                if [ "$sp_to_n" -ge 2 ]; then
+                    sp_ss=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
+                    if [ "$sp_ss" = 0 ]; then
+                        t "sleep: lipc-get-prop timed out (${sp_to_n}x) but isScreenSaver=0; waking"
+                        sleep_plog "lipc timeout (${sp_to_n}x) + isScreenSaver=0 -> wake"
+                        sp_stuck_t0=; sp_to_n=0; rm -f $W/sleep.powerd_stuck
+                        sleep_apply active
+                        return 0
+                    fi
+                    # powerd 连 isScreenSaver 也答不上来（KS3 / KSC 根本没有这个属性 = 永远 err）、CPU 醒着、state 连续超时 >= SLEEP_STUCK_WAKE_N 次：
+                    # powerd 卡死。恢复以前的兜底强制唤醒（12-05 改版删掉了，注释还在；PW4 0.8.57“卡在屏保只能长按重启”），并标记 powerd_stuck
+                    # 让核对忽略滞留的 screenSaver。isScreenSaver 明确答 1 = powerd 还活着，不动。
+                    if [ "$sp_ss" != 1 ] && [ "$sp_to_n" -ge ${SLEEP_STUCK_WAKE_N:-4} ]; then
+                        t "sleep: powerd unresponsive (${sp_to_n}x lipc timeouts, CPU awake, isScreenSaver=${sp_ss:-err}); forcing wake"
+                        sleep_plog "powerd stuck (${sp_to_n}x timeouts, isScreenSaver=${sp_ss:-err}) -> forced wake"
+                        sp_stuck_t0=; sp_to_n=0; touch $W/sleep.powerd_stuck
+                        sleep_apply active
+                        return 0
+                    fi
+                    if [ "$sp_to_n" -eq 2 ] || [ $((sp_to_n % 10)) -eq 0 ]; then
+                        t "sleep: lipc-get-prop timed out (${sp_to_n}x) while in saver (isScreenSaver=${sp_ss:-err}); staying in saver"
+                        sleep_plog "lipc timeout (${sp_to_n}x) in saver (isScreenSaver=${sp_ss:-err})"
+                    fi
                 fi
             fi ;;
         *)
             sp_unk_n=$((sp_unk_n + 1)); sp_to_n=0
             sp_ss=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
-            if [ "$sp_ss" = 0 ]; then
-                t "sleep: unrecognized powerd state '${sp_raw:-empty}' but isScreenSaver=0; waking"
-                sleep_plog "unrecognized state '${sp_raw:-empty}' + isScreenSaver=0 -> wake"
-                sp_stuck_t0=; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
-                sleep_apply active
-                return 0
+            if [ -n "$sp_raw" ] && [ "$sp_unk_n" -ge 2 ] && [ "$sp_ss" = 0 ]; then
+                usleep 500000 2>/dev/null || sleep 1
+                sp_ss2=$(vd_timeout 5 lipc-get-prop com.lab126.powerd isScreenSaver 2>/dev/null | tr -d ' \r\n')
+                if [ "$sp_ss2" = 0 ] && [ "$(sleep_state)" != saver ]; then
+                    t "sleep: unrecognized powerd state '${sp_raw}' (${sp_unk_n}x) and isScreenSaver=0; waking"
+                    sleep_plog "unrecognized state '${sp_raw}' (${sp_unk_n}x) + isScreenSaver=0 -> wake"
+                    sp_stuck_t0=; sp_unk_n=0; rm -f $W/sleep.powerd_stuck
+                    sleep_apply active
+                    return 0
+                fi
             fi
             if [ "$sp_unk_n" -eq 1 ] || [ $((sp_unk_n % 10)) -eq 0 ]; then
                 t "sleep: unrecognized powerd state '${sp_raw:-empty}' (${sp_unk_n}x, isScreenSaver=${sp_ss:-err}); staying in saver"
@@ -448,6 +597,43 @@ sleep_watch() {
         sleep 1
         [ -f $W/sleep.pid ] || break
     done
+}
+# 插电空闲自动进屏保（feedback #69）：原生 powerd 充电时禁用自动息屏，空闲超过 IDLE_CHARGE_SLEEP_S（默认 auto=screenSaverTimeout/600s）主动模拟电源键
+sleep_charge_idle_tick() {
+    [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ] || [ -f "$W/splash.on" ] && return 0
+    [ "$(cat "$W/sleep.cur" 2>/dev/null)" = saver ] && return 0
+    _ics=${IDLE_CHARGE_SLEEP_S:-auto}
+    [ "$_ics" = 0 ] && return 0
+    type bat_charging >/dev/null 2>&1 && bat_charging || return 0
+    [ -f "$W/fwd.id" ] || [ -f "$W/adbfwd.id" ] && return 0
+    if [ -f "$W/dl.active" ]; then
+        _icd=$(stat -c %Y "$W/dl.active" 2>/dev/null || echo 0)
+        [ $(( $(date +%s) - _icd )) -lt 35 ] && return 0
+    fi
+    pidof dex2oat >/dev/null 2>&1 && return 0
+    if [ "$_ics" = auto ]; then
+        _ics=$(vd_timeout 3 lipc-get-prop com.lab126.powerd screenSaverTimeout 2>/dev/null | tr -d ' \r\n')
+    fi
+    case "$_ics" in ''|*[!0-9]*) _ics=600 ;; esac
+    [ "$_ics" -ge 60 ] 2>/dev/null || _ics=600
+    _ic_now=$(date +%s 2>/dev/null || echo 0)
+    case "$_ic_now" in ''|0|*[!0-9]*) return 0 ;; esac
+    _ic_last=0
+    for _icf in "$W/lastinput" "$X/lasttouch" "$W/wake.t" "$W/booted"; do
+        [ -e "$_icf" ] || continue
+        _ict=$(stat -c %Y "$_icf" 2>/dev/null || echo 0)
+        case "$_ict" in ''|*[!0-9]*) continue ;; esac
+        [ "$_ict" -gt "$_ic_last" ] && _ic_last=$_ict
+    done
+    [ "$_ic_last" -gt 0 ] || { touch "$W/wake.t" 2>/dev/null; return 0; }
+    _ic_idle=$((_ic_now - _ic_last))
+    [ "$_ic_idle" -ge "$_ics" ] || return 0
+    t "screensaver: charging idle ${_ic_idle}s >= ${_ics}s, triggering powerd sleep"
+    sleep_plog "charging idle ${_ic_idle}s >= ${_ics}s -> powerButton"
+    touch "$W/wake.t" 2>/dev/null || true
+    vd_timeout 5 lipc-set-prop -i com.lab126.powerd powerButton 1 >/dev/null 2>&1 \
+        || vd_timeout 5 powerd_test -p >/dev/null 2>&1 || true
+    return 0
 }
 # 停掉休眠监视连同它的 lipc-wait-event（只杀父进程的话，订阅和管道另一头会留下来）
 sleep_watch_stop() {

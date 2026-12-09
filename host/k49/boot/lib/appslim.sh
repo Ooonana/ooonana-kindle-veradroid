@@ -213,7 +213,9 @@ appslim_bloat_plugins() {
         com.dragon.read)
             ab_root="$SYS/data/data/com.dragon.read/files"
             ab_mk="plugins"
-            ab_list="plugins/com.dragon.read.plugin.awemeim plugins/com.dragon.read.plugin.appbrand plugins/com.dragon.read.plugin.clientai plugins/com.dragon.read.plugin.ecomsearch plugins/com.dragon.read.plugin.player plugins/com.dragon.read.plugin.offlinetts plugins/com.dragon.read.plugin.awemevideo plugins/com.dragon.read.plugin.im luckycat_gecko_root_dir" ;;
+            # 保留 luckycat_gecko_root_dir（Gecko/Lynx 书架/书城动态资源），若旧版曾写过 0 字节占位文件则立即清掉
+            [ -f "$ab_root/luckycat_gecko_root_dir" ] && [ ! -s "$ab_root/luckycat_gecko_root_dir" ] && rm -f "$ab_root/luckycat_gecko_root_dir" 2>/dev/null
+            ab_list="plugins/com.dragon.read.plugin.awemeim plugins/com.dragon.read.plugin.appbrand plugins/com.dragon.read.plugin.clientai plugins/com.dragon.read.plugin.ecomsearch plugins/com.dragon.read.plugin.player plugins/com.dragon.read.plugin.offlinetts plugins/com.dragon.read.plugin.awemevideo plugins/com.dragon.read.plugin.im" ;;
         net.cpwxw.cpfiction)
             ab_root="$SYS/data/data/net.cpwxw.cpfiction"
             ab_mk="files"

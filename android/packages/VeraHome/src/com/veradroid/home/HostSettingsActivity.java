@@ -36,8 +36,6 @@ public class HostSettingsActivity extends Activity {
     private String webviewAct;
     private CtlWatch.Listener compileWatch, webviewWatch;
     private boolean system, webviewOnly;
-    private boolean rotatePending;
-    private Runnable pendingRotate = new Runnable() { @Override public void run() { } };
     private final Runnable refreshCustom = new Runnable() {
         @Override public void run() {
             if (isFinishing() || customRefreshBox == null) return;
@@ -139,8 +137,6 @@ public class HostSettingsActivity extends Activity {
                         int curDeg = Integer.parseInt(values[committed[0]]);
                         int newDeg = Integer.parseInt(values[n]);
                         if (newDeg % 180 != curDeg % 180) {
-                            handler.removeCallbacks(pendingRotate);
-                            rotatePending = false;
                             final int target = n;
                             idx[0] = target;
                             val.setText(labels[target]);
@@ -162,7 +158,7 @@ public class HostSettingsActivity extends Activity {
                                         host.put(key, values[target]);
                                         if (after != null) after.set(values[target]);
                                         UiMode.guide(HostSettingsActivity.this, UiMode.keyEffect(key, values[target], labels[target]));
-                                        HostLink.settings(line);
+                                        BlocksSettings.applyRotation(HostSettingsActivity.this, values[target]);
                                     }
                                 }).show();
                             if (dlg != null) {
@@ -186,9 +182,7 @@ public class HostSettingsActivity extends Activity {
                         host.put(key, values[n]);
                         if (after != null) after.set(values[n]);
                         UiMode.guide(HostSettingsActivity.this, UiMode.keyEffect(key, values[n], labels[n]));
-                        handler.removeCallbacks(pendingRotate);
-                        rotatePending = false;
-                        HostLink.settings(line);
+                        BlocksSettings.applyRotation(HostSettingsActivity.this, values[n]);
                         return;
                     }
                     idx[0] = n;
@@ -246,8 +240,15 @@ public class HostSettingsActivity extends Activity {
         if (!"0".equals(HostLink.status(this).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(this);
             stepper(animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "阅读翻页滑动方向，可关闭、自动前后页、跟随手势或固定单手翻页方向。",
-                "KFB_ANIM_MODE", new String[] { "关", "自动前后页", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
-                new String[] { "0", "6", "1", "2", "3", "4", "5" }, "0", null);
+                "KFB_ANIM_MODE", new String[] { "关", "自动前后页", "单手模式", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
+                new String[] { "0", "6", "7", "1", "2", "3", "4", "5" }, "0", new OnSet() {
+                    @Override public void set(String v) {
+                        if (!"0".equals(v) && "0".equals(host.get("KFB_SWIPE"))) {
+                            host.put("KFB_SWIPE", "2");
+                            HostLink.settings("KFB_SWIPE=2\n");
+                        }
+                    }
+                });
         }
         if (host.containsKey("KFB_IMG")) {
             stepper("图片二次清晰刷新", "翻页后对漫画/插图补刷 16 级灰度；关闭可消除翻页后图片二次刷新闪烁。",
@@ -258,8 +259,8 @@ public class HostSettingsActivity extends Activity {
         stepper("界面刷新节奏", "30 Hz 最省电；60 Hz 触摸更跟手（耗电略增）。重启 Android 后生效。",
             "KFB_HZ", new String[] { "30 Hz（省电）", "60 Hz（更跟手）" }, new String[] { "30", "60" }, "30", null);
         stepper("整屏闪刷周期", "每翻这么多页，整个屏幕黑白闪一下，彻底清掉残影。",
-            "KFB_FLASH", new String[] { "关闭（不自动全刷）", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页" },
-            new String[] { "0", "1", "3", "6", "8", "10", "20" }, "8", null);
+            "KFB_FLASH", new String[] { "关闭（不自动全刷）", "每页", "每 3 页", "每 6 页", "每 8 页", "每 10 页", "每 20 页", "每 50 页", "每 100 页" },
+            new String[] { "0", "1", "3", "6", "8", "10", "20", "50", "100" }, "8", null);
         section("画面");
         stepper("浅色过滤", Panel.LIGHTF_DESC, "KFB_LIGHTF", Panel.LIGHTF_L, Panel.LIGHTF_V, "0", null);
         stepper("深色加深", Panel.DARKEN_DESC, "KFB_DARKEN", new String[] { "关", "开" }, new String[] { "0", "1" }, "0", null);
@@ -466,6 +467,12 @@ public class HostSettingsActivity extends Activity {
             dor.setPadding(0, dp(4), 0, dp(6));
             dor.addView(onceBtn, weight());
             list.addView(dor);
+        } else if (st.containsKey("hasdirectboot")) {
+            // 不支持时也说明原因（#105）：以前这一节整个不出现
+            section("开机直启");
+            TextView dbNo = Ui.text(this, "暂不可用：" + ("noframework".equals(st.get("directbootwhy")) ? "这台 Kindle 缺原生界面的启动配置" : "noscript".equals(st.get("directbootwhy")) ? "缺开机直启脚本，先“检查更新”更新一次" : "所需工具没有执行权限，先更新一次系统"), 15, false);
+            dbNo.setPadding(0, dp(4), 0, dp(8));
+            list.addView(dbNo);
         }
     }
 
@@ -473,11 +480,6 @@ public class HostSettingsActivity extends Activity {
         super.onResume();
         StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
-    }
-
-    @Override protected void onPause() {
-        super.onPause();
-        if (rotatePending) { handler.removeCallbacks(pendingRotate); rotatePending = false; }
     }
 
     @Override protected void onStop() {

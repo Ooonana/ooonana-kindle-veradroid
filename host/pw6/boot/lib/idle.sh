@@ -10,7 +10,20 @@ idle_vinput_args() {
     echo "--touch-stamp $X/lasttouch --idle-mark $W/idlefz --idle-freezer $FZ/freezer.state --slirp-pid $W/slirp.pid"
 }
 idle_net_bytes() {
-    awk '/^ *[^: ]+:/ && !/^ *lo:/ { sub(/^ *[^:]*:/, ""); s += $1 + $9; f = 1 } END { printf "%.0f\n", s + 0 }' /proc/$(cat $W/pid 2>/dev/null)/net/dev 2>/dev/null
+    _inb_p=; read -r _inb_p < $W/pid 2>/dev/null || { echo 0; return 0; }
+    _inb_s=0
+    [ -r "/proc/$_inb_p/net/dev" ] || { echo 0; return 0; }
+    while IFS= read -r _inb_l; do
+        case "$_inb_l" in
+            *:*)
+                _inb_if=${_inb_l%%:*}
+                case "$_inb_if" in *lo) continue ;; esac
+                set -- ${_inb_l#*:}
+                case "$1$9" in ''|*[!0-9]*) continue ;; esac
+                _inb_s=$((_inb_s + $1 + $9)) ;;
+        esac
+    done < "/proc/$_inb_p/net/dev"
+    echo "$_inb_s"
 }
 idle_mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
 idle_wd_hold() {   # watchdog 线程先进自冻结的子组（父组随后冻结 / 解冻都不影响它）
@@ -47,7 +60,9 @@ idle_freeze() {
     fi
     net_pause
     type wifi_ps_restore >/dev/null 2>&1 && wifi_ps_restore
-    echo $(( $(cat $W/idle.n 2>/dev/null || echo 0) + 1 )) > $W/idle.n
+    _in_c=0; read -r _in_c < $W/idle.n 2>/dev/null || true
+    case "$_in_c" in ''|*[!0-9]*) _in_c=0 ;; esac
+    echo $((_in_c + 1)) > $W/idle.n
 }
 idle_unfreeze() {   # 看门狗自己解冻（定时唤醒 / 条件不满足了）
     rm -f $W/idlefz
@@ -57,19 +72,25 @@ idle_unfreeze() {   # 看门狗自己解冻（定时唤醒 / 条件不满足了�
 idle_tick() {
     [ -f $X/ctl/sleep ] && { rm -f $W/idlefz; return 0; }
     n=${IDLE_FREEZE:-0}; case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    [ "$n" -gt 0 ] || [ -f $W/idlefz ] || [ -d $FZ/wd ] || return 0
     now=$(date +%s)
-    b=$(idle_net_bytes); pb=$(cat $W/idle.net 2>/dev/null); echo "$b" > $W/idle.net
+    b=$(idle_net_bytes)
+    pb=; read -r pb < $W/idle.net 2>/dev/null || true
+    echo "$b" > $W/idle.net
     if [ -f $W/idlefz ]; then
         [ "$(freezer_state)" = FROZEN ] || { rm -f $W/idlefz; return 0; }
         wk=${IDLE_WAKE:-60}; case "$wk" in ''|*[!0-9]*) wk=60 ;; esac
-        if [ "$n" = 0 ] || ! alive $W/input.pid || [ -f $W/fwd.id ] || [ -f $W/adbfwd.id ] || pkg_busy || { [ -f $W/dl.active ] && [ $((now - $(idle_mtime $W/dl.active))) -lt 35 ]; } || { alive $W/bt.pid && { [ -s $W/bt.state ] || { type bt_input_present >/dev/null 2>&1 && bt_input_present; }; }; } || [ $((now - $(cat $W/idlefz.t 2>/dev/null || echo 0))) -ge "$wk" ]; then
+        _ift=0; read -r _ift < $W/idlefz.t 2>/dev/null || true
+        if [ "$n" = 0 ] || ! alive $W/input.pid || [ -f $W/fwd.id ] || [ -f $W/adbfwd.id ] || pkg_busy || { [ -f $W/dl.active ] && [ $((now - $(idle_mtime $W/dl.active))) -lt 35 ]; } || { alive $W/bt.pid && { [ -s $W/bt.state ] || { type bt_input_present >/dev/null 2>&1 && bt_input_present; }; }; } || [ $((now - ${_ift:-0})) -ge "$wk" ]; then
             idle_unfreeze; echo $now > $W/idle.woke
         fi
         return 0
     fi
     # 解冻以后（触摸 / 定时）：watchdog 线程放回去（最早 4 秒后）
     if [ -d $FZ/wd ] && [ "$(freezer_state)" = THAWED ]; then
-        tw=$(idle_mtime $X/lasttouch); wo=$(cat $W/idle.woke 2>/dev/null || echo 0); [ "$wo" -gt "$tw" ] && tw=$wo
+        tw=$(idle_mtime $X/lasttouch)
+        wo=0; read -r wo < $W/idle.woke 2>/dev/null || true
+        [ "${wo:-0}" -gt "$tw" ] && tw=$wo
         [ $((now - tw)) -ge 4 ] && wd_release
     fi
     [ "$n" -gt 0 ] || return 0
@@ -83,14 +104,16 @@ idle_tick() {
     [ -f $W/dl.active ] && [ $((now - $(idle_mtime $W/dl.active))) -lt 35 ] && return 0   # 商店/字体/OTA 弱网下载期间禁止空闲冻结
     [ "${VD_AUDIO:-0}" = 0 ] || return 0
     if pidof vdbtkeys >/dev/null 2>&1 && { [ -s $W/bt.state ] || { type bt_input_present >/dev/null 2>&1 && bt_input_present; }; }; then return 0; fi
-    fg=$(cat $X/fg 2>/dev/null)
+    fg=; read -r fg < $X/fg 2>/dev/null || true
     case ",${IDLE_FREEZE_EXCLUDE:-}," in *",$fg,"*) [ -n "$fg" ] && return 0 ;; esac
     [ -n "$b" ] && [ -n "$pb" ] && [ $((b - pb)) -lt 4096 ] || return 0
-    [ $((now - $(idle_mtime $X/lasttouch))) -ge "$n" ] || return 0
+    lt=$(idle_mtime $X/lasttouch)
+    [ $((now - lt)) -ge "$n" ] || return 0
     # 画面：epd.log 每次刷新都写一行。定时唤醒后时钟会刷一下，那次不算（唤醒后过了 15 秒、没人碰就再冻）
-    le=$(idle_mtime $W/epd.log); wo=$(cat $W/idle.woke 2>/dev/null || echo 0)
+    le=$(idle_mtime $W/epd.log)
+    wo=0; read -r wo < $W/idle.woke 2>/dev/null || true
     if [ $((now - le)) -lt "$n" ]; then
-        [ "$wo" -gt "$(idle_mtime $X/lasttouch)" ] && [ $((now - wo)) -ge 15 ] || return 0
+        [ "${wo:-0}" -gt "$lt" ] && [ $((now - ${wo:-0})) -ge 15 ] || return 0
     fi
     idle_freeze
 }

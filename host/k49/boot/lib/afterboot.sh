@@ -333,6 +333,30 @@ after_boot() {
         sleep $w
     done
     t "after_boot: boot completed"
+    # Kernel VM/IO boost: single-page ZRAM swap-in (eliminates 8-page swap stall) + 512KB sequential read-ahead
+    [ -w /proc/sys/vm/page-cluster ] && echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
+    # <700 MB (PW4 / KO3 / KT5 / PW5 512 MB ...): 512 KB readahead on every fault of a 67 MB WeRead dex/odex reads hundreds of MB through
+    # a 480 MB page cache (kworker / falcon_blkd 40 % sys, WeRead 2.1.2 cold start > 40 s -> TIME_TICK ANR, auto-killed). Keep it small there
+    # (single core 32/64 KB, dual core 128 KB, same as Mini); >= 700 MB devices keep 512.
+    _ra_loop=512; _ra_mmc=512
+    if lowmem_ram 2>/dev/null; then
+        _ra_nc=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+        if [ "${_ra_nc:-1}" -le 1 ] 2>/dev/null; then _ra_loop=32; _ra_mmc=64; else _ra_loop=128; _ra_mmc=128; fi
+    fi
+    for _ra in /sys/block/loop*/queue/read_ahead_kb; do
+        [ -w "$_ra" ] && echo "$_ra_loop" > "$_ra" 2>/dev/null || true
+    done
+    for _ra in /sys/block/mmcblk*/queue/read_ahead_kb; do
+        [ -w "$_ra" ] && echo "$_ra_mmc" > "$_ra" 2>/dev/null || true
+    done
+    # On <700MB RAM devices when debugboot is absent, stop idle logd + debuggerd (+ gatekeeperd when no screen lock key is set) in one batched call.
+    if lowmem_ram 2>/dev/null && [ ! -f /mnt/base-us/veradroid/debugboot ]; then
+        _ab_stop='stop logd; stop debuggerd'
+        if [ ! -f "$SYS/data/system/gatekeeper.password.key" ] && [ ! -f "$SYS/data/system/gatekeeper.pattern.key" ]; then
+            _ab_stop="$_ab_stop; stop gatekeeperd"
+        fi
+        adb_sh "$_ab_stop" >/dev/null 2>&1 && t "after_boot: stopped idle daemons on lowmem device ($_ab_stop)" || true
+    fi
     rm -f $SYS/sysfont.try       # 带着系统字体开机完成了（container.sh 的 sysfont_prepare）
     type lock_reset_check >/dev/null 2>&1 && lock_reset_check   # USB 上的锁屏密码重置文件（lock.sh）
     boot_data_check
@@ -394,6 +418,8 @@ after_boot() {
     trust_unlock      # 剪贴板可读（见 trust_unlock）
     # 默认桌面固定为 VeraHome（装了自带“桌面”入口的应用后，系统会让用户重新选）。cmd 走 binder，不起 JVM，约 0.1 秒。
     adb_sh 'cmd package set-home-activity com.veradroid.home/.HomeActivity' >/dev/null 2>&1
+    type vd_run_user_hook >/dev/null 2>&1 && ! ab_stopping && ( vd_run_user_hook on-afterboot.sh ) </dev/null >/dev/null 2>&1 3>&- &
+    ! ab_stopping && ( ota_temp_cleanup ) </dev/null >/dev/null 2>&1 3>&- &
     for _md in "$SYS/data/media" "$SYS/data/media/0"; do
         [ ! -L "$_md" ] && [ -d "$_md" ] && chmod 777 "$_md" 2>/dev/null   # init / vold 会把它们改回 770，传书和读书应用都要能进去
     done
@@ -589,6 +615,11 @@ RDME
         adb_sh 'settings put secure show_ime_with_hard_keyboard 1' >/dev/null 2>&1 &&
             t "after_boot: show_ime_with_hard_keyboard=1"
     fi
+    # 降低 Android 7.1 低存储告警阈值（默认 10%/500MB 对小容量 ext4 系统盘过高，易触发误报 INSTALL_FAILED_INSUFFICIENT_STORAGE）
+    if ! grep -q 'name="sys_storage_threshold_max_bytes" value="33554432"' "$SYS/data/system/users/0/settings_global.xml" 2>/dev/null; then
+        adb_sh 'settings put global sys_storage_threshold_percentage 2; settings put global sys_storage_threshold_max_bytes 33554432' >/dev/null 2>&1 &&
+            t "after_boot: storage threshold tuned (2% / 32MB)"
+    fi
     [ -n "$AB_ONCE" ] && [ -n "$ABV" ] && echo "$ABV" > $ABM
     # sleep 自己不拿 $LOG：stop.sh 杀掉这个子 shell 以后，孤儿 sleep 还开着系统盘上的日志，系统盘卸不掉
     # （模拟器 PW5 5.16.2.1.1：开机后 90 秒内停止，“after stop: USER STORE / USB NOT CLEAN ... holder=sleep 90”）
@@ -678,5 +709,17 @@ weread_xlog_tmpfs() {
         fi
     done
     [ "$_wx_cnt" -gt 0 ] && t "[weread-tmpfs] mounted $_wx_cnt dir(s) (uid=$_wx_u,gid=$_wx_g, ns=$_wx_ns)"
+    return 0
+}
+
+ota_temp_cleanup() {
+    [ -n "${SYS:-}" ] && [ -d "$SYS/data" ] && {
+        rm -rf "$SYS/data/app"/vmdl*.tmp 2>/dev/null || true
+        rm -f "$SYS/data/local/tmp"/*.apk "$SYS/data/local/tmp"/*.tar.gz "$SYS/data/local/tmp"/aot-*.tar.gz 2>/dev/null || true
+    }
+    [ -n "${VD:-}" ] && {
+        rm -f "$VD/state"/ota-*.tar.gz 2>/dev/null || true
+        [ -d "$VD/tmp" ] && rm -rf "$VD/tmp"/* 2>/dev/null || true
+    }
     return 0
 }

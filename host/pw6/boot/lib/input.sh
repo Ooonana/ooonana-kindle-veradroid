@@ -61,17 +61,24 @@ input_touch_start() {
     fi
     [ -x "$VD/bin/veradroid-input" ] || { t "input: veradroid-input missing, passing the raw touch screen through"; return 0; }
     case "$(cat /sys/class/input/$(basename "$REAL")/device/name 2>/dev/null)" in
-        *goodix*|*Goodix*|*single*)
-            # PW5's goodix-ts is single-touch (ABS_X/ABS_Y + BTN_TOUCH), not MT-B.
-            # Pass it through; the Android InputReader supports single-touch.
-            # Rotated (KFB_ROTATE != 0): the coordinates must be turned, so it goes through veradroid-input after all.
+        *goodix*|*Goodix*)
+            # KT7 (2026) / PW6-family goodix-ts is 10-finger MT-B (Slot 0..9, TrackingId 0..65535).
+            # Route through veradroid-input by default so pull-down panel & swipe-back gestures work;
+            # only bypass when KFB_TOUCH_RAW=1 is explicitly requested and unrotated.
+            if [ "${KFB_TOUCH_RAW:-0}" = 1 ] && [ "$(rot_deg)" = 0 ]; then
+                KFB_TOUCH=$REAL
+                chmod 666 "$KFB_TOUCH" 2>/dev/null
+                t "input: goodix -> raw $KFB_TOUCH (KFB_TOUCH_RAW=1, gestures disabled)"
+                return 0
+            fi ;;
+        *single*)
             if [ "$(rot_deg)" != 0 ]; then
-                t "input: goodix, rotated $(rot_deg): through veradroid-input"
+                t "input: single-touch, rotated $(rot_deg): through veradroid-input"
             else
-            KFB_TOUCH=$REAL
-            chmod 666 "$KFB_TOUCH" 2>/dev/null
-            t "input: single-touch goodix -> raw $KFB_TOUCH (gestures disabled)"
-            return 0
+                KFB_TOUCH=$REAL
+                chmod 666 "$KFB_TOUCH" 2>/dev/null
+                t "input: single-touch -> raw $KFB_TOUCH (gestures disabled)"
+                return 0
             fi ;;
     esac
     [ -e /dev/uinput ] || ln -s /dev/input/uinput /dev/uinput 2>/dev/null || true
@@ -91,7 +98,9 @@ input_touch_start() {
     if [ -n "$ACCELDEV" ] || [ "${HAS_ACCEL:-0}" = 1 ]; then ACCEL_HW=1; else ACCEL_HW=0; fi
     export ACCEL_HW
     : > $W/input.err   # 追加方式打开（同 epd.log：watchdog 的 log_cap 会截短它）
-    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge 120 --window ${G_WINDOW:-40} --edge-hold 100 --edge-swipe 80 --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg ${TAPDEV:+--tapdev $TAPDEV} ${KFB_KEYS:+--ptkeys $KFB_KEYS --ptmap ${PAGE_KEYS_MAP:-volume} --ptswap ${PAGE_KEYS_SWAP:-0}} ${ACCELDEV:+--accel $ACCELDEV --accel-mode ${ACCEL_MODE:-modern}} --rt ${INPUT_RT:-0} $(input_cpufreq_arg) $(type idle_vinput_args >/dev/null 2>&1 && idle_vinput_args) $(rot_args) >>$W/input.err 2>&1 &
+    _in_rt=${INPUT_RT:-20}
+    [ "$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)" -lt 2 ] && _in_rt=0
+    $VD/bin/veradroid-input $REAL $W/input.log $VD/boot/action.sh --w ${viewWidth:-1272} --h ${viewHeight:-1696} --edge 120 --edge-top 150 --window ${G_WINDOW:-30} --edge-hold 260 --edge-swipe 60 --edge-back ${KFB_EDGE_BACK:-1} --corner-ms $cm --flag $W/nogestures --inject $W/inject --gconf $W/gestures --fg $X/fg ${TAPDEV:+--tapdev $TAPDEV} ${KFB_KEYS:+--ptkeys $KFB_KEYS --ptmap ${PAGE_KEYS_MAP:-volume} --ptswap ${PAGE_KEYS_SWAP:-0}} ${ACCELDEV:+--accel $ACCELDEV --accel-mode ${ACCEL_MODE:-modern}} --rt $_in_rt $(input_cpufreq_arg) $(type idle_vinput_args >/dev/null 2>&1 && idle_vinput_args) $(rot_args) >>$W/input.err 2>&1 &
     echo $! > $W/input.pid
     # 每 50 毫秒看一次（以前 200 毫秒），最多仍是 4 秒
     i=0; while [ $i -lt 80 ]; do

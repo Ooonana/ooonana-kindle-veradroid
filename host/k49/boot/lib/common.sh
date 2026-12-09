@@ -14,8 +14,8 @@ SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系�
 # 先试 mount -o loop，不行就自己挑一个空闲节点用 busybox losetup 绑定。
 LOOPOPT_PLAIN=rw
 LOOPOPT_BASE=rw,noatime,nodiratime
-LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60
-case "$(uname -r)" in 3.*) LOOPOPT_PLAIN=rw,user_xattr; LOOPOPT_BASE=rw,noatime,nodiratime,user_xattr; LOOPOPT=rw,noatime,nodiratime,barrier=0,commit=60,user_xattr ;; esac
+LOOPOPT=rw,noatime,nodiratime,commit=60
+case "$(uname -r)" in 3.*) LOOPOPT_PLAIN=rw,user_xattr; LOOPOPT_BASE=rw,noatime,nodiratime,user_xattr; LOOPOPT=rw,noatime,nodiratime,commit=60,user_xattr ;; esac
 loop_mount() { # img dir
     { mount -o loop,$LOOPOPT "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_BASE "$1" "$2" 2>/dev/null || mount -o loop,$LOOPOPT_PLAIN "$1" "$2" 2>/dev/null || mount -o loop "$1" "$2" 2>/dev/null; } && return 0
     for d in /dev/loop/[0-9]* /dev/loop[0-9]*; do
@@ -121,7 +121,21 @@ storage_mount() {
         fi
         echo "-- $(date) e2fsck rc=$rc" >>/mnt/base-us/veradroid/logs/fsck.log
     fi
-    loop_mount "$SYSTEM_IMG" "$SYS" || return 1
+    _sm_ok=0
+    for _sm_try in 1 2 3; do
+        if loop_mount "$SYSTEM_IMG" "$SYS"; then _sm_ok=1; break; fi
+        for l in $(img_loops); do losetup -d "$(loop_dev $l)" 2>/dev/null; done
+        sleep 1
+    done
+    [ "$_sm_ok" = 1 ] || return 1
+    # Clean orphaned install temp dirs/APKs & excess crash dumps inside /data ext4 image to prevent false INSTALL_FAILED_INSUFFICIENT_STORAGE
+    rm -rf "$SYS/data/app"/vmdl*.tmp "$SYS/data/local/tmp"/*.apk 2>/dev/null || true
+    if [ -d "$SYS/data/tombstones" ]; then
+        for _tf in $(ls -t "$SYS/data/tombstones"/tombstone_* 2>/dev/null | sed -n '6,$p'); do rm -f "$_tf" 2>/dev/null || true; done
+    fi
+    if [ -d "$SYS/data/anr" ]; then
+        find "$SYS/data/anr" -type f -size +5120k -exec rm -f {} + 2>/dev/null || true
+    fi
     for l in $(img_loops); do
         [ -w "/sys/block/$l/queue/read_ahead_kb" ] && echo "${LOOP_READAHEAD_KB:-64}" > "/sys/block/$l/queue/read_ahead_kb" 2>/dev/null || true
     done
@@ -213,11 +227,39 @@ wifi_set() { # 0|1
     if [ -n "$wd" ]; then
         wn=$(wifi_dis wan); [ "$1" = 1 ] && wv=0 || wv=1
         echo "{ wan = (${wn:-0}), wifi = ($wv) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
+        [ "$1" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 0 >/dev/null 2>&1 || true
         # 用户明确要开 Wi-Fi 而飞行模式开着：只有关掉飞行模式 Wi-Fi 才会真的开（蓝牙按 Kindle 自己的规则恢复）
         [ "$1" = 1 ] && [ "$(vd_timeout 5 lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 1
     else vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
 }
+# 只修“不一致”（2026-12-07 P0，user_feedback #72）：Kindle 认为 Wi-Fi 开着，wifid 却停着（wifi_set 0 单独写过 enable 0，
+# 跨重启保留）= 原系统显示开着、却一直找不到网络，重启也不好。Kindle 认为关着时不动（用户在 Kindle 设置里一开就好）。
+wifi_wifid_heal() {
+    [ "$(wifi_state 2>/dev/null)" = 1 ] || return 0
+    [ "$(vd_timeout 5 lipc-get-prop com.lab126.wifid enable 2>/dev/null | tr -d ' \r\n')" = 0 ] || return 0
+    vd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 1 >/dev/null 2>&1 || true
+    type t >/dev/null 2>&1 && t "wifi: wifid enable was 0 while Kindle Wi-Fi is on, handed back (enable=1)"
+    return 0
+}
 wifi_restore_iface() {
+    # Honor user's explicit Wi-Fi OFF inside VeraDroid when returning to Kindle (KT6/5.18+ bug fix)
+    if [ -f "$W/wifi.useroff" ]; then
+        rm -f "$W/wifi.sleepoff" "$W/wifi.idleoff" 2>/dev/null
+        # 用户在 VeraDroid 里关的 Wi-Fi：回 Kindle 时不能留着 disableInterfaces wifi=1——Kindle 自己的设置界面看不到、打不开它，
+        # 重启后还在，原系统显示 Wi-Fi 开着却搜不到任何网络（2026-12-08 momo，诊断 #813 PW6）。换成 Kindle 界面里能直接打开的
+        # 飞行模式（wirelessEnable=0），Wi-Fi 照样是关的，用户在 Kindle 设置里一点就开。
+        if [ "$(wifi_dis wifi)" = 1 ]; then
+            wn=$(wifi_dis wan)
+            echo "{ wan = (${wn:-0}), wifi = (0) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1 || true
+            vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 0 >/dev/null 2>&1 || true
+            type t >/dev/null 2>&1 && t "wifi: user turned wifi off in VeraDroid; handed back to Kindle as airplane mode (switchable in Kindle settings), cleared disableInterfaces"
+        fi
+        return 0
+    fi
+    if [ -f "$W/wifi.sleepoff" ]; then
+        rm -f "$W/wifi.sleepoff"
+        wifi_set 1 >/dev/null 2>&1 || true
+    fi
     wd=$(wifi_dis wifi)
     if [ -n "$wd" ]; then
         wn=$(wifi_dis wan)
@@ -561,4 +603,14 @@ userstore_check() {
         { tail -n 60 "$VD/last-stop.log" 2>/dev/null; echo "$uc_line"; } > "$uc_t" 2>/dev/null && mv -f "$uc_t" "$VD/last-stop.log" 2>/dev/null || rm -f "$uc_t"
     fi
     [ -z "$uc_bad" ]
+}
+# 用户宿主插件钩子（/mnt/base-us/veradroid/plugins/hooks/{on-boot.sh,on-afterboot.sh,on-stop.sh}）：
+# 仅执行存在、非符号链接、具可执行权限的脚本，限时 15s，永不阻塞主流程
+vd_run_user_hook() { # hook_name
+    _uh="$VD/plugins/hooks/$1"
+    [ -f "$_uh" ] && [ ! -L "$_uh" ] && [ -x "$_uh" ] || return 0
+    _urc=0
+    vd_timeout 15 sh "$_uh" >>${LOG:-/dev/null} 2>&1 || _urc=$?
+    t "plugin hook $1 finished (rc=$_urc)"
+    return 0
 }

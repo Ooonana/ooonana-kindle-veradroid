@@ -234,7 +234,7 @@ final class LibraryPage {
         if (total == 0) {
             boolean klibSkip = "1".equals(HostLink.kv(HostLink.KFB + "ctl/status").get("klibskip"));
             String msg = searching ? (query.length() == 0 ? "" : "没有找到。")
-                : Lib.isEmpty() ? ("还没有书。\n\n点右上角菜单里的“传书”，用手机或电脑把书传进来；\n也可以把书放进 Kindle 的 documents 文件夹。"
+                : Lib.isEmpty() ? ("还没有书。\n\n点右上角菜单里的“手机管理”，用手机或电脑把书传进来；\n也可以把书放进 Kindle 的 documents 文件夹。"
                     + (klibSkip ? "\n\n（实验机型默认未挂载 Kindle 原机书库以保护原机书籍；如需查看，可在「设置 → 系统与性能 → 挂载 Kindle 原机书库」选择「只读挂载」并重启 Android）" : ""))
                 : "没有符合筛选条件的书。";
             TextView empty = Ui.text(a, msg, 18, false);

@@ -60,6 +60,8 @@ diag_save() {
     { for fl_k in flIntensity flMaxIntensity flRawIntensity flAuto alsLux currentAmberLevel; do echo "$fl_k=$(lipc-get-prop com.lab126.powerd $fl_k 2>&1)"; done
       for fl_d in /sys/class/backlight/*; do [ -d "$fl_d" ] && echo "${fl_d##*/}: brightness=$(cat $fl_d/brightness 2>/dev/null) actual=$(cat $fl_d/actual_brightness 2>/dev/null) max=$(cat $fl_d/max_brightness 2>/dev/null)"; done
       echo "-- ctl/status"; cat $X/ctl/status 2>/dev/null; } > $d/kindle-frontlight.txt 2>&1
+    { command -v powerd_test >/dev/null 2>&1 && vd_timeout 5 powerd_test -s 2>&1
+      echo "-- wakeup_sources"; cat /sys/kernel/debug/wakeup_sources 2>/dev/null || cat /proc/wakelocks 2>/dev/null; } > $d/kindle-powerd.txt 2>&1
     for f in version cmdline cpuinfo partitions filesystems modules devices buddyinfo vmstat zoneinfo slabinfo pagetypeinfo softirqs locks keys; do
         cat /proc/$f > $d/kindle-proc-$f.txt 2>/dev/null
     done
@@ -284,6 +286,16 @@ helpers_supervise() {
             ( bt_late_start ) </dev/null >>${LOG:-/dev/null} 2>&1 &
         fi
     fi
+    # BT_BRIDGE=auto：未运行 kindle-hid-passthrough 时，为晚连上的蓝牙输入设备（含原生蓝牙与 BTManager）自动拉起 vdbtkeys，
+    # 供 Android 侧（含 Button Mapper 等）接收蓝牙翻页键
+    if [ ! -f $W/bt.pid ] && [ ! -f $W/bt.auto ] && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/idlefz ] \
+       && type bt_mode >/dev/null 2>&1 && [ "$(bt_mode)" = auto ] \
+       && ! pgrep -f 'kindle-hid-passthrough' >/dev/null 2>&1 \
+       && type bt_input_present >/dev/null 2>&1 && bt_input_present \
+       && type bt_late_start >/dev/null 2>&1; then
+        t "bt: late bluetooth input device detected, starting key bridge"
+        ( bt_late_start ) </dev/null >>${LOG:-/dev/null} 2>&1 &
+    fi
     # KINDLE_UI=stop 期间 vdkaf 顶替 com.lab126.kaf：异常退出后电源键会永久失灵，立即拉起
     if [ "$(cat $FWD/mode 2>/dev/null)" = stop ] && [ -f $W/vdkaf.pid ] && ! alive $W/vdkaf.pid && [ ! -f $W/frozen ] && [ ! -f $W/restarting ] && [ ! -f $W/saver_frozen ] && [ ! -f $W/idlefz ] && type vdkaf_start >/dev/null 2>&1; then
         n=$(cat $W/vdkaf.restarts 2>/dev/null || echo 0)
@@ -339,6 +351,10 @@ bat_poke_tick() {
     bp_now=$(cut -d. -f1 ${BAT_UPTIME:-/proc/uptime})
     [ $((bp_now - ${BAT_POKE_T:-0})) -ge ${BAT_POKE_S:-180} ] || return 0
     BAT_POKE_T=$bp_now
+    # 同步 Kindle 原生 powerd battLevel 到 $X/ctl/batt，对齐 Kindle 桌面电量
+    bp_l=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+    bp_cg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)
+    type status_batt_write >/dev/null 2>&1 && status_batt_write "$bp_l" "$bp_cg"
     bp_st=
     for bp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
         [ "$(cat $bp_d/type 2>/dev/null)" = Battery ] && [ -r $bp_d/status ] && { bp_st=1; break; }
@@ -425,6 +441,7 @@ watchdog() {
             fi
         fi
         if [ ! -f $W/saver_frozen ] && [ ! -f $W/frozen ]; then
+            type sleep_charge_idle_tick >/dev/null 2>&1 && sleep_charge_idle_tick
             # 命令监听没了（FIFO 建不起来、被杀）：桌面的“返回 Kindle”、设置、手势全都没反应，只能重启 Kindle。重新起一个。
             alive $W/cmd.pid || { t "cmd listener gone, restarting it"; cmd_listen & echo $! > $W/cmd.pid; }
             # 显示桥 / 触摸前端没了（崩溃、被 OOM 杀掉）：以前没人管，屏幕永远停在最后一帧，或者 Android 再也收不到触摸，
@@ -434,14 +451,16 @@ watchdog() {
             type mem_keep_tick >/dev/null 2>&1 && { mem_keep_tick; bg_stop_tick; wifi_idle_tick; }
             # system_server 重启（Watchdog 杀掉后软重启）以后 ActivityManager 会把 lmkd 的门槛写回原厂的大屏手机档，
             # 512 MB 机型上前台的微信读书又会被反复杀掉（用户诊断）。pid 变了就重新设一次。
-            ss=$(pidof system_server 2>/dev/null | cut -d' ' -f1)
+            ss=$(pidof system_server 2>/dev/null); ss=${ss%% *}
             if [ -n "$ss" ]; then
-                case "$(sed 's/.*) //' /proc/$ss/stat 2>/dev/null)" in
+                _ss_st=; [ -r "/proc/$ss/stat" ] && read -r _ss_st < "/proc/$ss/stat" || true
+                case "${_ss_st#*) }" in
                     T*) t "watchdog: system_server ($ss) stuck in T state while unfrozen, sending SIGCONT"; kill -CONT $(ns_pids 2>/dev/null) 2>/dev/null ;;
                 esac
             fi
-            if [ -n "$ss" ] && [ "$ss" != "$(cat $W/ss.pid 2>/dev/null)" ]; then
-                [ -f $W/ss.pid ] && [ -f $W/booted ] && { t "system_server restarted ($(cat $W/ss.pid) -> $ss): re-tuning lmkd"; ( sleep 20; lmk_tune; i=0; while [ $i -lt 30 ] && [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" != 1 ]; do sleep 5; i=$((i+1)); done; trust_unlock; lmk_restart_steps "$ss" ) </dev/null >>$LOG 2>&1 & }
+            _ss_old=; [ -r "$W/ss.pid" ] && read -r _ss_old < "$W/ss.pid" || true
+            if [ -n "$ss" ] && [ "$ss" != "$_ss_old" ]; then
+                [ -f $W/ss.pid ] && [ -f $W/booted ] && { t "system_server restarted ($_ss_old -> $ss): re-tuning lmkd"; ( sleep 20; lmk_tune; i=0; while [ $i -lt 30 ] && [ "$(adb_sh 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')" != 1 ]; do sleep 5; i=$((i+1)); done; trust_unlock; lmk_restart_steps "$ss" ) </dev/null >>$LOG 2>&1 & }
                 { [ -f $W/booted ] || [ ! -f $W/ss.pid ]; } && echo "$ss" > $W/ss.pid   # a restart seen before booted is retried on the next tick (GitHub #42)
             fi
             # 兜底：只有 lmkd、没有内核 LMK 的 512 MB 机型（PW4 等 4.1 内核；有内核 LMK 的机型上面每轮的 lmk_kernel_tune 已经在纠正）
@@ -463,7 +482,7 @@ watchdog() {
             [ -f $W/booted ] && type appslim_tick >/dev/null 2>&1 && appslim_tick
             [ -f $W/booted ] && type weread_fg_protect >/dev/null 2>&1 && weread_fg_protect
         fi
-        type bat_log >/dev/null 2>&1 && bat_log
+        [ -f $W/saver_frozen ] || { type bat_log >/dev/null 2>&1 && bat_log; }
         if [ -f $W/saver_frozen ] || [ -f $W/frozen ]; then BAT_POKE_T=0; else bat_poke_tick; fi
         # 无线调试到时间自动关（webadmin.sh）。冻结时跳过，解冻后立刻触发
         [ -f $W/saver_frozen ] || [ -f $W/frozen ] || [ -f $W/idlefz ] || { type wa_adb_tick >/dev/null 2>&1 && wa_adb_tick; }

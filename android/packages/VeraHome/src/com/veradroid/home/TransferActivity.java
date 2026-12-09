@@ -5,12 +5,14 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -22,7 +24,9 @@ import java.util.Map;
  */
 public class TransferActivity extends Activity {
     private final Handler handler = new Handler();
-    private TextView state, url, pin, tasks;
+    private TextView state, url, pin, tasks, qrHint;
+    private ImageView qrView;
+    private String lastQrUrl = "";
     private TextView startBtn, copyBtn;
     private Transfer transfer;
 
@@ -50,7 +54,7 @@ public class TransferActivity extends Activity {
         top.addView(Icons.bar(this, Icons.Kind.BACK, 30, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView title = Ui.text(this, "传输与管理", 26, true);
+        TextView title = Ui.text(this, "从手机管理", 26, true);
         title.setPadding(dp(12), 0, 0, 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(top);
@@ -70,6 +74,22 @@ public class TransferActivity extends Activity {
         pin.setPadding(0, dp(2), 0, dp(6));
         page.addView(pin);
 
+        qrView = new ImageView(this);
+        qrView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qrView.setBackgroundColor(Color.WHITE);
+        qrView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(dp(200), dp(200));
+        qlp.gravity = Gravity.CENTER_HORIZONTAL;
+        qlp.topMargin = dp(6);
+        qlp.bottomMargin = dp(4);
+        page.addView(qrView, qlp);
+
+        qrHint = Ui.text(this, "手机扫码免输 PIN，直接打开管理网页", 14, false);
+        qrHint.setGravity(Gravity.CENTER_HORIZONTAL);
+        qrHint.setPadding(0, 0, 0, dp(6));
+        qrHint.setVisibility(View.GONE);
+        page.addView(qrHint);
+
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
@@ -84,9 +104,9 @@ public class TransferActivity extends Activity {
         bp.leftMargin = dp(8);
         buttons.addView(copyBtn, bp);
         page.addView(buttons);
-        if (Blocks.on(this)) {   // 方块风格：状态、地址、PIN 放进一个双线框，按钮在框下面
+        if (Blocks.on(this)) {   // 方块风格：状态、地址、PIN 与二维码放进一个双线框，按钮在框下面
             int at = page.indexOfChild(state);
-            LinearLayout card = Blocks.boxed(this, state, url, pin);
+            LinearLayout card = Blocks.boxed(this, state, url, pin, qrView, qrHint);
             page.addView(card, at, Blocks.match());
             ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = dp(12);
         }
@@ -120,8 +140,10 @@ public class TransferActivity extends Activity {
             Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
             String ip = st.get("lanip");
             if (ip == null || ip.length() == 0) ip = st.get("ip");
-            set(url, ip == null || ip.length() == 0 ? "正在获取 Wi-Fi 地址…（先连上 Wi-Fi）" : "http://" + ip + ":" + transfer.port());
+            String fullUrl = (ip == null || ip.length() == 0) ? "" : ("http://" + ip + ":" + transfer.port());
+            set(url, fullUrl.length() == 0 ? "正在获取 Wi-Fi 地址…（先连上 Wi-Fi）" : fullUrl);
             set(pin, "PIN  " + transfer.pin());
+            updateQr(fullUrl.length() == 0 ? "" : (fullUrl + "/?pin=" + transfer.pin()));
             StringBuilder sb = new StringBuilder();
             String t = transfer.statusText();
             if (t != null && t.length() > 0) sb.append(t);
@@ -131,8 +153,27 @@ public class TransferActivity extends Activity {
             String err = transfer.lastError();
             set(url, "");
             set(pin, "");
+            updateQr("");
             // 以前打不开时只写“传输已关闭”，点“打开传输”也没有任何反应（老机型 0.8.10 用户报告）
             set(tasks, err.length() == 0 ? "" : "上次没打开：" + err + "。点“打开传输”再试；还不行请在设置里上传诊断日志。");
+        }
+    }
+
+    private void updateQr(String u) {
+        if (qrView == null) return;
+        if (u == null || !u.startsWith("http")) {
+            lastQrUrl = "";
+            qrView.setVisibility(View.GONE);
+            if (qrHint != null) qrHint.setVisibility(View.GONE);
+            return;
+        }
+        if (u.equals(lastQrUrl)) return;
+        Bitmap bm = QrGen.make(u, dp(200));
+        if (bm != null) {
+            lastQrUrl = u;
+            qrView.setImageBitmap(bm);
+            qrView.setVisibility(View.VISIBLE);
+            if (qrHint != null) qrHint.setVisibility(View.VISIBLE);
         }
     }
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.home;
 
 import android.app.Notification;
@@ -122,7 +123,7 @@ final class Panel {
     // 第一屏的圆形开关（设置里可以自己挑 3 到 6 个、排顺序，键 quick）：id -> 开关
     private final java.util.Map<String, Round> quick = new java.util.LinkedHashMap<String, Round>();
     static final String[] QUICK_ID = { "wifi", "bt", "invert", "clear", "settings", "clean", "xfer", "shot", "kindle", "anim", "switch", "restart", "stop", "lightf", "home", "rotate" };
-    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "反色", "清残影", "全部设置", "清后台", "传书", "截图", "回 Kindle", "翻页动画", "切换应用", "重启", "关机", "浅色过滤", "回桌面", "旋转" };
+    static final String[] QUICK_NAME = { "Wi-Fi", "蓝牙", "反色", "清残影", "全部设置", "清后台", "手机管理", "截图", "回 Kindle", "翻页动画", "切换应用", "重启安卓", "关闭安卓", "浅色过滤", "回桌面", "旋转" };
     /** 浅色过滤（宿主 KFB_LIGHTF）：比阈值浅的颜色变纯白（epd.c build_lut）；深色加深（KFB_DARKEN）：其余部分再压深一档 */
     static final String[] LIGHTF_L = { "关", "弱", "中", "强" };
     static final String[] LIGHTF_V = { "0", "1", "2", "3" };
@@ -144,12 +145,12 @@ final class Panel {
     private int animOn = 0;          // 宿主的 KFB_ANIM_MODE：0 = 关，1–5 = 开（跟随手势 / 左右上下滑）
     private int animLast = 1;        // 上次打开时用的模式，重新打开时恢复它（不再一律改成 1）
     private String seenStatus = null;  // 上次画面板时 status + settings 的原文：没变就不再画一遍（墨水屏）
-    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0, lastModeSetAt = 0;
+    private long lastLightSetAt = 0, lastWarmSetAt = 0, lastBtSetAt = 0, lastModeSetAt = 0, lastWifiSetAt = 0;
     private boolean offArmed;
 
     private static final String[] CONTRAST = { "1.0", "1.3", "1.6", "1.9", "2.2" };
     private static final String[] MODE_V = { "0", "1", "2" };
-    private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20" };   // 8 是宿主默认值，必须在表里
+    private static final String[] FLASH_V = { "0", "1", "3", "6", "8", "10", "20", "50", "100" };   // 8 是宿主默认值，必须在表里
     private static final int[] SLEEP_S = { 300, 600, 1800, 3600 };
     private static final float[] FONT_S = { AppFont.VALUES[1], AppFont.VALUES[2], AppFont.VALUES[3], AppFont.VALUES[4] };
 
@@ -310,6 +311,7 @@ final class Panel {
     private final class Round extends LinearLayout {
         private final Icons.IconView icon;
         private final View disc;
+        private final TextView label;
         private boolean on;
 
         Round(Icons.Kind kind, String caption, View.OnClickListener l) {
@@ -328,6 +330,7 @@ final class Panel {
             t.setSingleLine(true);
             t.setPadding(0, dp(4), 0, 0);
             addView(t);
+            label = t;
             paint();
             setClickable(true);
             setOnClickListener(l);
@@ -344,6 +347,7 @@ final class Panel {
         }
 
         void set(boolean v) { if (v != on) { on = v; paint(); } }
+        void setLabel(String s) { if (s != null && !s.contentEquals(label.getText())) label.setText(s); }
     }
 
     /** 方框打勾的复选框，自己画（系统的 CheckBox 带灰色和动画）。 */
@@ -488,7 +492,7 @@ final class Panel {
         if (fresh) { seenStatus = null; readStatus(); }   // 新搭的控件按当前状态填一次
         if (idx == P_DISPLAY) readLocal();
         if (idx == P_NOTES) loadNotes();
-        if (idx == P_MORE && offArmed) { offArmed = false; offLabel.setText("关机"); }
+        if (idx == P_MORE && offArmed) { offArmed = false; offLabel.setText("关闭安卓"); }
     }
 
     private void buildMain(LinearLayout p) {
@@ -569,7 +573,7 @@ final class Panel {
             @Override public void onClick(View v) { show(P_DISPLAY); }
         }));
         p.addView(Ui.rule(ctx, 1, Color.BLACK));
-        p.addView(nav("更多", "传书、休眠、切换应用、关机", new View.OnClickListener() {
+        p.addView(nav("更多", "手机管理、休眠、切换应用、关闭安卓", new View.OnClickListener() {
             @Override public void onClick(View v) { show(P_MORE); }
         }));
     }
@@ -594,7 +598,7 @@ final class Panel {
     }
 
     private void quickAction(String id) {
-        if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; HostLink.cmd("wifi " + wifiOn); paintToggles(); }
+        if ("wifi".equals(id)) { wifiOn = wifiOn == 1 ? 0 : 1; lastWifiSetAt = android.os.SystemClock.uptimeMillis(); HostLink.cmd("wifi " + wifiOn); paintToggles(); }
         else if ("bt".equals(id)) toggleBt();
         else if ("invert".equals(id)) { invertOn = invertOn == 1 ? 0 : 1; HostLink.cmd("invert"); paintToggles(); }
         else if ("rotate".equals(id)) {
@@ -622,11 +626,13 @@ final class Panel {
                 d.show();
             } else {
                 BlocksSettings.applyRotation(ctx, order[fIdx]);
+                Round rot = quick.get("rotate");
+                if (rot != null) rot.setLabel("旋转 " + newDeg + "°");
                 VeraToast.show(ctx, "旋转已切换为：" + BlocksSettings.ROTATE_L[fIdx]);
             }
         }
         else if ("clear".equals(id)) {
-            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影（文石的“刷新”也是这样等）
+            // 先收起面板、等它从屏幕上下去（约 0.5 秒）再整屏刷新：以前面板还在时就刷，刷完收起面板又在那块留下残影
             finish();
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
@@ -690,14 +696,14 @@ final class Panel {
     /** “显示”：真·文石 BOOX 电子墨水中心，4 档一键模式与设置页完全同步，全部即时生效。 */
     private static final String[] BOOX_SMOOTH_V = { "3", "2", "1", "4" };
     private void buildDisplay(LinearLayout p) {
-        mode = new Seg(ctx, new String[] { "高清阅读", "日常均衡", "极速滑屏", "超级极速" }, 15, new Seg.Listener() {
+        mode = new Seg(ctx, new String[] { "高清阅读", "日常均衡", "快速滑屏", "极速 A2" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) {
                 lastModeSetAt = android.os.SystemClock.uptimeMillis();
                 HostLink.settings("KFB_SMOOTH=" + BOOX_SMOOTH_V[i] + "\n");
             }
         });
         p.addView(labeled("刷新模式", mode, 76));
-        flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页", "10 页", "20 页" }, 15, new Seg.Listener() {
+        flash = new Seg(ctx, new String[] { "不全刷", "每页", "3 页", "6 页", "8 页", "10 页", "20 页", "50 页", "100 页" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) { HostLink.settings("KFB_FLASH=" + FLASH_V[i] + "\n"); }
         });
         p.addView(labeled("整屏刷新", flash, 76));
@@ -731,7 +737,7 @@ final class Panel {
         p.addView(two);
         p.addView(new View(ctx), new LinearLayout.LayoutParams(1, 0, 1));
         p.addView(Ui.rule(ctx, 1, Color.BLACK));
-        // 每个应用单独一套显示效果（文石的“应用优化”）：针对打开面板前正在用的那个应用
+        // 每个应用单独一套显示效果：针对打开面板前正在用的那个应用
         p.addView(nav("当前应用的优化", "刷新、全刷、对比度、字号，只对这一个应用生效", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String pkg = Cleaner.foregroundApp(ctx);
@@ -750,7 +756,7 @@ final class Panel {
 
     private void buildMore(LinearLayout p) {
         LinearLayout xr = row();
-        xr.addView(Ui.text(ctx, "传书", 16, false));
+        xr.addView(Ui.text(ctx, "手机管理", 16, false));
         xferLine = Ui.text(ctx, "", 14, true);
         xferLine.setPadding(dp(12), 0, dp(8), 0);
         xferLine.setSingleLine(true);
@@ -793,9 +799,9 @@ final class Panel {
             }
         }));
         addCell(go2, bigButton("回 Kindle", new View.OnClickListener() { @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); } }));
-        offLabel = (TextView) bigButton("关机", new View.OnClickListener() {
+        offLabel = (TextView) bigButton("关闭安卓", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (!offArmed) { offArmed = true; offLabel.setText("再点一次关机"); return; }
+                if (!offArmed) { offArmed = true; offLabel.setText("再点一次关闭安卓"); return; }
                 HostLink.cmd("stop");
             }
         });
@@ -886,7 +892,7 @@ final class Panel {
         if (nowMs - lastLightSetAt > 1500L && light.getValue() != HostLink.num(st, "light", 0)) light.setValue(HostLink.num(st, "light", 0));
         if (warm.getMax() != max) warm.setMax(max);
         if (nowMs - lastWarmSetAt > 1500L && warm.getValue() != HostLink.num(st, "warmth", 0)) warm.setValue(HostLink.num(st, "warmth", 0));
-        wifiOn = HostLink.num(st, "wifi", 1);
+        if (nowMs - lastWifiSetAt > 3000L) wifiOn = HostLink.num(st, "wifi", 1);
         invertOn = HostLink.num(st, "invert", 0);
         if (nowMs - lastBtSetAt > 5000L) btOn = HostLink.num(st, "bton", 0);
         try { animOn = Integer.parseInt(cfg.get("KFB_ANIM_MODE")); } catch (Throwable ignored) { animOn = 0; }
@@ -894,7 +900,15 @@ final class Panel {
         lightfOn = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_LIGHTF", 0)));
         if (lightfOn > 0) lightfLast = lightfOn;
         paintToggles();
-        if (mode != null && nowMs - lastModeSetAt > 3000L) pick(mode, BOOX_SMOOTH_V, cfg.get("KFB_SMOOTH"), 1);
+        if (mode != null && nowMs - lastModeSetAt > 3000L) {
+            String curSm = cfg.get("KFB_SMOOTH");
+            int mIdx = -1;
+            if (curSm == null || curSm.length() == 0) mIdx = 1;
+            else if (!"0".equals(curSm)) {
+                for (int i = 0; i < BOOX_SMOOTH_V.length; i++) if (BOOX_SMOOTH_V[i].equals(curSm)) { mIdx = i; break; }
+            }
+            mode.select(mIdx);
+        }
         if (flash != null) pick(flash, FLASH_V, cfg.get("KFB_FLASH"), 0);
         String c = cfg.get("KFB_CONTRAST");
         contrastIdx = nearest(CONTRAST, c, 1);
@@ -935,6 +949,11 @@ final class Panel {
         on("anim", animOn > 0);
         on("lightf", lightfOn > 0);
         on("xfer", t.running());
+        Round rot = quick.get("rotate");
+        if (rot != null) {
+            int curDeg = HostLink.num(HostLink.kv(HostLink.KFB + "settings"), "KFB_ROTATE", 0);
+            rot.setLabel("旋转 " + curDeg + "°");
+        }
         if (animToggle != null) animToggle.set(animOn > 0);
         if (xferToggle != null) xferToggle.set(t.running());
         if (xferLine != null) {

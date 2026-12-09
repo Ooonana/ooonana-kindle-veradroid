@@ -29,7 +29,7 @@ esac
 # 下面这一块和 auto-update.sh、bootstrap.sh 里的是同一份代码（tests/dl-resilience-test.sh 逐个比对）。
 TMP=/tmp/vd-update.$$; rm -rf "$TMP"; mkdir -p "$TMP" 2>/dev/null
 trap 'rm -f "$BSF"; rm -rf "$TMP"' EXIT
-curl_do() { curl "$@"; }
+curl_do() { curl -4 --http1.1 "$@"; }
 vlog() { echo "$(date) update: $*" >> "$LOG" 2>/dev/null; }
 vp_now() { date +%s; }
 # BEGIN vd_mirrors
@@ -95,13 +95,13 @@ vdm_get() {
         g_a=0
         while [ $g_a -lt 2 ]; do
             g_a=$((g_a + 1)); g_t0=$(date +%s); g_rc=0
-            curl_do -fsSL --connect-timeout 10 --max-time 120 --speed-limit 1024 --speed-time 30 -C - -o "$g_o" "$g_c" 2>/dev/null || g_rc=$?
+            curl_do -fsSL --connect-timeout 10 --max-time 120 --speed-limit 2048 --speed-time 20 -C - -o "$g_o" "$g_c" 2>/dev/null || g_rc=$?
             if [ "$g_rc" = 0 ] && [ -s "$g_o" ] && { [ -z "$g_ck" ] || "$g_ck" "$g_o"; }; then
                 [ "$g_c" = "$g_u" ] || vlog "$VDM_WHAT from the mirror $(vd_host "$g_c")"; return 0
             fi
             [ "$g_rc" != 0 ] || g_rc=22   # curl 说成功了但内容不对（不完整 / 不是脚本）：算失败，丢掉重来
             vlog "dlfail mirror=$(vd_host "$g_c") curl=$g_rc elapsed=$(( $(date +%s) - g_t0 ))s ($VDM_WHAT)"
-            case "$g_rc" in 18|28|100|102|56|7|35|52|55) ;; *) rm -f "$g_o"; break ;; esac   # 断线 / 超时 / 连不上：留着已下的部分接着下；其余的从头来
+            case "$g_rc" in 18|28|100|102|56|7|35|52|55) ;; 33) rm -f "$g_o" ;; 22) [ -s "$g_o" ] && rm -f "$g_o" || { rm -f "$g_o"; break; } ;; *) rm -f "$g_o"; break ;; esac   # 断线 / 超时 / 连不上：留着已下的部分接着下；416 清掉重来；其余的换源
             sleep 2
         done
         vd_bad "$(vd_host "$g_c")"

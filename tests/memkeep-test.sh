@@ -126,6 +126,17 @@ out2=$(W=$T/w X=$T/x SYS=$T/sys D=$T/dump sh -c '
     echo "W $(tr "\n" ";" < $W/sig) | $(tr "\n" "," < $W/memfg.frozen)"
     : > $W/sig; bg_thaw_all
     echo "X $(tr "\n" ";" < $W/sig) | $([ -f $W/memfg.frozen ] && echo kept || echo gone)"
+    # Safe exclusions: transfer/audio/BT/TTS packages must never be frozen
+    rm -f $W/memfg.* $W/sig; date() { echo 600; }
+    bg_pkg_pids() { case "$1" in com.foo.tts) echo 401 ;; com.bar.bluetooth) echo 402 ;; com.baz.reader) echo 403 ;; esac; }
+    BG_FREEZE=1; mem_fg com.foo.tts; mem_fg com.bar.bluetooth; mem_fg com.baz.reader; mem_fg home
+    date() { echo 630; }
+    echo 8080 > $W/fwd.port; bg_freeze_sweep
+    echo "Y1 $(tr "\n" ";" < $W/sig) | $(tr "\n" "," < $W/memfg.frozen 2>/dev/null)"
+    rm -f $W/fwd.port; touch $W/bt.audio; bg_freeze_sweep
+    echo "Y2 $(tr "\n" ";" < $W/sig) | $(tr "\n" "," < $W/memfg.frozen 2>/dev/null)"
+    rm -f $W/bt.audio; bg_freeze_sweep
+    echo "Y3 $(tr "\n" ";" < $W/sig) | $(tr "\n" "," < $W/memfg.frozen 2>/dev/null)"
 ' 2>&1)
 expect2() { printf '%s\n' "$out2" | grep -qxF "$1" || fail "expected '$1' in:
 $out2"; }
@@ -141,4 +152,7 @@ expect2 "V0  | "
 expect2 "V KILL -STOP 201 202; | com.five,"
 expect2 "W KILL -CONT 201 202;KILL -STOP 301; | com.other,"
 expect2 "X KILL -CONT 301; | gone"
+expect2 "Y1  | "
+expect2 "Y2  | "
+expect2 "Y3 KILL -STOP 403; | com.baz.reader,"
 echo "memkeep-test: ok"

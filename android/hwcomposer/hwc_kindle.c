@@ -284,10 +284,11 @@ static inline void row565(uint32_t *d, const uint16_t *s, int w)
     }
 }
 
-/* RGBA/RGBX8888 (bytes R,G,B,X) -> Y8 grayscale (exact luma formula matching display/epd.c: (77*R + 151*G + 28*B) >> 8) */
-static void rgba_to_y8_row(uint8_t *dst, const uint8_t *src, int w)
+/* Fused RGBA/RGBX8888 -> Y8 + dirty-check-and-store directly into dst (zero scratch row,
+   read-only on unchanged 16px blocks). Returns 1 if any pixel in row changed. */
+static int rgba_to_y8_diff_row(uint8_t *dst, const uint8_t *src, int w)
 {
-    int i = 0;
+    int i = 0, dirty = 0;
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
     for (; i + 16 <= w; i += 16, src += 64) {
@@ -295,17 +296,25 @@ static void rgba_to_y8_row(uint8_t *dst, const uint8_t *src, int w)
         uint16x8_t lo = vmull_u8(vget_low_u8(v.val[0]), cr), hi = vmull_u8(vget_high_u8(v.val[0]), cr);
         lo = vmlal_u8(lo, vget_low_u8(v.val[1]), cg); hi = vmlal_u8(hi, vget_high_u8(v.val[1]), cg);
         lo = vmlal_u8(lo, vget_low_u8(v.val[2]), cb); hi = vmlal_u8(hi, vget_high_u8(v.val[2]), cb);
-        vst1q_u8(dst + i, vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8)));
+        uint8x16_t y8 = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
+        uint64x2_t eq64 = vreinterpretq_u64_u8(vceqq_u8(y8, vld1q_u8(dst + i)));
+        if ((vgetq_lane_u64(eq64, 0) & vgetq_lane_u64(eq64, 1)) != ~0ULL) {
+            vst1q_u8(dst + i, y8);
+            dirty = 1;
+        }
     }
 #endif
-    for (; i < w; i++, src += 4)
-        dst[i] = (uint8_t)((77u * src[0] + 151u * src[1] + 28u * src[2]) >> 8);
+    for (; i < w; i++, src += 4) {
+        uint8_t y = (uint8_t)((77u * src[0] + 151u * src[1] + 28u * src[2]) >> 8);
+        if (dst[i] != y) { dst[i] = y; dirty = 1; }
+    }
+    return dirty;
 }
 
-/* RGB565 -> Y8 grayscale directly without intermediate RGBA expansion */
-static void rgb565_to_y8_row(uint8_t *dst, const uint16_t *src, int w)
+/* Fused RGB565 -> Y8 + dirty-check-and-store directly into dst (read-only on unchanged 8px blocks). */
+static int rgb565_to_y8_diff_row(uint8_t *dst, const uint16_t *src, int w)
 {
-    int i = 0;
+    int i = 0, dirty = 0;
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     const uint8x8_t cr = vdup_n_u8(77), cg = vdup_n_u8(151), cb = vdup_n_u8(28);
     const uint16x8_t mask6 = vdupq_n_u16(0x3fu), mask5 = vdupq_n_u16(0x1fu);
@@ -320,15 +329,22 @@ static void rgb565_to_y8_row(uint8_t *dst, const uint16_t *src, int w)
         uint16x8_t acc = vmull_u8(r8, cr);
         acc = vmlal_u8(acc, g8, cg);
         acc = vmlal_u8(acc, b8, cb);
-        vst1_u8(dst + i, vshrn_n_u16(acc, 8));
+        uint8x8_t y8 = vshrn_n_u16(acc, 8);
+        uint64_t eq64 = vget_lane_u64(vreinterpret_u64_u8(vceq_u8(y8, vld1_u8(dst + i))), 0);
+        if (eq64 != ~0ULL) {
+            vst1_u8(dst + i, y8);
+            dirty = 1;
+        }
     }
 #endif
     for (; i < w; i++) {
         uint32_t p = src[i];
         uint32_t r = (p >> 11) & 31u, g = (p >> 5) & 63u, b = p & 31u;
         r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2);
-        dst[i] = (uint8_t)((77u * r + 151u * g + 28u * b) >> 8);
+        uint8_t y = (uint8_t)((77u * r + 151u * g + 28u * b) >> 8);
+        if (dst[i] != y) { dst[i] = y; dirty = 1; }
     }
+    return dirty;
 }
 
 /* Expand Y8 back to RGBX8888 when transitioning from Y8 overlay back to a rare GLES fallback frame */
@@ -379,8 +395,27 @@ static void row_layer(const struct ctx *c, uint32_t *row, const hwc_layer_1_t *l
     if (bpp == 0) {                       /* dim: premultiplied black at alpha a over what is there */
         uint32_t a = (uint32_t)dim_alpha(c, l);
         if (a == 0) return;
+        int x = 0;
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+        const uint8x8_t via = vdup_n_u8((uint8_t)(255u - a));
+        const uint8x8_t va  = vdup_n_u8((uint8_t)a);
+        const uint16x8_t v128 = vdupq_n_u16(128u);
+        uint8_t *db = (uint8_t *)d;
+        for (; x + 8 <= w; x += 8, db += 32) {
+            uint8x8x4_t p = vld4_u8(db);
+            uint16x8_t t0 = vaddq_u16(vmull_u8(p.val[0], via), v128);
+            uint16x8_t t1 = vaddq_u16(vmull_u8(p.val[1], via), v128);
+            uint16x8_t t2 = vaddq_u16(vmull_u8(p.val[2], via), v128);
+            uint16x8_t t3 = vaddq_u16(vmull_u8(p.val[3], via), v128);
+            p.val[0] = vshrn_n_u16(vaddq_u16(t0, vshrq_n_u16(t0, 8)), 8);
+            p.val[1] = vshrn_n_u16(vaddq_u16(t1, vshrq_n_u16(t1, 8)), 8);
+            p.val[2] = vshrn_n_u16(vaddq_u16(t2, vshrq_n_u16(t2, 8)), 8);
+            p.val[3] = vadd_u8(va, vshrn_n_u16(vaddq_u16(t3, vshrq_n_u16(t3, 8)), 8));
+            vst4_u8(db, p);
+        }
+#endif
         uint32_t px = a << 24;
-        for (int x = 0; x < w; x++) d[x] = blend_px(px, d[x]);
+        for (; x < w; x++) d[x] = blend_px(px, d[x]);
         return;
     }
     sx += l->sourceCropi.left;                              /* crop offset (windows with surface insets) */
@@ -543,7 +578,34 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
             int y0 = -1, y1 = 0;
             const size_t rb4 = (size_t)c->w * 4;
             const size_t rby = (size_t)c->w;
-            for (int y = 0; y < c->h; y++) {
+            /* Hoisted single-opaque-fullscreen-layer fast path (HWC 1.1 safe: scans all rows, skips per-row layer loop) */
+            const hwc_layer_1_t *solo = NULL;
+            if (top - first == 1 && st[first] && bp[first] != 0) {
+                const hwc_layer_1_t *l0 = &list->hwLayers[first];
+                if ((bp[first] != 4 || l0->blending == HWC_BLENDING_NONE) &&
+                    l0->displayFrame.left <= 0 && l0->displayFrame.right >= c->w &&
+                    vis_y0[first] <= 0 && vis_y1[first] >= c->h)
+                    solo = l0;
+            }
+            if (solo) {
+                const struct vd_handle *sh = (const struct vd_handle *)solo->handle;
+                const int sst = st[first], sbp = bp[first];
+                const size_t sx = (size_t)(solo->sourceCropi.left - solo->displayFrame.left);
+                const int yoff = solo->sourceCropi.top - solo->displayFrame.top;
+                const uint8_t *sbase = (const uint8_t *)(uintptr_t)sh->base;
+                for (int y = 0; y < c->h; y++) {
+                    size_t sy = (size_t)(y + yoff);
+                    uint8_t *d = dst + (size_t)y * rby;
+                    int chg = (sbp == 4)
+                        ? rgba_to_y8_diff_row(d, sbase + (sy * sst + sx) * 4, c->w)
+                        : rgb565_to_y8_diff_row(d, (const uint16_t *)(sbase + (sy * sst + sx) * 2), c->w);
+                    if (chg) {
+                        if (y0 < 0) y0 = y;
+                        y1 = y + 1;
+                    }
+                }
+                c->n_rows_direct += (unsigned long)c->h;
+            } else for (int y = 0; y < c->h; y++) {
                 int base = -1, nvis = 0;
                 unsigned char vis[32];
                 for (size_t i = top; i-- > first;) {
@@ -560,6 +622,8 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
                     if (k == 2 && fullw) { base = (int)i; break; }
                     vis[nvis++] = (unsigned char)i;
                 }
+                uint8_t *d = dst + (size_t)y * rby;
+                int chg;
                 if (base >= 0 && nvis == 0 && list->hwLayers[base].displayFrame.left <= 0) {
                     const hwc_layer_1_t *l = &list->hwLayers[base];
                     const struct vd_handle *h = (const struct vd_handle *)l->handle;
@@ -567,10 +631,10 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
                     size_t sx = (size_t)(l->sourceCropi.left - l->displayFrame.left);
                     if (bp[base] == 4) {
                         const uint8_t *src = (const uint8_t *)(uintptr_t)h->base + (sy * st[base] + sx) * 4;
-                        rgba_to_y8_row(c->y8row, src, c->w);
+                        chg = rgba_to_y8_diff_row(d, src, c->w);
                     } else {
                         const uint16_t *src = (const uint16_t *)((const uint8_t *)(uintptr_t)h->base + (sy * st[base] + sx) * 2);
-                        rgb565_to_y8_row(c->y8row, src, c->w);
+                        chg = rgb565_to_y8_diff_row(d, src, c->w);
                     }
                     c->n_rows_direct++;
                 } else {
@@ -578,12 +642,10 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
                     else memset(c->rowbuf, 0, rb4);
                     for (int j = nvis; j-- > 0;)
                         row_layer(c, c->rowbuf, &list->hwLayers[vis[j]], st[vis[j]], bp[vis[j]], y);
-                    rgba_to_y8_row(c->y8row, (const uint8_t *)c->rowbuf, c->w);
+                    chg = rgba_to_y8_diff_row(d, (const uint8_t *)c->rowbuf, c->w);
                     c->n_rows_blend++;
                 }
-                uint8_t *d = dst + (size_t)y * rby;
-                if (memcmp(d, c->y8row, rby)) {
-                    memcpy(d, c->y8row, rby);
+                if (chg) {
                     if (y0 < 0) y0 = y;
                     y1 = y + 1;
                 }

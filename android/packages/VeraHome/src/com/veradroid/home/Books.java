@@ -238,10 +238,10 @@ final class Books {
         addFont(out, "/system/fonts/DroidSansFallback.ttf", "系统黑体");
         addFont(out, "/system/fonts/DroidSansMono.ttf", "等宽");
         org.json.JSONObject storeNames = null;
-        for (String dir : new String[] { "/data/media/0/KindleFonts", "/data/media/0/Fonts" }) {
+        for (String dir : new String[] { "/data/media/0/KindleFonts", "/data/media/0/KindleUserFonts", "/data/media/0/Fonts" }) {
             File[] fs = new File(dir).listFiles();
             if (fs == null) continue;
-            boolean isUserFonts = dir.endsWith("/Fonts");
+            boolean isUserFonts = dir.endsWith("/Fonts") || dir.endsWith("/KindleUserFonts");
             if (isUserFonts && storeNames == null) storeNames = FontStoreActivity.names();
             for (File f : fs) {
                 String n = f.getName().toLowerCase(Locale.US);

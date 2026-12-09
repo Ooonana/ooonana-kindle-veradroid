@@ -41,6 +41,7 @@ public class BluetoothActivity extends Activity {
     private LinearLayout list;
     private TextView status, power, bridge;
     private View powerBtn, bridgeBtn;
+    private TextView scanBtn;
     private Seg map, swap;
     private CtlWatch.Listener watch;
     private String lastList = null, lastStatus = null, lastResult = null;
@@ -48,6 +49,7 @@ public class BluetoothActivity extends Activity {
     private long busySince;
     private int busySecs;
     private String busyOp = "", busyName = "";
+    private String pendingCmd = null, pendingName = null, pendingMsg = null;
     private final List<String[]> devices = new ArrayList<String[]>();
 
     static void open(Context c) {
@@ -73,9 +75,12 @@ public class BluetoothActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
         root.setPadding(dp(18), dp(12), dp(18), dp(12));
         blk = Blocks.on(this);
-        if (blk) Blocks.headInto(this, root, "Bluetooth / page turner", "蓝牙翻页器", Blocks.button(this, "扫描", true, new View.OnClickListener() {
-            @Override public void onClick(View v) { scan(); }
-        }));
+        if (blk) {
+            scanBtn = Blocks.button(this, "扫描", true, new View.OnClickListener() {
+                @Override public void onClick(View v) { if (busy && "scan".equals(busyOp)) stopScan(); else scan(); }
+            });
+            Blocks.headInto(this, root, "Bluetooth / page turner", "蓝牙翻页器", scanBtn);
+        }
         else {
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
@@ -84,9 +89,10 @@ public class BluetoothActivity extends Activity {
         }));
         TextView t = Ui.text(this, "蓝牙翻页器", 24, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        hd.addView(Ui.button(this, "扫描", 16, true, new View.OnClickListener() {
-            @Override public void onClick(View v) { scan(); }
-        }));
+        scanBtn = Ui.button(this, "扫描", 16, true, new View.OnClickListener() {
+            @Override public void onClick(View v) { if (busy && "scan".equals(busyOp)) stopScan(); else scan(); }
+        });
+        hd.addView(scanBtn);
         root.addView(hd);
         root.addView(Ui.rule(this, 2, Color.BLACK));
         }
@@ -332,24 +338,56 @@ public class BluetoothActivity extends Activity {
     }
 
     // ---- 操作 ----
+    private void updateScanBtn() {
+        if (scanBtn != null) scanBtn.setText(busy && "scan".equals(busyOp) ? "停止扫描" : "扫描");
+    }
+
+    private void stopScan() {
+        pendingCmd = null; pendingName = null; pendingMsg = null;
+        status.setText("正在停止扫描…");
+        HostLink.cmd("bt stopscan");
+    }
+
     private void scan() {
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
         if (st.get("btsupported") == null) { status.setText("宿主程序太旧，不支持扫描。请先更新 VeraDroid。"); return; }
         if (!"1".equals(st.get("bton"))) { status.setText("蓝牙没有打开：先点上面的“打开蓝牙”。"); return; }
-        send("scan", null, "正在扫描附近的设备…");
+        send("scan", null, "正在扫描附近的设备…（可直接点下方设备中断并连接）");
     }
 
+    private final Runnable pendingFallback = new Runnable() {
+        @Override public void run() {
+            if (pendingCmd != null) {
+                String c = pendingCmd, n = pendingName, m = pendingMsg;
+                pendingCmd = null; pendingName = null; pendingMsg = null;
+                busy = false;
+                updateScanBtn();
+                send(c, n, m);
+            }
+        }
+    };
+
     private void send(String cmd, String name, String msg) {
+        String[] p = cmd.split(" ");
+        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText("设备地址不对"); return; }
         if (busy && System.currentTimeMillis() - busySince < (busySecs + 10) * 1000L) {
+            if ("scan".equals(busyOp) && !"scan".equals(p[0])) {
+                // 扫描期间点击任意设备/开关：立即中断扫描并自动接着执行该操作
+                pendingCmd = cmd; pendingName = name; pendingMsg = msg;
+                status.setText("正在停止扫描，马上" + opName(p[0]) + (name != null && name.length() > 0 ? " " + name : "") + "…");
+                HostLink.cmd("bt stopscan");
+                handler.removeCallbacks(pendingFallback);
+                handler.postDelayed(pendingFallback, 2500);
+                return;
+            }
             status.setText("请等当前操作做完（" + opName(busyOp) + "）");
             return;
         }
-        String[] p = cmd.split(" ");
-        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText("设备地址不对"); return; }
         busy = true; busySince = System.currentTimeMillis(); busySecs = "scan".equals(p[0]) ? 18 : 45;
         busyOp = p[0]; busyName = name == null ? "" : name;
         lastResult = null;
         status.setText(msg);
+        updateScanBtn();
         HostLink.cmd("bt " + cmd);
         tick();
     }
@@ -362,6 +400,7 @@ public class BluetoothActivity extends Activity {
         int s = (int) ((System.currentTimeMillis() - busySince) / 1000);
         if (s > busySecs + 15) {   // 宿主一直没回：放弃等
             busy = false;
+            updateScanBtn();
             status.setText(opName(busyOp) + "没有回应。宿主程序可能太旧，或 Kindle 的蓝牙服务没响应。");
             return;
         }
@@ -385,12 +424,21 @@ public class BluetoothActivity extends Activity {
             if (!busy) { busy = true; busyOp = op; status.setText(opName(op) + "中…"); }
             busySince = System.currentTimeMillis();
             busySecs = HostLink.num(r, "secs", busySecs);
+            updateScanBtn();
             tick();
             return;
         }
         boolean wasBusy = busy;
         busy = false;
         handler.removeCallbacks(ticker);
+        updateScanBtn();
+        if ("scan".equals(op) && pendingCmd != null) {
+            handler.removeCallbacks(pendingFallback);
+            String c = pendingCmd, n = pendingName, m = pendingMsg;
+            pendingCmd = null; pendingName = null; pendingMsg = null;
+            send(c, n, m);
+            return;
+        }
         boolean ok = "1".equals(r.get("ok"));
         String e = r.get("error") == null ? "" : r.get("error");
         String msg;
@@ -401,7 +449,8 @@ public class BluetoothActivity extends Activity {
         else if ("badmac".equals(e)) msg = "设备地址不对。";
         else if ("scan".equals(op)) {
             if (ok) renderList(read("bt.list"));
-            msg = ok ? "扫描完成：找到 " + devices.size() + " 个设备。没看到翻页器就让它重新进入配对模式再扫一次。" : "扫描失败。";
+            if ("1".equals(r.get("stopped"))) msg = "已停止扫描：当前列表共 " + devices.size() + " 个设备。";
+            else msg = ok ? "扫描完成：找到 " + devices.size() + " 个设备。没看到翻页器就让它重新进入配对模式再扫一次。" : "扫描失败。";
         }
         else if ("bond".equals(op)) {
             if (ok) msg = "已配对并连接：" + name + "。打开阅读应用按翻页器试试。";

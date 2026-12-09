@@ -74,7 +74,10 @@ bt_start() {
 # Android 已经在跑（或正在起）时起桥：veradroid-btkeys 的节点 mknod 进容器的 /dev/input，Android 的 EventHub 用 inotify 自己加上。
 bt_late_start() {
     alive $W/bt.pid && return 0
-    bt_launch || return 1
+    pidof vdbtkeys >/dev/null 2>&1 && return 0
+    mkdir $W/bt.starting 2>/dev/null || return 0
+    bt_launch || { rmdir $W/bt.starting 2>/dev/null; return 1; }
+    rmdir $W/bt.starting 2>/dev/null
     dev=$(cat /sys/class/input/$btn/dev 2>/dev/null)
     p=$(cat $W/pid 2>/dev/null); R=/proc/$p/root
     if [ -z "$p" ] || [ ! -f $R/system/build.prop ] || [ -z "$dev" ]; then
@@ -108,7 +111,9 @@ bt_late_bg() {
             sleep 2; i=$((i + 1))
         done
         [ -f $W/bt.auto ] || exit 0
-        if bt_input_present || { bt_on && [ -n "$(bt_paired_macs)" ]; }; then
+        if pgrep -f 'kindle-hid-passthrough' >/dev/null 2>&1; then
+            t "bt: kindle-hid-passthrough detected, skipping auto bridge ($1)"
+        elif bt_input_present || { bt_on && [ -n "$(bt_paired_macs)" ]; }; then
             bt_late_start
         else
             t "bt: off or nothing paired, bridge not started ($1)"
@@ -133,7 +138,7 @@ bt_grab() {
     return 0
 }
 bt_stop() {
-    rm -f $W/bt.auto
+    rm -rf $W/bt.auto $W/bt.starting
     p=$(cat $W/bt.pid 2>/dev/null)
     if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
         kill "$p" 2>/dev/null
@@ -288,36 +293,58 @@ bt_undo_autopair() { # " 扫描前已配对的 MAC "
         t "bt: the Kindle scan wizard paired $m by itself: disconnected and unpaired"
     done
 }
+bt_scan_sleep3() {
+    _bs=0
+    while [ $_bs -lt 3 ]; do
+        [ -f "$W/bt.scan.stop" ] && return 1
+        sleep 1
+        _bs=$((_bs + 1))
+    done
+    [ -f "$W/bt.scan.stop" ] && return 1
+    return 0
+}
 bt_scan() {
     bt_on || { bt_list_write; bt_result state=done op=scan ok=0 error=off; t "bt: scan refused, bluetooth is off"; return 1; }
+    rm -f "$W/bt.scan.stop" 2>/dev/null || true
     bt_result state=running op=scan secs=45
     t "bt: scan"
     bt_before=" $(bt_paired_macs | tr '\n' ' ') "
     bt_scan_ok=0
     bt_used_disc=0
+    bt_stopped=0
     if lipc-set-prop -i $BTF StartDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StartDiscovery 1 2>/dev/null; then
         bt_scan_ok=1
         bt_used_disc=1
         t "bt: scan via StartDiscovery"
-        # 裸发现（不经过 BTCH 向导的设备白名单过滤，可发现通用 BLE/HID 翻页器）：先扫 12 秒，每 3 秒刷新列表
+        # 裸发现（不经过 BTCH 向导的设备白名单过滤，可发现通用 BLE/HID 翻页器）：先扫 12 秒，每 3 秒刷新列表，支持 stopscan 1 秒内中断
         i=0; while [ $i -lt 4 ]; do
-            sleep 3; bt_list_write; i=$((i + 1))
+            bt_scan_sleep3 || { bt_stopped=1; break; }
+            bt_list_write; i=$((i + 1))
             bt_undo_autopair "$bt_before"
         done
     fi
     # 5.20.2 真机：triggerBTscan 启动的是 Kindle 的“BTCH 向导”——最多 3 轮“发现 10 秒 + 自动配对它认可的设备”
     # （BtDiscoveryFilter 只收 Kindle Remote 的 VID/PID、HID/音频 UUID 匹配的设备，其余 rejected，不进 ListDiscovered）。
     # 若 StartDiscovery 不支持，或 12 秒内 ListDiscovered 仍为空，再补一轮 triggerBTscan 兼容仅支持 BTCH 的固件。
-    if [ "$bt_used_disc" = 0 ] || [ -z "$(bt_hash ListDiscovered)" ]; then
+    if [ "$bt_stopped" = 0 ] && { [ "$bt_used_disc" = 0 ] || [ -z "$(bt_hash ListDiscovered)" ]; }; then
         if lipc-set-prop -i $BTF triggerBTscan 1 2>/dev/null; then
             bt_scan_ok=1
             t "bt: scan via triggerBTscan"
             i=0; while [ $i -lt 15 ]; do
-                sleep 3; bt_list_write; i=$((i + 1))
+                bt_scan_sleep3 || { bt_stopped=1; break; }
+                bt_list_write; i=$((i + 1))
                 bt_undo_autopair "$bt_before"
                 [ $i -ge 6 ] && [ "$(lipc-get-prop $BTF isBtchRunning 2>/dev/null)" != 1 ] && break
             done
         fi
+    fi
+    if [ "$bt_stopped" = 1 ]; then
+        rm -f "$W/bt.scan.stop" 2>/dev/null || true
+        lipc-set-prop -i $BTF StopDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StopDiscovery 1 2>/dev/null || true
+        bt_list_write
+        t "bt: scan stopped early by user"
+        bt_result state=done op=scan ok=1 stopped=1 "count=$(wc -l < $X/ctl/bt.list 2>/dev/null | tr -d ' ')"
+        return 0
     fi
     [ "$bt_scan_ok" = 1 ] || { bt_result state=done op=scan ok=0 error=lipc; return 1; }
     bt_undo_autopair "$bt_before"; sleep 2; bt_list_write
@@ -455,6 +482,10 @@ bt_cmd() {
     esac
     bt_supported || { bt_result state=done "op=$sub" ok=0 error=unsupported; return 1; }
     case "$sub" in
+        stopscan)
+            : > "$W/bt.scan.stop" 2>/dev/null || true
+            ( lipc-set-prop -i $BTF StopDiscovery 1 2>/dev/null || lipc-set-prop -s $BTF StopDiscovery 1 2>/dev/null || true ) </dev/null >/dev/null 2>&1 &
+            return 0 ;;
         list|scan|enable|disable) [ -z "$arg" ] || { t "bt: bad argument"; return 1; } ;;
         bond|connect|disconnect|unbond)
             bt_mac_ok "$arg" || { t "bt: $sub rejected (bad address)"; bt_result state=done "op=$sub" ok=0 error=badmac; return 1; } ;;

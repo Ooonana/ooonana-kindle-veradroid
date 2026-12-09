@@ -11,7 +11,7 @@ vd_device_class() {
     _mt=$(awk '/^MemTotal:/{print $2}' $_pr/meminfo 2>/dev/null); _mt=${_mt:-0}
     _div=0; grep '^Features' $_pr/cpuinfo 2>/dev/null | grep -qw idiva && _div=1
     case "${VD_TEST_UNAME:-$(uname -r)}" in
-        5.*) [ $_div = 1 ] && [ "$_mt" -ge 700000 ] && echo pw6 ;;
+        5.*|6.*) [ $_div = 1 ] && [ "$_mt" -ge 700000 ] && echo pw6 ;;
         4.9.*) [ $_div = 1 ] || return 0
                if [ "$_mt" -lt 700000 ]; then echo k49-512; else echo k49-1g; fi ;;
         3.*|4.1.*)
@@ -27,7 +27,7 @@ imgclass_check() {
     dc=$(vd_device_class)
     [ "$ic" = "$dc" ] && { t "image class $ic"; return 0; }
     case "$ic" in pw6) ib=64 ;; *) ib=32 ;; esac
-    case "$(uname -r)" in 5.*) kb=64 ;; *) kb=32 ;; esac
+    case "$(uname -r)" in 5.*|6.*) kb=64 ;; *) kb=32 ;; esac
     [ "$ib" = "$kb" ] || { t "image class $ic needs ${ib}-bit binder, kernel $(uname -r) has ${kb}-bit: not starting"; return 1; }
     case "$ic" in
         a9-*) ;;

@@ -79,9 +79,9 @@ heap_fix() {
         _prop dalvik.vm.heapstartsize 8m
         _prop dalvik.vm.heapgrowthlimit 128m
         _prop dalvik.vm.heapsize 192m
-        _prop dalvik.vm.heapminfree 512k
-        _prop dalvik.vm.heapmaxfree 2m
-        _prop dalvik.vm.heaptargetutilization 0.75
+        _prop dalvik.vm.heapminfree 2m
+        _prop dalvik.vm.heapmaxfree 6m
+        _prop dalvik.vm.heaptargetutilization 0.80
         _prop ro.config.low_ram true
         _prop ro.config.max_starting_bg 2
         _prop ro.sys.fw.bg_apps_limit 2
@@ -97,14 +97,32 @@ heap_fix() {
         fi
         heap_va_fix "$f"
     fi
+    _prop persist.sys.strictmode.disable true
     _prop dalvik.vm.usejit true
     _prop dalvik.vm.usejitprofiles true
-    _prop dalvik.vm.jitthreshold 1500
     if [ -n "$mt" ] && [ "$mt" -lt 700000 ]; then
-        _prop dalvik.vm.jitmaxsize 4m
+        _prop dalvik.vm.jitthreshold 3000
+        _prop dalvik.vm.jitmaxsize 6m
+        _prop ro.hwui.texture_cache_size 12
+        _prop ro.hwui.layer_cache_size 8
+        _prop ro.hwui.text_small_cache_width 2048
+        _prop ro.hwui.text_small_cache_height 1024
+        _prop ro.hwui.text_large_cache_width 1024
+        _prop ro.hwui.text_large_cache_height 1024
     else
-        _prop dalvik.vm.jitmaxsize 8m
+        _prop dalvik.vm.jitthreshold 800
+        _prop dalvik.vm.jitmaxsize 12m
+        _prop ro.hwui.texture_cache_size 24
+        _prop ro.hwui.layer_cache_size 16
+        _prop ro.hwui.text_small_cache_width 2048
+        _prop ro.hwui.text_small_cache_height 2048
+        _prop ro.hwui.text_large_cache_width 2048
+        _prop ro.hwui.text_large_cache_height 1024
     fi
+    _prop ro.hwui.r_buffer_cache_size 2
+    _prop ro.hwui.path_cache_size 4
+    _prop ro.hwui.gradient_cache_size 1
+    _prop ro.hwui.drop_shadow_cache_size 2
     model_prop_fix "$f"
 }
 
@@ -275,18 +293,40 @@ swapfile_off() {
     return 0
 }
 vm_tune_on() {
-    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}"; do
+    for _vt_kv in "page-cluster:0" "vfs_cache_pressure:${VM_VFS_CACHE_PRESSURE:-60}" "dirty_background_ratio:${VM_DIRTY_BG_RATIO:-5}" "dirty_ratio:${VM_DIRTY_RATIO:-15}" "dirty_expire_centisecs:3000" "dirty_writeback_centisecs:1500" "stat_interval:10"; do
         _vt_k=${_vt_kv%%:*}; _vt_v=${_vt_kv#*:}; _vt_f=/proc/sys/vm/$_vt_k
         [ -w "$_vt_f" ] || continue
         [ -f "$W/vm.$_vt_k.orig" ] || cat "$_vt_f" > "$W/vm.$_vt_k.orig" 2>/dev/null || true
         echo "$_vt_v" > "$_vt_f" 2>/dev/null || true
     done
+    # Linux CFS low-latency interactive preemption (saves .orig for clean restore)
+    for _sk_kv in "sched_latency_ns:6000000" "sched_min_granularity_ns:1000000" "sched_wakeup_granularity_ns:1500000"; do
+        _sk_k=${_sk_kv%%:*}; _sk_v=${_sk_kv#*:}; _sk_f=/proc/sys/kernel/$_sk_k
+        [ -w "$_sk_f" ] || continue
+        [ -f "$W/kern.$_sk_k.orig" ] || cat "$_sk_f" > "$W/kern.$_sk_k.orig" 2>/dev/null || true
+        echo "$_sk_v" > "$_sk_f" 2>/dev/null || true
+    done
+    # Block I/O zero-overhead for eMMC & loop devices: noop/none scheduler, disable add_random & iostats
+    for _bq in /sys/block/mmcblk*/queue /sys/block/loop*/queue; do
+        [ -d "$_bq" ] || continue
+        if [ -w "$_bq/scheduler" ]; then
+            if grep -qw none "$_bq/scheduler" 2>/dev/null; then echo none > "$_bq/scheduler" 2>/dev/null || true
+            elif grep -qw noop "$_bq/scheduler" 2>/dev/null; then echo noop > "$_bq/scheduler" 2>/dev/null || true; fi
+        fi
+        [ -w "$_bq/add_random" ] && echo 0 > "$_bq/add_random" 2>/dev/null || true
+        [ -w "$_bq/iostats" ] && echo 0 > "$_bq/iostats" 2>/dev/null || true
+    done
 }
 vm_tune_restore() {
-    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio; do
+    for _vt_k in page-cluster vfs_cache_pressure dirty_background_ratio dirty_ratio dirty_expire_centisecs dirty_writeback_centisecs stat_interval; do
         [ -f "$W/vm.$_vt_k.orig" ] || continue
         [ -w "/proc/sys/vm/$_vt_k" ] && cat "$W/vm.$_vt_k.orig" > "/proc/sys/vm/$_vt_k" 2>/dev/null || true
         rm -f "$W/vm.$_vt_k.orig"
+    done
+    for _sk_k in sched_latency_ns sched_min_granularity_ns sched_wakeup_granularity_ns; do
+        [ -f "$W/kern.$_sk_k.orig" ] || continue
+        [ -w "/proc/sys/kernel/$_sk_k" ] && cat "$W/kern.$_sk_k.orig" > "/proc/sys/kernel/$_sk_k" 2>/dev/null || true
+        rm -f "$W/kern.$_sk_k.orig"
     done
 }
 

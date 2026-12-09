@@ -99,7 +99,7 @@ final class UiMode {
             intro.setPadding(0, 0, 0, dp12);
             box.addView(intro);
             box.addView(modeCard(a, "1. 顶部下滑：一键切换 4 档刷新",
-                "• 高清（纯看书）/ 均衡（默认推荐）/ 快速（A2 丝滑刷网页）/ 极速（漫画）\n"
+                "• 高清（纯看书）/ 均衡（图文与漫画推荐）/ 快速（DU 丝滑刷网页）/ 极速（A2 最高帧率）\n"
                 + "• 旁边的「全刷」可随时一键清屏，消除图文网页残影"));
             box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
             box.addView(modeCard(a, "2. 自动按应用记忆刷新模式",
@@ -224,7 +224,7 @@ final class UiMode {
 
     static String smoothEffect(int mode) {
         switch (mode) {
-        case 1: return "已切到快速模式（A2 极速跟手）：滑动整页丝滑移动，停手 0.3 秒无闪补刷变清晰";
+        case 1: return "已切到快速模式（DU 快刷跟手）：滑动整页丝滑移动，停手 0.3 秒无闪补刷变清晰";
         case 2: return "已切到均衡模式（推荐默认）：翻页高清、滑动自动快刷，停手 0.35 秒无闪补刷清残影";
         case 3: return "已切到高清模式：文字最锐利、残影最少，最适合纯看书精读";
         case 4: return "已切到极速模式（A2 常驻）：高频滚动/漫画最跟手，停手自动补刷、周期温和清残影";

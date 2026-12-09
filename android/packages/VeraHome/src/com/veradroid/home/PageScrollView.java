@@ -152,7 +152,8 @@ class PageScrollView extends ScrollView {
         int y = 0;
         for (int guard = 0; guard < 200 && y + h < content; guard++) {
             int target = y + (h - h / 10);
-            for (int[] it : items) if (it[1] > y + h) { if (it[0] > y) target = it[0]; break; }
+            int nt = nextTop(items, y, h);
+            if (nt > y) target = nt;
             if (target <= y) break;
             y = target;
             out.add(y);
@@ -188,7 +189,8 @@ class PageScrollView extends ScrollView {
             // 分组框里的每一行也算一个条目（设置页一个分组常常比一屏还高），翻页停在行的边上（经典风格的列表也一样）
             java.util.List<int[]> items = leaves();
             if (dir > 0) {
-                for (int[] it : items) if (it[1] > y + h) { if (it[0] > y) target = it[0]; break; }
+                int nt = nextTop(items, y, h);
+                if (nt > y) target = nt;
             } else {
                 // 往回翻：回到上一个真正的页顶（和往下翻停过的位置一样；第一页是 0，不是第一个条目的顶边）
                 target = 0;
@@ -228,14 +230,40 @@ class PageScrollView extends ScrollView {
             if (c instanceof android.widget.LinearLayout && ((android.widget.LinearLayout) c).getOrientation() == android.widget.LinearLayout.VERTICAL
                 && ((android.view.ViewGroup) c).getChildCount() > 2 && ("split".equals(c.getTag()) || c.getHeight() > getHeight() / 5)) {
                 android.view.ViewGroup cg = (android.view.ViewGroup) c;
+                // 分组的顶边；紧挨在它上面、标了 grouphead 的组名行（设置首页“常用设置（小白）”）算进来，跟着分组一起走
+                int gTop = c.getTop();
+                if (i > 0) {
+                    android.view.View pv = g.getChildAt(i - 1);
+                    if (pv.getVisibility() != GONE && "grouphead".equals(pv.getTag())) gTop = pv.getTop();
+                }
                 for (int k = 0; k < cg.getChildCount(); k++) {
                     android.view.View r = cg.getChildAt(k);
                     if (r.getVisibility() == GONE || r.getHeight() <= 4) continue;   // 细线不算条目
-                    out.add(new int[] { c.getTop() + r.getTop(), c.getTop() + r.getBottom() });
+                    // 分组的第一行是分组标题（黑底白字的 TextView）：标记出来，翻页时不让它一个人留在页底
+                    out.add(new int[] { c.getTop() + r.getTop(), c.getTop() + r.getBottom(), k == 0 && r instanceof android.widget.TextView ? 1 : 0, gTop, c.getBottom() });
                 }
-            } else out.add(new int[] { c.getTop(), c.getBottom() });
+            } else out.add(new int[] { c.getTop(), c.getBottom(), 0, -1, -1 });
         }
         return out;
+    }
+
+    /**
+     * 从 y 开始的这一屏，下一页从哪里开始：这一屏最下面那个没显示全的条目的顶边（-1 = 没有）。它前面紧挨着的要是分组标题，
+     * 标题跟着它一起去下一页（用户 2026-12-08：页底只剩一条黑底的“刷新”“画面”标题，下面的设置全在下一页）。
+     */
+    private static int nextTop(java.util.List<int[]> items, int y, int h) {
+        for (int k = 0; k < items.size(); k++) {
+            int[] it = items.get(k);
+            if (it[1] <= y + h) continue;
+            if (it[0] <= y) return -1;
+            // 一屏装得下的分组不从中间切开：整组（连同上面的组名行）去下一页。以前切开以后，下一页那几行没有组名，
+            // 本页只剩组名和一两行（2026-12-08 模拟器：设置首页“常用设置（小白）”只剩 1 行，“输入法与系统更新”只剩 1 行）。
+            // 比七成屏还高的分组照旧按行切（整组挪也放不进一页）。
+            if (it.length > 4 && it[3] >= 0 && it[3] > y && it[3] < it[0] && it[4] - it[3] <= h * 7 / 10) return it[3];
+            if (k > 0) { int[] hd = items.get(k - 1); if (hd.length > 2 && hd[2] == 1 && hd[0] > y) return hd[0]; }
+            return it[0];
+        }
+        return -1;
     }
 
     /**
@@ -247,17 +275,60 @@ class PageScrollView extends ScrollView {
         if (getChildCount() > 0) {
             int y = getScrollY(), h = getHeight();
             if (getChildAt(0).getHeight() > h) {
-                for (int[] it : leaves()) {
-                    if (it[1] > y + h) { if (it[0] > y && it[0] < y + h) cut = it[0]; break; }
-                }
+                int nt = nextTop(leaves(), y, h);
+                if (nt > y && nt < y + h) cut = nt;
             }
         }
-        if (cut < 0) { super.dispatchDraw(c); return; }
+        if (cut >= 0) cut = liftCut(cut);
+        if (cut < 0) { super.dispatchDraw(c); drawCutEdges(c, -1); return; }
         // 不画那一条（以前是盖一块白色）：底下是什么就露出什么——方块首页有壁纸时盖白会在壁纸上留一块白条
         c.save();
         c.clipRect(0, getScrollY(), getWidth(), cut);
         super.dispatchDraw(c);
         c.restore();
+        drawCutEdges(c, cut);
+    }
+
+    /**
+     * 一个带框的分组（Blocks.Frame）跨页时，框的上边只在第一页、下边只在最后一页：中间的页顶上 / 底下是开口的
+     * （用户 2026-12-08：“这里上面怎么是没有横线”）。在切口补上那条边。cut = 这一页内容实际画到哪（-1 = 屏幕底）。
+     */
+    private void drawCutEdges(android.graphics.Canvas c, int cut) {
+        if (getChildCount() == 0 || !(getChildAt(0) instanceof android.view.ViewGroup)) return;
+        android.view.ViewGroup g = (android.view.ViewGroup) getChildAt(0);
+        int y = getScrollY(), bottom = cut >= 0 ? cut : y + getHeight();
+        cutEdges(c, g, g.getLeft(), g.getTop(), y, bottom, 2);
+    }
+
+    /** 切口刚好落在一个框的上边下面（这一页只剩框顶、一行内容都没有）：切口提到框顶上，框顶跟着框去下一页。 */
+    private int liftCut(int cut) {
+        if (getChildCount() == 0 || !(getChildAt(0) instanceof android.view.ViewGroup)) return cut;
+        android.view.ViewGroup g = (android.view.ViewGroup) getChildAt(0);
+        for (int i = 0; i < g.getChildCount(); i++) {
+            android.view.View v = g.getChildAt(i);
+            if (v.getVisibility() != VISIBLE || !(v.getBackground() instanceof Blocks.Frame)) continue;
+            int t = g.getTop() + v.getTop();
+            if (t < cut && cut - t <= 2 * ((Blocks.Frame) v.getBackground()).edge() && t > getScrollY()) return t;
+        }
+        return cut;
+    }
+
+    private static void cutEdges(android.graphics.Canvas c, android.view.ViewGroup g, int ox, int oy, int y, int bottom, int depth) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            android.view.View v = g.getChildAt(i);
+            if (v.getVisibility() != VISIBLE) continue;
+            int t = oy + v.getTop(), b = oy + v.getBottom(), l = ox + v.getLeft(), r = ox + v.getRight();
+            if (b <= y || t >= bottom) continue;
+            android.graphics.drawable.Drawable bg = v.getBackground();
+            if (bg instanceof Blocks.Frame) {
+                Blocks.Frame f = (Blocks.Frame) bg;
+                int e = f.edge();
+                if (t < y && b > y + e) f.drawCut(c, l, r, y, true);
+                if (t < bottom - e && b > bottom + e) f.drawCut(c, l, r, bottom, false);
+            } else if (depth > 0 && v instanceof android.view.ViewGroup) {
+                cutEdges(c, (android.view.ViewGroup) v, l, t, y, bottom, depth - 1);
+            }
+        }
     }
 
     /** page() 为了让最后一页从条目顶边开始而在内容底下垫的空白；回到第一页时去掉。 */

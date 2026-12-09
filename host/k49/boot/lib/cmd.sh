@@ -2,6 +2,16 @@
 # 桌面 / 面板发给宿主的命令：一个 FIFO（$X/ctl/cmd），宿主阻塞读，没有命令时一点 CPU 都不用。
 # 一行一条：exit stop restart diag diag-upload feedback clear invert status apply | light N | warmth N | wifi 0|1
 #   compile all|<包> | localupdate check|install（完整列表见 docs/host-settings.md）
+# 诊断上传只发匿名 ID：保留前 6 位（机型代码，用来认机型），其余换成加盐哈希。以前直接发完整序列号（2026-12-07 审计）
+vd_diag_anon_id() {
+    _va_r=$1
+    case "$_va_r" in ''|unknown|mini-unknown) printf '%s\n' "$_va_r"; return 0 ;; esac
+    [ "${#_va_r}" -le 8 ] && { printf '%s\n' "$_va_r"; return 0; }
+    _va_h=$(printf 'veradroid-diag:%s' "$_va_r" | sha256sum 2>/dev/null | cut -c1-10)
+    [ -n "$_va_h" ] || _va_h=$(printf 'veradroid-diag:%s' "$_va_r" | md5sum 2>/dev/null | cut -c1-10)
+    [ -n "$_va_h" ] || _va_h=x
+    printf '%s%s\n' "$(printf '%s' "$_va_r" | cut -c1-6)" "$_va_h"
+}
 numeric() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
 # 桌面看完的 $X/ctl/<名字>（目录属 root，桌面自己删不掉）。命令 FIFO 是 666、Android 里任何应用都能写：
 # act.lock（锁屏请求）、lock.reset（密码重置）、usb.ask（USB 询问）被别的应用抢先删掉，就能躲过锁屏 / 吞掉提示。
@@ -51,6 +61,38 @@ light_set() {
 # 每个应用的显示设置（前台应用 → 显示参数，三个宿主共用一份，见 appprof.sh）
 [ -f "$VD/boot/lib/appprof.sh" ] && . "$VD/boot/lib/appprof.sh"
 
+# Ensure /data/data/<pkg>/files (and /data/user/0/<pkg>/files if not symlinked) exists and is owned by the package's
+# real UID from packages.list so statvfs64(context.getFilesDir()) can never fail with ENOENT/EACCES -> 0L.
+app_files_dir_fix() { # pkg
+    case "$1" in ''|*[!A-Za-z0-9._]*) return 0 ;; esac
+    _afd_u=$(awk -v p="$1" '$1 == p { print $2; exit }' "$SYS/data/system/packages.list" 2>/dev/null)
+    case "$_afd_u" in ''|*[!0-9]*) return 0 ;; esac
+    for _afd_base in "$SYS/data/data/$1" "$SYS/data/user/0/$1"; do
+        [ -L "$_afd_base" ] && continue
+        [ -d "$_afd_base" ] || { mkdir -p "$_afd_base" 2>/dev/null && chown "$_afd_u:$_afd_u" "$_afd_base" 2>/dev/null && chmod 700 "$_afd_base" 2>/dev/null; }
+        [ -d "$_afd_base" ] && [ ! -L "$_afd_base" ] || continue
+        _afd_f="$_afd_base/files"
+        [ -L "$_afd_f" ] && continue
+        mkdir -p "$_afd_f" 2>/dev/null || continue
+        chown "$_afd_u:$_afd_u" "$_afd_base" "$_afd_f" 2>/dev/null || true
+        chmod 700 "$_afd_base" "$_afd_f" 2>/dev/null || true
+    done
+    return 0
+}
+# Clean WeRead external storage & stale DB/cache on uninstall/downgrade while STRICTLY preserving /sdcard/WeRead/Fonts
+weread_clean_ext_data() {
+    for _wcd in "$SYS/data/media/0/Android/data"/com.tencent.weread*; do
+        [ -e "$_wcd" ] && [ ! -L "$_wcd" ] && rm -rf "$_wcd" 2>/dev/null || true
+    done
+    if [ -d "$SYS/data/media/0/WeRead" ] && [ ! -L "$SYS/data/media/0/WeRead" ]; then
+        for _wce in "$SYS/data/media/0/WeRead"/* "$SYS/data/media/0/WeRead"/.[!.]* "$SYS/data/media/0/WeRead"/..?*; do
+            [ -e "$_wce" ] || [ -L "$_wce" ] || continue
+            case "${_wce##*/}" in Fonts) continue ;; esac
+            rm -rf "$_wce" 2>/dev/null || true
+        done
+    fi
+    t "weread: cleaned external data/cache (Fonts preserved)"
+}
 # 传书：把 Wi-Fi 上的端口转进 Android（slirp4netns 的 add_hostfwd）。只在传书开着的时候开；关了就撤掉。
 fwd_off() {
     # slirp 模式下另外放行过的 Kindle 防火墙端口（fwd_on）
@@ -143,6 +185,7 @@ diag_upload() {
     sz=$(stat -c %s "$tgz" 2>/dev/null || echo 0)
     id=$(cat "$SYS/device-id" 2>/dev/null | tr -cd '0-9A-Za-z' | cut -c1-40)
     [ -n "$id" ] || id=unknown
+    id=$(vd_diag_anon_id "$id")
     hwmodel=$(cat "$SYS/model" 2>/dev/null | tr -cd '0-9A-Za-z_.-' | cut -c1-32)
     ver=$(cat "$SYS/version" 2>/dev/null | tr -cd '0-9A-Za-z_.-' | cut -c1-32)
     _co=; _dp=; _di=; _dd=
@@ -421,7 +464,7 @@ bg_trim_pkg() {
 }
 # 整包更新：后台脱离 cmd/watchdog 进程，stop.sh 杀掉 cmd 也能继续下载/替换；优先直连主站，仅在 network.conf 显式配置 VD_DIRECT 时先试直链；白名单解析 network.conf
 do_fullupdate() {
-    ( setsid sh -c 'm=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat /mnt/base-us/veradroid/model 2>/dev/null); case "$m" in ""|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac; case "$(uname -r)" in 4.9.*) export VD_EXPERIMENTAL=1 ;; esac; _ch=$(cat /mnt/base-us/veradroid/channel 2>/dev/null | tr -d "\r\n"); [ -n "$_ch" ] || _ch=$(sed -n "s/^UPDATE_CHANNEL=//p" /mnt/base-us/system/veradroid/settings.conf 2>/dev/null | tail -1 | tr -d "\r\n"); [ "$_ch" = beta ] && export VD_CHANNEL=beta; export VD_FROM_HOME=1; B=/tmp/vd-fullupdate-bootstrap.sh; cd /; U=/dev/shm/veradroid/kfb/ctl/update.status; VD_PROXY=; VD_IP=; VD_DNS=; VD_DIRECT=; _nc=/mnt/base-us/veradroid/network.conf; if [ -f "$_nc" ] && [ ! -L "$_nc" ]; then while IFS= read -r _l || [ -n "$_l" ]; do _l=$(printf "%s" "$_l" | tr -d "\r"); case "$_l" in VD_PROXY=*) _v=$(printf "%s" "${_l#VD_PROXY=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!A-Za-z0-9._:/@-]*) ;; *) VD_PROXY=$_v ;; esac ;; VD_IP=*) _v=$(printf "%s" "${_l#VD_IP=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.]*) ;; *) VD_IP=$_v ;; esac ;; VD_DNS=*) _v=$(printf "%s" "${_l#VD_DNS=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.,]*) ;; *) VD_DNS=$_v ;; esac ;; VD_DIRECT=*) _v=$(printf "%s" "${_l#VD_DIRECT=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in http://*|https://*) case "$_v" in *[!A-Za-z0-9._:/-]*) ;; *) VD_DIRECT=$_v ;; esac ;; esac ;; esac; done < "$_nc"; fi; CO=; [ -n "$VD_PROXY" ] && CO="$CO -x $VD_PROXY"; [ -n "$VD_IP" ] && CO="$CO --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"; [ -n "$VD_DNS" ] && CO="$CO --dns-servers $VD_DNS"; printf "state=checking\nstep=net\nlabel=正在连接更新服务器\nmode=manual\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; brc=1; if { [ -n "$VD_DIRECT" ] && curl $CO -fsSL --connect-timeout 8 --max-time 90 "${VD_DIRECT%/}/bootstrap.sh" -o "$B" && [ -s "$B" ] && sh -n "$B"; } || { curl $CO -fsSL --retry 3 --connect-timeout 20 --max-time 180 https://veradroid.wenjin.jp/bootstrap.sh -o "$B" && [ -s "$B" ] && sh -n "$B"; }; then sh "$B"; brc=$?; [ "$brc" = 0 ] || { grep -q "^state=error" $U 2>/dev/null || { printf "state=error\ncode=14\nlabel=更新没有装上\nline2=日志在 Kindle 的 veradroid/logs/install-detail.log\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; }; }; else printf "state=error\ncode=13\nlabel=连不上 VeraDroid 服务器（下载安装器失败）\nline2=可能被墙或服务器在维护，不是机器的问题。可以在 存储与连接 → 网络诊断 里看看是哪一步不通。\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; fi; rm -f "$B"; if [ "$brc" = 0 ] && [ ! -f /mnt/base-us/veradroid/state/install.incomplete ]; then i=0; while [ $i -lt 3 ]; do sleep 2; P=$(cat /dev/shm/veradroid/pid 2>/dev/null); if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then break; fi; sh /mnt/base-us/veradroid/boot/veradroid.sh home; i=$((i+1)); done; fi; exit "$brc"' > /tmp/veradroid-fullupdate.log 2>&1; echo $? > /tmp/veradroid-fullupdate.rc ) </dev/null >/dev/null 2>&1 3>&- &
+    ( setsid sh -c 'm=$(cat /mnt/base-us/system/veradroid/model 2>/dev/null || cat /mnt/base-us/veradroid/model 2>/dev/null); case "$m" in ""|pw6|cs) ;; *) export VD_MODEL="$m" VD_EXPERIMENTAL=1 ;; esac; case "$(uname -r)" in 4.9.*) export VD_EXPERIMENTAL=1 ;; esac; _ch=$(cat /mnt/base-us/veradroid/channel 2>/dev/null | tr -d "\r\n"); [ -n "$_ch" ] || _ch=$(sed -n "s/^UPDATE_CHANNEL=//p" /mnt/base-us/system/veradroid/settings.conf 2>/dev/null | tail -1 | tr -d "\r\n"); [ "$_ch" = beta ] && export VD_CHANNEL=beta; export VD_FROM_HOME=1; B=/tmp/vd-fullupdate-bootstrap.sh; cd /; U=/dev/shm/veradroid/kfb/ctl/update.status; VD_PROXY=; VD_IP=; VD_DNS=; VD_DIRECT=https://dl.wenjin.jp; _nc=/mnt/base-us/veradroid/network.conf; if [ -f "$_nc" ] && [ ! -L "$_nc" ]; then while IFS= read -r _l || [ -n "$_l" ]; do _l=$(printf "%s" "$_l" | tr -d "\r"); case "$_l" in VD_PROXY=*) _v=$(printf "%s" "${_l#VD_PROXY=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!A-Za-z0-9._:/@-]*) ;; *) VD_PROXY=$_v ;; esac ;; VD_IP=*) _v=$(printf "%s" "${_l#VD_IP=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.]*) ;; *) VD_IP=$_v ;; esac ;; VD_DNS=*) _v=$(printf "%s" "${_l#VD_DNS=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in ""|*[!0-9.,]*) ;; *) VD_DNS=$_v ;; esac ;; VD_DIRECT=*) _v=$(printf "%s" "${_l#VD_DIRECT=}" | sed "s/^[\" ]*//; s/[\" ]*$//"); case "$_v" in http://*|https://*) case "$_v" in *[!A-Za-z0-9._:/-]*) ;; *) VD_DIRECT=$_v ;; esac ;; esac ;; esac; done < "$_nc"; fi; CO="-4 --http1.1"; [ -n "$VD_PROXY" ] && CO="$CO -x $VD_PROXY"; [ -n "$VD_IP" ] && CO="$CO --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"; [ -n "$VD_DNS" ] && CO="$CO --dns-servers $VD_DNS"; printf "state=checking\nstep=net\nlabel=正在连接更新服务器\nmode=manual\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; brc=1; if { [ -n "$VD_DIRECT" ] && curl $CO -fsSL --connect-timeout 8 --max-time 90 "${VD_DIRECT%/}/bootstrap.sh" -o "$B" && [ -s "$B" ] && sh -n "$B"; } || { curl $CO -fsSL --retry 3 --connect-timeout 20 --max-time 180 https://veradroid.wenjin.jp/bootstrap.sh -o "$B" && [ -s "$B" ] && sh -n "$B"; }; then sh "$B"; brc=$?; [ "$brc" = 0 ] || { grep -q "^state=error" $U 2>/dev/null || { printf "state=error\ncode=14\nlabel=更新没有装上\nline2=日志在 Kindle 的 veradroid/logs/install-detail.log\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; }; }; else printf "state=error\ncode=13\nlabel=连不上 VeraDroid 服务器（下载安装器失败）\nline2=可能被墙或服务器在维护，不是机器的问题。可以在 存储与连接 → 网络诊断 里看看是哪一步不通。\ntime=%s\n" "$(date +%s)" > $U.tmp && chmod 644 $U.tmp && mv -f $U.tmp $U; fi; rm -f "$B"; if [ "$brc" = 0 ] && [ ! -f /mnt/base-us/veradroid/state/install.incomplete ]; then i=0; while [ $i -lt 3 ]; do sleep 2; P=$(cat /dev/shm/veradroid/pid 2>/dev/null); if [ -n "$P" ] && kill -0 "$P" 2>/dev/null; then break; fi; sh /mnt/base-us/veradroid/boot/veradroid.sh home; i=$((i+1)); done; fi; exit "$brc"' > /tmp/veradroid-fullupdate.log 2>&1; echo $? > /tmp/veradroid-fullupdate.rc ) </dev/null >/dev/null 2>&1 3>&- &
 }
 cmd_listen() {
     mkdir -p $X/ctl
@@ -528,6 +571,13 @@ cmd_listen() {
         wa)      type wa_request >/dev/null 2>&1 && wa_request "$a" ;;   # 管理网页：参数只是一个编号，真正的请求在 VeraHome 的私有目录里
         apply)   settings_apply ;;
         ctlack)  ctl_ack "$a" fifo ;;
+        hostsvc_kick)
+            case "$a" in
+                act.panel|act.home|act.switch|act.appopt|act.back)
+                    ( vd_timeout 8 adb_sh 'am startservice com.veradroid.home/.HostService' >/dev/null 2>&1 || true
+                      usleep 250000 2>/dev/null || sleep 1
+                      [ -e "$X/ctl/$a" ] && : > "$X/ctl/.$a.rk.$$" && mv -f "$X/ctl/.$a.rk.$$" "$X/ctl/$a" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 3>&- & ;;
+            esac ;;
         rotate)  # rotate 0|90|180|270
             case "$a" in 0|90|180|270)
                 vd_conf_set $SYS/settings.conf KFB_ROTATE "$a" || t "settings: could not save KFB_ROTATE (disk full?), settings.conf left as it was"
@@ -562,6 +612,7 @@ cmd_listen() {
                 chmod 777 $SYS/data/media/0 $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
                 mkdir -p "$SYS/data/media/0/Android/data/$a" 2>/dev/null
                 chmod 777 "$SYS/data/media/0/Android/data/$a" 2>/dev/null
+                app_files_dir_fix "$a"
                 t "appdirs $a: WeRead/Android/data writable" ;;
             esac ;;
         uninstallapp) # 卸载普通应用：宿主 root 跑 pm uninstall，避免 deletePackage 需要 observer
@@ -591,6 +642,10 @@ cmd_listen() {
                                   r2=$(adb_sh "cmd package uninstall $a" 2>&1 | tr '\n' ' ') ;;
                           esac
                           case "$r2" in *Success*) r=$r2 ;; *) [ -n "$r2" ] && r=$r2 ;; esac ;;
+                  esac
+                  case "$r" in
+                      *Success*)
+                          case "$a" in com.tencent.weread*) weread_clean_ext_data ;; esac ;;
                   esac
                   type compile_release >/dev/null 2>&1 && compile_release
                   echo "$r" > $X/ctl/uninst.$a.tmp && chmod 644 $X/ctl/uninst.$a.tmp && mv -f $X/ctl/uninst.$a.tmp $X/ctl/uninst.$a ) 3>&- & ;;
@@ -658,6 +713,17 @@ cmd_listen() {
                                   r=$(adb_sh "cmd package install -r -d -S $sz < $ipath" 2>&1 | tr '\n' ' ') ;;
                           esac ;;
                   esac
+                  case "$r" in
+                      *INSTALL_FAILED_VERSION_DOWNGRADE*|*INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
+                          _dpkg=$(printf '%s' "$r" | sed -n 's/.*Package \([A-Za-z][A-Za-z0-9_.]*\) .*/\1/p' | head -n 1)
+                          case "$_dpkg" in
+                              com.tencent.weread*)
+                                  t "install: downgrade detected for $_dpkg, uninstalling & cleaning external data (Fonts preserved)"
+                                  adb_sh "cmd package uninstall $_dpkg" >/dev/null 2>&1 || true
+                                  weread_clean_ext_data
+                                  r=$(adb_sh "cmd package install -r -g -S $sz < $ipath" 2>&1 | tr '\n' ' ') ;;
+                          esac ;;
+                  esac
                   [ "$(cat $W/installing 2>/dev/null)" = "$ipid" ] && rm -f $W/installing
                   # 失败时把 PackageManager 的代码换成看得懂的原因放在前面（传书网页显示“安装失败：”加这一行）
                   case "$r" in *Success*) ;; *) type apk_fail_reason >/dev/null 2>&1 && r="$(apk_fail_reason "$r" "$_hpath")（$r）" ;; esac
@@ -673,6 +739,17 @@ cmd_listen() {
                   type compile_release >/dev/null 2>&1 && compile_release
                   # 装完 / 更新完：按清单停用这个应用的后台组件（appslim.sh；新版本可能换了组件名）
                   case "$r" in *Success*) type appslim_all >/dev/null 2>&1 && appslim_all install ;; esac
+                  # Store install fast-path: pull matching server-side offline AOT before compile_watch queues local dex2oat
+                  case "$r" in *Success*)
+                      type slim_seed_aot >/dev/null 2>&1 && slim_seed_aot
+                      if type aot_fetch_pkg >/dev/null 2>&1 || type app_files_dir_fix >/dev/null 2>&1; then
+                          _inst_d=$(ls -td "$SYS"/data/app/*-[0-9]* 2>/dev/null | head -n 1)
+                          if [ -n "$_inst_d" ]; then
+                              _inst_p=${_inst_d##*/}; _inst_p=${_inst_p%-*}
+                              app_files_dir_fix "$_inst_p"
+                              type aot_fetch_pkg >/dev/null 2>&1 && aot_fetch_pkg "$_inst_p" >/dev/null 2>&1 || true
+                          fi
+                      fi ;; esac
                   case "$r" in *Success*) type compile_watch >/dev/null 2>&1 && compile_watch
                       type shizuku_start >/dev/null 2>&1 && shizuku_start ;; esac ) 3>&- &
             fi ;;
@@ -704,8 +781,11 @@ cmd_listen() {
         media)   type media_cmd >/dev/null 2>&1 && ( media_cmd "$a" ) 3>&- & ;;   # media info | set <目录> on|off | cancel <目录>|all | dismiss（media.sh；真正搬文件在下次启动 Android 之前）
         bt)      type bt_cmd >/dev/null 2>&1 && bt_cmd "$a" 3>&- ;;   # bt map/swap/bridge、scan/list/bond/connect/disconnect/unbond/enable/disable（bt.sh，参数在那里校验）
         optimize) ( opt_run ) 3>&- & ;;   # 面板的“优化机器状态”（opt_run）
-        poke|dl.active) touch $W/dl.active 2>/dev/null; vd_timeout 5 lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
-        wifi)    case "$a" in 0|1) wifi_set "$a"; status_write ;; esac ;;   # 只开关 Wi-Fi，不动飞行模式和蓝牙（common.sh wifi_set）
+        poke|dl.active) touch $W/dl.active 2>/dev/null; [ -f "$X/ctl/sleep" ] || [ -f "$W/saver_frozen" ] || vd_timeout 5 lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
+        wifi)    case "$a" in
+                     0) touch "$W/wifi.useroff" 2>/dev/null; rm -f "$W/wifi.sleepoff" "$W/wifi.idleoff"; wifi_set 0; status_write ;;
+                     1) rm -f "$W/wifi.useroff"; wifi_set 1; status_write ;;
+                 esac ;;   # 只开关 Wi-Fi，不动飞行模式和蓝牙（common.sh wifi_set）
         wifilist)    ( wifi_list ) 3>&- & ;;
         wificonnect) ( wifi_connect "$a" ) 3>&- & ;;   # 参数在 wifi_connect 里校验（十六进制、没有控制字符）；新网络的密码另走管理请求 wifipsk
         wifiscan)    ( wifi_scan ) 3>&- & ;;

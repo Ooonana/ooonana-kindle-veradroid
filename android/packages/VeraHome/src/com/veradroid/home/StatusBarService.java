@@ -59,7 +59,16 @@ public class StatusBarService extends Service {
     private boolean timeReceiverOn;
     private final CtlWatch.Listener ctl = new CtlWatch.Listener() {
         @Override public void onCtl(String name) {
-            if ("status".equals(name)) handler.post(new Runnable() { @Override public void run() { refreshNow(); } });
+            if ("status".equals(name) || "batt".equals(name)) {
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        refreshNow();
+                        // Re-anchor minute tick to wall clock after sleep/cgroup freeze (uptimeMillis pauses during freeze)
+                        handler.removeCallbacks(tick);
+                        handler.postDelayed(tick, toNextMinute());
+                    }
+                });
+            }
         }
     };
     private boolean ctlOn;
@@ -86,13 +95,28 @@ public class StatusBarService extends Service {
     static boolean suppressedNow() { return isSuppressed(); }
     private static final String POLICY_HIDE_STATUS = "immersive.status=*";
 
-    /** 同步系统级 policy_control：关闭状态栏时强制所有第三方应用隐藏顶部状态栏占位，打开时恢复。 */
+    /**
+     * 自己画顶部状态栏的全屏应用（KOReader）：我们这一条盖在它的状态栏上面，看起来是两条，还挡住它顶上的一截（#84）。
+     * 它在前台时让开，回到别的应用再出来。HostService 每次前台切换时调。
+     */
+    private static final Object OWN_BAR_APP = new Object();
+    static boolean ownsStatusBar(String pkg) { return pkg != null && pkg.startsWith("org.koreader."); }
+    static void onForeground(Context c, String pkg) {
+        boolean hide = ownsStatusBar(pkg), was;
+        synchronized (StatusBarService.class) { was = suppressors.contains(OWN_BAR_APP); }
+        if (hide == was) return;
+        suppress(OWN_BAR_APP, hide);
+        refresh(c);
+    }
+
+    /** 同步系统级 policy_control：完整状态栏和顶部角落小状态都关闭时，强制第三方应用隐藏顶部状态栏占位；任一在顶部占位时恢复。 */
     static void syncPolicy(Context c, boolean statusBarOn) {
         if (c == null) return;
+        boolean keepTop = statusBarOn || MiniStatusService.wantsTopReserve(c);
         try {
             android.content.ContentResolver cr = c.getContentResolver();
             String cur = android.provider.Settings.Global.getString(cr, "policy_control");
-            if (!statusBarOn) {
+            if (!keepTop) {
                 if (!POLICY_HIDE_STATUS.equals(cur)) {
                     android.provider.Settings.Global.putString(cr, "policy_control", POLICY_HIDE_STATUS);
                 }
@@ -114,7 +138,7 @@ public class StatusBarService extends Service {
         c.startService(new Intent(c, StatusBarService.class));
     }
     /** 系统按真的状态栏给应用留出顶部了（占位窗口加上了）。 */
-    static boolean reserving() { return reserving; }
+    static boolean reserving() { return reserving || MiniStatusService.reserving(); }
 
     /** 状态栏高度：系统的 status_bar_height（24dp，按各机型的显示密度换算），拿不到时 24dp。 */
     static int height(Context c) {
@@ -137,6 +161,7 @@ public class StatusBarService extends Service {
         if (!timeReceiverOn) {
             IntentFilter tf = new IntentFilter(Intent.ACTION_TIME_TICK);
             tf.addAction(Intent.ACTION_TIME_CHANGED); tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            tf.addAction(Intent.ACTION_SCREEN_ON);
             try { registerReceiver(timeReceiver, tf); timeReceiverOn = true; } catch (Throwable ignored) { }
         }
         if (!ctlOn) { CtlWatch.add(ctl); ctlOn = true; }
@@ -180,14 +205,21 @@ public class StatusBarService extends Service {
         if (batt != null) {
             int p = -1;
             boolean charging = false;
-            try {
-                BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
-                if (bm != null) {
-                    int raw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                    if (raw >= 0 && raw <= 100) p = raw;
-                    charging = bm.isCharging();
-                }
-            } catch (Throwable ignored) { }
+            int[] hb = HostLink.hostBattery();
+            if (hb != null) {
+                p = hb[0];
+                charging = hb[1] == 1;
+            }
+            if (p < 0) {
+                try {
+                    BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+                    if (bm != null) {
+                        int raw = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                        if (raw >= 0 && raw <= 100) p = raw;
+                        charging = bm.isCharging();
+                    }
+                } catch (Throwable ignored) { }
+            }
             if (p < 0) {
                 try {
                     Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -237,9 +269,9 @@ public class StatusBarService extends Service {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackgroundColor(Color.WHITE);
-        row.setPadding(dp(8), dp(4), dp(4), dp(1));
-        clock = Ui.text(this, "", 13, true);
-        batt = Ui.text(this, "", 11, false);
+        row.setPadding(dp(8), dp(2), dp(4), dp(2));
+        clock = Ui.text(this, "", 14, true);
+        batt = Ui.text(this, "", 13, true);
         clock.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         batt.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         // 不抗锯齿：状态栏每分钟只刷时钟那一小块，用的是 DU（只有黑白两级）+ 抖动。抗锯齿字边上的灰点被抖成斜纹，
@@ -252,12 +284,12 @@ public class StatusBarService extends Service {
         row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         wifiIcon = new WifiIconView(this);
         wifiIcon.setVisibility(View.GONE);
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(15), dp(14));
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(17), dp(16));
         wp.rightMargin = dp(6);
         row.addView(wifiIcon, wp);
         btIcon = new BtIconView(this, false);
         btIcon.setVisibility(View.GONE);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(16), dp(16));
         bp.rightMargin = dp(6);
         row.addView(btIcon, bp);
         row.addView(batt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
@@ -278,12 +310,12 @@ public class StatusBarService extends Service {
                 c.drawPath(tri, fill);
             }
         };
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(12), dp(6));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(14), dp(7));
         cp.leftMargin = dp(10); cp.rightMargin = dp(10);
         if (builtBlocks) {
             // 方块风格：只有时间和电量（粗体），右边留出同样的边距；底下一条实心黑线（2 像素以上，不是会抖成虚线的 1 像素）
             Fonts.apply(batt, true);
-            batt.setTextSize(12);
+            batt.setTextSize(13);
             batt.setPadding(0, 0, dp(8), 0);
         } else row.addView(chev, cp);
         // Click or short pull-down both open the panel.  There is no black
@@ -312,8 +344,8 @@ public class StatusBarService extends Service {
         });
         int h = height(this);
         builtHeight = h;
-        wrap.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, builtBlocks ? h - Blocks.stroke(this) : h));
-        if (builtBlocks) wrap.addView(Ui.rule(this, Blocks.stroke(this), Color.BLACK));
+        // 方块风格以前在这一条下面加一道黑线：盖在别的应用上面时就是“多出来一条线”（QQ 群 #104，KT6），和经典风格一样不加
+        wrap.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
         addReserve(h);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, h,

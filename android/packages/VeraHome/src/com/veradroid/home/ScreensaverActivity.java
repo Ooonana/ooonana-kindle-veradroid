@@ -27,7 +27,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * 设置 → 设备与更新 → 屏保：Kindle 自带（默认）/ 轮换全部图片 / 只用一张；还能从内部存储导入图片。
+ * 设置 → 显示与刷新 → 屏保：Kindle 自带（默认）/ 轮换全部图片 / 只用一张；还能从内部存储导入图片。
  *
  * 图片来自两个地方：Android 的 /sdcard/Screensaver/（导入、传书网页都放这里）和 Kindle 存储的 veradroid/screensaver/
  * （USB 拷进去的；Android 看不到那个文件夹，宿主的 `saver list` 临时拷到 /dev/kfb/saver/ 给这里显示缩略图）。
@@ -44,7 +44,7 @@ public class ScreensaverActivity extends Activity {
     private final List<Item> items = new ArrayList<Item>();
     private LinearLayout page, grid;
     private TextView modeText, foundText, pageLabel;
-    private Button transBtn, manageBtn, delBtn;
+    private Button transBtn, manageBtn, delBtn, kindleBtn, rotateBtn;
     private LinearLayout actions, delRow;
     private TextView hintText;
     /** 删除模式（feat/saver-delete-1130）：点图片是选中 / 取消，不是“用这张”；选中的 key 跨页保留。 */
@@ -56,11 +56,11 @@ public class ScreensaverActivity extends Activity {
     static final String WHERE =
             "图片（jpg / png / webp / bmp / gif，大小写都行，竖图最好）放在这三个地方都行：\n"
           + "· USB 连电脑：Kindle 盘 → veradroid → screensaver 文件夹\n"
-          + "· Android 里：内部存储 → Screensaver 文件夹（下面的“从内部存储导入…”也放到这里）\n"
+          + "· Android 里：内部存储 → Screensaver 文件夹（下面的“导入图片…”也放到这里）\n"
           + "· 传书网页：“文件” → Screensaver 文件夹 → 上传\n"
           + "放好后回到这一页就能看到（打开这一页时会把图转成适合这块屏的灰度图）。手机的 HEIC 照片请先转成 JPG。";
-    static final String HINT_PICK = "点一张图：每次休眠都只用这一张。不要的图：点“删除图片…”选中后删掉（也可以长按一张图）。";
-    static final String HINT_MANAGE = "删除模式：点图片选中 / 取消（可以翻页继续选），再点“删除所选”。Kindle 自带的不是文件，删不了。";
+    static final String HINT_PICK = "点一张图 = 只用这一张；长按图片可以删除。";
+    static final String HINT_MANAGE = "删除模式：点图片选中 / 取消（可以翻页继续选），再点“删除所选”。Kindle 自带的删不了。";
     private Blocks.Pager pager;
     private int pageNo;
     private String mode, file;   // 当前选择
@@ -92,40 +92,49 @@ public class ScreensaverActivity extends Activity {
         TextView title = Ui.text(this, "屏保", 30, true);
         title.setPadding(0, dp(8), 0, dp(4));
         page.addView(title);
-        modeText = Ui.text(this, "正在读取…", 17, false);
-        modeText.setPadding(0, 0, 0, dp(4));
+        // 2026-12-08 用户反馈“这个界面乱乱的”：当前方式一行 → 两个方式按钮（选中的涂黑）→ 透明息屏 → “我的图片”标题 + “怎么添加图片？”；
+        // 三个放图位置的长说明收进对话框，不再整段摊在页面上。
+        modeText = Ui.text(this, "正在读取…", 18, true);
+        modeText.setPadding(0, 0, 0, dp(8));
         page.addView(modeText);
-        // 图片放在哪里：每次都写在页面上（用户问过“屏保图片放哪”），找到几张也直接说
-        foundText = Ui.text(this, "正在找你的图片…", 15, true);
-        foundText.setPadding(0, dp(2), 0, dp(2));
-        page.addView(foundText);
-        TextView where = Ui.text(this, WHERE, 14, false);
-        where.setPadding(0, 0, 0, dp(8));
-        page.addView(where);
         LinearLayout modes = new LinearLayout(this);
-        modes.addView(Ui.button(this, "用 Kindle 自带的", 17, false, new View.OnClickListener() {
+        kindleBtn = Ui.button(this, "Kindle 自带", 17, false, new View.OnClickListener() {
             @Override public void onClick(View v) { choose("kindle", null); }
-        }), weight());
-        modes.addView(Ui.button(this, "轮换全部图片", 17, false, new View.OnClickListener() {
+        });
+        rotateBtn = Ui.button(this, "轮换全部图片", 17, false, new View.OnClickListener() {
             @Override public void onClick(View v) { choose("rotate", null); }
-        }), weight());
+        });
+        LinearLayout.LayoutParams rl = weight(); rl.leftMargin = dp(8);
+        modes.addView(kindleBtn, weight());
+        modes.addView(rotateBtn, rl);
         page.addView(modes);
         LinearLayout transRow = new LinearLayout(this);
         transRow.setOrientation(LinearLayout.HORIZONTAL);
         transRow.setGravity(Gravity.CENTER_VERTICAL);
-        transRow.setPadding(0, dp(8), 0, dp(2));
+        transRow.setPadding(0, dp(10), 0, dp(4));
         LinearLayout transInfo = new LinearLayout(this);
         transInfo.setOrientation(LinearLayout.VERTICAL);
-        transInfo.addView(Ui.text(this, "透明息屏", 15, true));
-        transInfo.addView(Ui.text(this, "保留当前阅读页面，叠加透明 PNG 屏保图", 13, false));
+        transInfo.addView(Ui.text(this, "透明息屏", 16, true));
+        transInfo.addView(Ui.text(this, "锁屏时保留正在看的页面，只叠一层透明 PNG", 13, false));
         transRow.addView(transInfo, weight());
         transBtn = Ui.button(this, "已关闭", 15, false, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleTrans(); }
         });
         transRow.addView(transBtn);
         page.addView(transRow);
-        hintText = Ui.text(this, HINT_PICK, 15, false);
-        hintText.setPadding(0, dp(10), 0, dp(4));
+        page.addView(Ui.rule(this, 2, Color.BLACK));
+        LinearLayout picHead = new LinearLayout(this);
+        picHead.setOrientation(LinearLayout.HORIZONTAL);
+        picHead.setGravity(Gravity.CENTER_VERTICAL);
+        picHead.setPadding(0, dp(8), 0, 0);
+        foundText = Ui.text(this, "正在找你的图片…", 16, true);
+        picHead.addView(foundText, weight());
+        picHead.addView(Ui.button(this, "怎么添加图片？", 14, false, new View.OnClickListener() {
+            @Override public void onClick(View v) { showWhere(); }
+        }));
+        page.addView(picHead);
+        hintText = Ui.text(this, HINT_PICK, 14, false);
+        hintText.setPadding(0, dp(4), 0, dp(6));
         page.addView(hintText);
         grid = new PagedBox(this);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -144,7 +153,7 @@ public class ScreensaverActivity extends Activity {
         actions.addView(Ui.button(this, "返回", 17, false, new View.OnClickListener() { @Override public void onClick(View v) { finish(); } }), weight());
         manageBtn = Ui.button(this, "删除图片…", 17, false, new View.OnClickListener() { @Override public void onClick(View v) { setManage(!manage); } });
         actions.addView(manageBtn, weight());
-        actions.addView(Ui.button(this, "从内部存储导入…", 17, true, new View.OnClickListener() { @Override public void onClick(View v) { importImage(); } }), weight());
+        actions.addView(Ui.button(this, "导入图片…", 17, true, new View.OnClickListener() { @Override public void onClick(View v) { importImage(); } }), weight());
         page.addView(actions);
         delRow = new LinearLayout(this);
         delRow.setPadding(0, dp(6), 0, 0);
@@ -343,14 +352,21 @@ public class ScreensaverActivity extends Activity {
     private void showFound() {
         int bad = 0;
         for (Item it : items) if (it.why != null) bad++;
-        foundText.setText(found(nSd, nVd) + (bad > 0 ? "其中 " + bad + " 张用不了（格子上写着原因）。" : "")
-                + (cacheNote != null ? "\n" + cacheNote + "（PNG / JPG 照常使用，webp 等要转换的格式暂时用不了）" : "") + elsewhere);
+        foundText.setText(found(nSd, nVd) + (bad > 0 ? "，" + bad + " 张用不了" : "")
+                + (elsewhere.length() > 0 ? "\n有图片放错了文件夹，屏保读不到" : "")
+                + (cacheNote != null ? "\n" + cacheNote + "（PNG / JPG 照常使用）" : ""));
     }
 
     /** “找到 N 张你的图片”：分开说两个文件夹各几张，一张都没有时说下一步做什么。 */
     static String found(int nSd, int nVd) {
-        if (nSd + nVd == 0) return "还没有找到你的图片：按下面任一种方法放进去（现在用 Kindle 自带的屏保）。";
-        return "找到 " + (nSd + nVd) + " 张你的图片（Android 的 Screensaver " + nSd + " 张，USB 的 veradroid/screensaver " + nVd + " 张）。";
+        if (nSd + nVd == 0) return "我的图片：还没有（点右边看怎么放）";
+        return "我的图片 " + (nSd + nVd) + " 张" + (nSd > 0 && nVd > 0 ? "（Android " + nSd + " · USB " + nVd + "）" : "");
+    }
+
+    /** 三个放图的地方 + 放错地方的提醒：收在对话框里（以前整段写在页面上，太乱）。 */
+    private void showWhere() {
+        new VeraDialog.Builder(this).title("怎么添加屏保图片").message(WHERE + (elsewhere.length() > 0 ? "\n" + elsewhere.trim() : ""))
+            .positive("知道了", null).show();
     }
 
     private void readChoice() {
@@ -360,6 +376,12 @@ public class ScreensaverActivity extends Activity {
         if ("kindle".equals(md) || "rotate".equals(md) || "one".equals(md)) { mode = md; file = m.get("file"); hasSavedChoice = true; }
         transMode = "1".equals(HostLink.kv(HostLink.KFB + "settings").get("KFB_SAVER_TRANS"));
         updateTransBtn();
+    }
+
+    private void markMode(Button b, boolean on) {
+        if (b == null) return;
+        b.setBackground(Ui.frame(this, on));
+        b.setTextColor(on ? Color.WHITE : Color.BLACK);
     }
 
     private void updateTransBtn() {
@@ -382,14 +404,16 @@ public class ScreensaverActivity extends Activity {
 
     private void showMode() {
         String s;
-        if ("one".equals(mode) && file != null) s = "当前：只用一张（" + file.substring(file.indexOf('/') + 1) + "）";
+        if ("one".equals(mode) && file != null) s = "正在用：只用一张（" + file.substring(file.indexOf('/') + 1) + "）";
         else if ("rotate".equals(mode)) {
             int usable = 0;
             for (Item it : items) if (!"kindle".equals(it.key) && it.why == null) usable++;
-            s = "当前：轮换全部图片（共 " + usable + " 张，没有图片时用 Kindle 自带的）";
+            s = usable > 0 ? "正在用：轮换全部图片（" + usable + " 张）" : "正在用：轮换全部图片（还没有图，先用 Kindle 自带的）";
         }
-        else s = "当前：Kindle 自带的屏保";
+        else s = "正在用：Kindle 自带的屏保";
         modeText.setText(s);
+        markMode(kindleBtn, "kindle".equals(mode) || mode == null);
+        markMode(rotateBtn, "rotate".equals(mode));
     }
 
     private void choose(String m, String f) {

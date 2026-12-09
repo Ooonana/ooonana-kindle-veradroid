@@ -38,7 +38,7 @@ load_network_conf() {
     done < "$1"
 }
 load_network_conf /mnt/base-us/veradroid/network.conf
-CURL_OPTS=
+CURL_OPTS="-4 --http1.1"
 [ -n "${VD_PROXY:-}" ] && CURL_OPTS="$CURL_OPTS -x $VD_PROXY"
 [ -n "${VD_IP:-}" ] && CURL_OPTS="$CURL_OPTS --resolve veradroid.wenjin.jp:443:$VD_IP --resolve veradroid.wenjin.jp:80:$VD_IP"
 [ -n "${VD_DNS:-}" ] && CURL_OPTS="$CURL_OPTS --dns-servers $VD_DNS"
@@ -1357,7 +1357,7 @@ case "$BASE" in https://veradroid.wenjin.jp|https://veradroid.wenjin.jp/) VD_DIR
 VD_MIRRORS=
 # 中途卡住（低速超时）才换镜像：还有没试过的候选时，连续 VD_STALL_SEC 秒低于 VD_STALL_BPS 就断开换下一个；已经没有可换的了就按老的 1 KB/s 门槛
 VD_STALL_BPS=${VD_STALL_BPS:-8192}; case "$VD_STALL_BPS" in ''|*[!0-9]*) VD_STALL_BPS=8192 ;; esac
-VD_STALL_SEC=${VD_STALL_SEC:-30}; case "$VD_STALL_SEC" in ''|*[!0-9]*) VD_STALL_SEC=30 ;; esac
+VD_STALL_SEC=${VD_STALL_SEC:-20}; case "$VD_STALL_SEC" in ''|*[!0-9]*) VD_STALL_SEC=20 ;; esac
 # 日志里只写镜像的域名（不写路径 / 查询 / IP，没有任何用户信息）；失败的镜像记在 $TMP/dl.bad（一行一个域名），本次安装里不再选它
 vd_host() { v_h=${1#*://}; v_h=${v_h%%/*}; v_h=${v_h##*@}; printf '%s' "${v_h%%:*}"; }
 vd_bad() { vd_isbad "$1" || echo "$1" >> "$TMP/dl.bad" 2>/dev/null; rm -f "$TMP/dl.pick"; return 0; }
@@ -1431,8 +1431,8 @@ vd_fetch() {
     else f_src=$f_u; f_n=1; fi
     [ "$f_src" = "$f_u" ] || vlog "download from mirror: $f_src"
     echo "$f_src" > "$TMP/dl.src" 2>/dev/null || true
-    # 还有别的候选可换：低速就断开换（VD_STALL_BPS / VD_STALL_SEC）；没有了就不要太苛刻（1 KB/s）
-    f_sl=1024; f_st=30
+    # 还有别的候选可换：低速就断开换（VD_STALL_BPS / VD_STALL_SEC）；没有了就不要太苛刻（2 KB/s, 20s）
+    f_sl=2048; f_st=20
     for f_a2 in $(vd_cands "$f_u"); do
         [ "$f_a2" = "$f_src" ] || vd_isbad "$(vd_host "$f_a2")" || { f_sl=$VD_STALL_BPS; f_st=$VD_STALL_SEC; break; }
     done
@@ -2011,7 +2011,8 @@ model_tree=$(cat /proc/device-tree/compatible 2>/dev/null | tr '\0' ' ')
 case "$model_tree" in
     *sangria*) detected=pw6 ;;
     *seabreeze*) detected=cs ;;
-    *po8*|*prosecco*|*platpo8*) detected=kt7 ;;
+    *pw7*) detected=pw7 ;;
+    *po8*|*prosecco*|*platpo8*|*kt7*|*kc2026*|*basic6*) detected=kt7 ;;
     *paloma*|*pa6*) detected=ks3 ;;
     *calvados*|*cs8*) detected=ksc ;;
     *malbec*) detected=pw5 ;;
@@ -2069,6 +2070,17 @@ fi
 # Colorsoft：模拟器设备树没有 seabreeze。和 PW6 同宽 1272，但帧缓冲是 32 位色（或加载了 cfa 彩色滤镜模块）。
 if [ -z "$detected" ] && [ -z "$guessed" ] && [ "${res%%,*}" = 1272 ]; then
     if [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ] || grep -q '^cfa ' /proc/modules 2>/dev/null; then guessed=cs; fi
+fi
+# 兜底放行所有 5.x / 6.x 新内核机型（含 KPW6 区域批次、KPW7 与 2026 青春版 KT7）：1272x1696 归入 pw6，1072/1088 归入 kt7，其余归入 pw7，均走 pw6 家族并接受实际分辨率。
+if [ -z "$detected" ] && [ -z "$guessed" ]; then
+    case "$(uname -r)" in
+        5.*|6.*)
+            case "$res" in
+                1272,*) guessed=pw6 ;;
+                1072,*|1088,*) guessed=kt7 ;;
+                *) guessed=pw7 ;;
+            esac ;;
+    esac
 fi
 MODEL=${VD_MODEL:-${detected:-$guessed}}
 MODEL=$(printf '%s' "$MODEL" | tr 'A-Z' 'a-z')
@@ -2631,7 +2643,14 @@ vd_image_list() { # rootfs -> "size mtime path" of system/framework, app, priv-a
 }
 VD_OLD_IMG=; VD_KEEP_DALVIK=
 vd_dalvik_old() { # 换镜像之前（Android 已停）调
-    VD_OLD_IMG=; [ -d "$SYS/rootfs/system/framework" ] || return 0
+    VD_OLD_IMG=
+    # 镜像机型（LOOP=1，PW5 / KT5 / KT6 等）：Android 没在跑时系统盘没挂上，以前这里看不到旧系统就一律清编译缓存，
+    # 每次在线更新（哪怕只改了启动脚本）都把所有应用重编一遍，更新后十几分钟很卡（12-08 #99 KPW5 诊断：
+    # “dalvik-cache: wipe (no old image listing)”）。挂载点是空的就先把系统盘挂上来看；后面的安装步骤看到已挂载会直接用。
+    if [ "${LOOP:-0}" = 1 ] && [ -f "$SYSTEM_IMG" ] && ! grep -q " $SYS " /proc/mounts && [ -z "$(ls -A "$SYS" 2>/dev/null)" ]; then
+        mkdir -p "$SYS" && loop_mount "$SYSTEM_IMG" "$SYS" && vlog "dalvik-cache: mounted the system image to list the old system"
+    fi
+    [ -d "$SYS/rootfs/system/framework" ] || return 0
     mkdir -p "$TMP" && vd_image_list "$SYS/rootfs" > "$TMP/img.old" && [ -s "$TMP/img.old" ] && VD_OLD_IMG=$TMP/img.old
     return 0
 }
@@ -2749,7 +2768,7 @@ vd_device_class() {
     _mt=$(awk '/^MemTotal:/{print $2}' $_pr/meminfo 2>/dev/null); _mt=${_mt:-0}
     _div=0; grep '^Features' $_pr/cpuinfo 2>/dev/null | grep -qw idiva && _div=1
     case "${VD_TEST_UNAME:-$(uname -r)}" in
-        5.*) [ $_div = 1 ] && [ "$_mt" -ge 700000 ] && echo pw6 ;;
+        5.*|6.*) [ $_div = 1 ] && [ "$_mt" -ge 700000 ] && echo pw6 ;;
         4.9.*) [ $_div = 1 ] || return 0
                if [ "$_mt" -lt 700000 ]; then echo k49-512; else echo k49-1g; fi ;;
         3.*|4.1.*)
@@ -3025,7 +3044,7 @@ vd_bundle_k49() { # <包目录>：0 = k49（4.9 内核）系列的包
 # END vd_bundle_k49
 case "$(uname -r)" in
     4.*) vd_bundle_k49 "$TMP/veradroid-pw6" || die "这个离线包是 PW6 用的。这台 Kindle 请用“其他机型（Experimental）”安装包" ;;
-    5.*) vd_bundle_k49 "$TMP/veradroid-pw6" && die "这个离线包是给 PW5 / KT5 / KT6 用的。这台 Kindle 请用 VeraDroid 安装包" ;;
+    5.*|6.*) vd_bundle_k49 "$TMP/veradroid-pw6" && die "这个离线包是给 PW5 / KT5 / KT6 用的。这台 Kindle 请用 VeraDroid 安装包" ;;
 esac
 # 按类别编的包（包里有 image-class）只能装到同一类别的机器上：在线安装已经按类别要包，这里拦离线包、
 # 服务器配错和检测不一致。通用包（没有 image-class）照旧按上面的内核规则。
@@ -3443,10 +3462,35 @@ for d in Android Android/data Android/obb WeRead Download; do
 done
 # 0.46–0.70 的 VeraHome 是 OTA 装进 /data/app 的更新版（versionCode 47–54），会盖住包里的系统版。
 # 往前发（roll-forward）要换回包里的 VeraHome：删掉更新版的 apk 目录（它的设置在 /data/media/0/.vdhome，不受影响）。
+# 只删比包里旧的：2.0.x 的 VeraHome 也在线单独更新（商店 / 自动更新装进 /data/app），往往比系统包里带的新。以前不管新旧一律删，
+# 每次更新系统包桌面就被退回包里的旧版，新手引导重新弹出、设置被当成小白模式（2026-12-09 反馈 #112 PW6 2.0.76 桌面变 2.0.37、
+# #113 KT6、#114）。版本号：数据区那份从 packages.xml 读，包里的从 apks/VeraHome.vc 读（发布脚本写的）；包里没有 .vc
+# （旧包）时只删 versionCode < 100 的（上面说的 0.46–0.70 那批）。
+# 两个文件都可能没有（全新安装没有 packages.xml、旧包没有 .vc）：先判断再读，读失败也不能让 set -e 把安装器停掉
+vh_vc_data=; vh_vc_bundle=
+if [ -f "$SYS/data/system/packages.xml" ]; then
+    vh_vc_data=$(sed -n '/<package name="com.veradroid.home" codePath="\/data\/app\//{s/.* version="\([0-9]*\)".*/\1/p;q}' "$SYS/data/system/packages.xml" 2>/dev/null || true)
+fi
+if [ -f "$TMP/veradroid-pw6/apks/VeraHome.vc" ]; then
+    vh_vc_bundle=$(tr -dc '0-9' < "$TMP/veradroid-pw6/apks/VeraHome.vc" 2>/dev/null || true)
+fi
+vh_keep=0
+# 不用 “[ … ] && vh_keep=1”：条件不成立时那一行返回 1，set -e 会把整个安装器停掉（模拟器实测：版本相同时安装直接退出）
+case "$vh_vc_data" in ''|*[!0-9]*) ;; *)
+    if [ -n "$vh_vc_bundle" ]; then
+        if [ "$vh_vc_data" -gt "$vh_vc_bundle" ]; then vh_keep=1; fi
+    else
+        if [ "$vh_vc_data" -ge 100 ]; then vh_keep=1; fi
+    fi ;;
+esac
+if [ "$vh_keep" = 1 ]; then
+    vlog "VeraHome: keeping the updated copy in /data/app (versionCode $vh_vc_data, bundle ${vh_vc_bundle:-unknown})"
+else
 for vh in "$SYS"/data/app/com.veradroid.home-*; do
     [ -d "$vh" ] || continue
-    guard_rm "$vh"; rm -rf "$vh" 2>/dev/null && vlog "removed updated VeraHome $vh"
+    guard_rm "$vh"; rm -rf "$vh" 2>/dev/null && vlog "removed updated VeraHome $vh (versionCode ${vh_vc_data:-?}, bundle ${vh_vc_bundle:-unknown})"
 done
+fi
 # 输入法同理：系统镜像里带的是很早的 VeraIME 0.2（没有“长按 123 出符号键盘”），after_boot 看到“已安装”就跳过，
 # 包里新的输入法永远装不上（更新日志写了有、用户长按 123 还是数字键盘）。安装时直接换掉系统里的那份。
 if [ -f "$TMP/veradroid-pw6/apks/VeraIME.apk" ]; then

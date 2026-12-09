@@ -125,12 +125,20 @@ public class ReaderActivity extends Activity {
         // 主题是“半透明”的，只为了不要系统先画一张白色的启动窗口（墨水屏上就是先闪一页空白）；窗口本身不透明，
         // 第一页画出来以后再转成普通的全屏 Activity（见 frameShown）
         getWindow().setFormat(android.graphics.PixelFormat.OPAQUE);
+        // Theme.Translucent.NoTitleBar defaults to black statusBarColor: paint white so the status bar inset never shows as a black bar.
+        Window rw = getWindow();
+        rw.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        rw.setStatusBarColor(Color.WHITE);
+        rw.getDecorView().setSystemUiVisibility(
+            rw.getDecorView().getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         openedAt = SystemClock.uptimeMillis();
         path = getIntent().getStringExtra("path");
         if (path == null) { finish(); return; }
         // 同一个文件的几种写法（/sdcard、/storage/emulated/0）都记在 /data/media/0 下面：进度和书库里的书对得上
         for (String pre : new String[] { "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/" })
             if (path.startsWith(pre)) { path = "/data/media/0/" + path.substring(pre.length()); break; }
+        bookNotes.clear();
+        bookNotes.addAll(BookNotes.load(this, path));
         String name = new File(path).getName();
         int dot = name.lastIndexOf('.');
         ext = dot > 0 ? name.substring(dot + 1).toLowerCase(Locale.US) : "";
@@ -155,8 +163,15 @@ public class ReaderActivity extends Activity {
         content.setGravity(Gravity.TOP | Gravity.START);
         applyStyle();
         content.setClickable(true);
+        content.setLongClickable(true);
         content.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { turnAt(v); }
+        });
+        content.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                if (isPdf || chromeVisible || swiped || lastX < 0) return false;
+                return selectTextAt(lastX, lastY, false);
+            }
         });
         holder.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pdfView = new ImageView(this);
@@ -415,6 +430,7 @@ public class ReaderActivity extends Activity {
                     }
                     List<Chapter> all = null;
                     List<Epub.TocItem> bookToc = null;
+                    String bookNotice = null;
                     Chapter first = null;
                     int firstIdx = 0, from = 0;
                     if ("epub".equals(ext)) {
@@ -432,6 +448,8 @@ public class ReaderActivity extends Activity {
                         // MOBI / AZW3（没有 DRM）：整本解压成 HTML，按 EPUB 的办法排；续读按存下的章节号 + 字符位置
                         Epub.Book b = Mobi.load(f);
                         all = b.chapters; bookToc = b.toc;
+                        if (b.truncated) bookNotice = "书籍超出读取上限，部分正文未加载";
+                        else if (b.metadataLimited) bookNotice = "部分目录、链接或插图超出读取上限";
                         if (all.isEmpty()) throw new Exception("这本书里没有读得出来的文字");
                         if (hasPos && c0 >= 0 && c0 < all.size()) { first = all.get(c0); firstIdx = c0; from = o0; }
                         else if (hasPos || fresh) { first = all.get(0); firstIdx = 0; from = 0; }
@@ -465,12 +483,14 @@ public class ReaderActivity extends Activity {
                     if (all.isEmpty()) throw new Exception("EPUB 里没有可读的章节");
                     final List<Chapter> chs = all;
                     final List<Epub.TocItem> tc = bookToc;
+                    final String notice = bookNotice;
                     // 分页前：目录换成整本读出来的那份，翻页 / 跳章先用读进来的章节（大书分页要几十秒）
                     ui.post(new Runnable() { @Override public void run() {
                         if (destroyed || isDestroyed()) return;
                         preChapters = chs;
                         provBookReady();
                         if (tc != null) { toc.clear(); toc.addAll(tc); tocEntries = null; }
+                        if (notice != null) VeraToast.show(ReaderActivity.this, notice);
                     } });
                     final List<Page> pg = new ArrayList<Page>();
                     final List<Integer> starts = new ArrayList<Integer>();
@@ -805,6 +825,8 @@ public class ReaderActivity extends Activity {
         float w = v.getWidth(), h = v.getHeight();
         if (chromeVisible) { toggleChrome(); return; }
         if (v == content && lastX >= 0 && followLinkAt()) return;
+        if (v == content && lastX >= 0 && tapHighlightAt()) return;
+        if (v == content && highlightMode && lastX >= 0 && selectTextAt(lastX, lastY, false)) return;
         if (lastX < 0 || w <= 0) { next(); return; }
         // 全屏下一页：无论经典还是方块风格，仅顶部条带唤出工具栏，其余区域一律下一页
         if (tapMode == 1) { if (lastY < h * 0.14f) toggleChrome(); else next(); return; }
@@ -820,7 +842,7 @@ public class ReaderActivity extends Activity {
     /** 左右划翻页：往左划下一页，往右划上一页；抬手时翻一次，不跟手。 */
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         Perf.touch(e);
-        if (notePop != null) return super.dispatchTouchEvent(e);   // 注释框开着：点哪里都是框自己的事（收起 / 全文），不翻页、不划页
+        if (notePop != null || hlPop != null) return super.dispatchTouchEvent(e);   // 注释框 / 高亮操作栏开着：不翻页、不划页
         int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop() * 4;
         switch (e.getActionMasked()) {
         case android.view.MotionEvent.ACTION_DOWN: lastX = e.getX(); lastY = e.getY(); swiped = false; break;
@@ -1093,6 +1115,12 @@ public class ReaderActivity extends Activity {
         if (!isPdf && toc.size() > 1) { items.add("目录（" + toc.size() + " 条）"); acts.add(new Runnable() { @Override public void run() { showToc(); } }); }
         final List<String> bms = bookmarks();
         if (!bms.isEmpty() && (!isPdf || total > 0)) { items.add("书签（" + bms.size() + " 个）"); acts.add(new Runnable() { @Override public void run() { bookmarkDialog(); } }); }
+        if (!isPdf) {
+            items.add("笔记 / 高亮（" + bookNotes.size() + " 条）");
+            acts.add(new Runnable() { @Override public void run() { notesDialog(); } });
+            items.add(highlightMode ? "关闭划词高亮模式" : "开启划词高亮模式（点按即高亮）");
+            acts.add(new Runnable() { @Override public void run() { toggleHighlightMode(); } });
+        }
         if (total > 0) {
             items.add("开头"); acts.add(new Runnable() { @Override public void run() { jump(0); } });
             for (final int pc : new int[] { 10, 25, 50, 75, 90 }) {
@@ -1378,6 +1406,7 @@ public class ReaderActivity extends Activity {
         int d = keyDir(keyCode);
         if (d == 0) return super.onKeyDown(keyCode, event);
         if (notePop != null) { if (event.getRepeatCount() == 0) closeNote(true); return true; }   // 翻页键先收起注释框
+        if (hlPop != null) { if (event.getRepeatCount() == 0) closeHighlightBar(); return true; }
         if (event.getRepeatCount() == 0) {
             if (chromeVisible) toggleChrome();
             if (d > 0) next(); else prev();
@@ -1390,7 +1419,9 @@ public class ReaderActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (closeHighlightBar()) return;
         if (closeNote(true)) return;
+        if (highlightMode) { highlightMode = false; VeraToast.show(this, "已退出划词高亮模式"); return; }
         if (!backStack.isEmpty() && !chromeVisible) { goBack(); return; }
         super.onBackPressed();
     }
@@ -1430,14 +1461,367 @@ public class ReaderActivity extends Activity {
 
     /** 正文换成这一页；两端对齐时要知道这一页最后一行后面这一段是不是还没完（没完的话最后一行也拉满）。 */
     private void setPageText(CharSequence t, String chapter, int start, int end) {
+        closeHighlightBar();
         Epub.Img im = start < chapter.length() && chapter.charAt(start) == Epub.IMG ? imgOf(chapter, start) : null;
-        if (im != null) { showImage(im); content.setLinks(null); content.setText(""); return; }
+        if (im != null) { showImage(im); content.setLinks(null); content.setHighlights(null); content.setText(""); return; }
         hideImage();
         int i = start + trimEnd(chapter.substring(start, Math.min(chapter.length(), Math.max(start, end)))).length();
         while (i < chapter.length() && (chapter.charAt(i) == ' ' || chapter.charAt(i) == '\t')) i++;
         content.setContinues(i < chapter.length() && chapter.charAt(i) != '\n' && chapter.charAt(i) != '\r');
         markLinks(chapter, start, t.length());
+        markHighlights(chapter, start, t.length());
         content.setText(t);
+    }
+
+    // ------------------------------------------------------------------ 高亮与笔记（长按或划词模式选中段落/句子，JSON 持久化 + Markdown 导出）
+
+    private final List<BookNotes.Entry> bookNotes = new ArrayList<BookNotes.Entry>();
+    private final List<BookNotes.Entry> shownNotes = new ArrayList<BookNotes.Entry>();
+    private int shownChapIdx = -1;
+    private int shownPageLen;
+    private int selStart = -1, selEnd = -1;
+    private boolean highlightMode;
+    private FrameLayout hlPop;
+
+    private int chapterIndexOf(String chapterText) {
+        if (provChapter != null && provChapter.text == chapterText && provIndex >= 0) return provIndex;
+        for (int i = 0; i < chapters.size(); i++) if (chapters.get(i).text == chapterText) return i;
+        if (!pages.isEmpty() && page >= 0 && page < pages.size()) return pages.get(page).chapter;
+        return 0;
+    }
+
+    private void markHighlights(String chapter, int start, int len) {
+        shownChapIdx = chapterIndexOf(chapter);
+        shownPageLen = len;
+        refreshPageHighlights();
+    }
+
+    private void refreshPageHighlights() {
+        shownNotes.clear();
+        if (isPdf || shownChapIdx < 0 || shownPageLen <= 0) { content.setHighlights(null); return; }
+        List<Integer> arr = new ArrayList<Integer>();
+        for (BookNotes.Entry e : bookNotes) {
+            if (e.chapter != shownChapIdx) continue;
+            if (e.end <= shownStart || e.start >= shownStart + shownPageLen) continue;
+            shownNotes.add(e);
+            arr.add(Math.max(0, e.start - shownStart));
+            arr.add(Math.min(shownPageLen, e.end - shownStart));
+            arr.add(JustifiedText.HL_SAVED | (e.hasNote() ? JustifiedText.HL_NOTE : 0));
+        }
+        if (selStart >= 0 && selEnd > selStart) {
+            arr.add(selStart);
+            arr.add(Math.min(shownPageLen, selEnd));
+            arr.add(JustifiedText.HL_SEL);
+        }
+        if (arr.isEmpty()) { content.setHighlights(null); return; }
+        int[] a = new int[arr.size()];
+        for (int i = 0; i < a.length; i++) a[i] = arr.get(i);
+        content.setHighlights(a);
+    }
+
+    private boolean tapHighlightAt() {
+        if (isPdf || shownNotes.isEmpty()) return false;
+        int[] loc = new int[2];
+        content.getLocationInWindow(loc);
+        int idx = content.highlightAt(lastX - loc[0], lastY - loc[1], dp(10));
+        if (idx < 0 || idx >= shownNotes.size()) return false;
+        showHighlightBar(shownNotes.get(idx), -1, -1, false, lastY);
+        return true;
+    }
+
+    private boolean selectTextAt(float rawX, float rawY, boolean wholeParagraph) {
+        if (isPdf || shownChapIdx < 0) return false;
+        CharSequence cs = content.getText();
+        if (cs == null || cs.length() == 0) return false;
+        int[] loc = new int[2];
+        content.getLocationInWindow(loc);
+        int off = content.offsetAt(rawX - loc[0], rawY - loc[1]);
+        if (off < 0) return false;
+        String pageStr = cs.toString();
+        int[] bounds = wholeParagraph ? BookNotes.paragraphBounds(pageStr, off) : BookNotes.sentenceBounds(pageStr, off);
+        if (bounds == null || bounds[1] <= bounds[0]) return false;
+        selStart = bounds[0];
+        selEnd = bounds[1];
+        refreshPageHighlights();
+        // 如果选中范围已经存在高亮，直接打开该高亮的操作栏
+        int absS = shownStart + selStart, absE = shownStart + selEnd;
+        for (BookNotes.Entry e : shownNotes) {
+            if (e.start < absE && e.end > absS) {
+                selStart = selEnd = -1;
+                refreshPageHighlights();
+                showHighlightBar(e, -1, -1, false, rawY);
+                return true;
+            }
+        }
+        showHighlightBar(null, selStart, selEnd, wholeParagraph, rawY);
+        return true;
+    }
+
+    private boolean closeHighlightBar() {
+        boolean had = hlPop != null || selStart >= 0;
+        if (hlPop != null && pageRoot != null) pageRoot.removeView(hlPop);
+        hlPop = null;
+        if (selStart >= 0 || selEnd >= 0) {
+            selStart = selEnd = -1;
+            refreshPageHighlights();
+        }
+        return had;
+    }
+
+    private void showHighlightBar(final BookNotes.Entry existing, final int lStart, final int lEnd, final boolean isPara, final float tapY) {
+        if (pageRoot == null) return;
+        if (hlPop != null) { pageRoot.removeView(hlPop); hlPop = null; }
+        final String quote;
+        if (existing != null) quote = existing.text;
+        else {
+            CharSequence cs = content.getText();
+            if (cs == null || lStart < 0 || lEnd <= lStart || lEnd > cs.length()) return;
+            quote = cs.subSequence(lStart, lEnd).toString().trim();
+        }
+        if (quote.isEmpty()) return;
+
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeHighlightBar(); } });
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setStroke(dp(2), Color.BLACK);
+        bg.setCornerRadius(dp(6));
+        box.setBackground(bg);
+        box.setClickable(true);
+
+        String preview = quote.replace('\n', ' ');
+        if (preview.length() > 64) preview = preview.substring(0, 64) + "…";
+        TextView qv = Ui.text(this, "「" + preview + "」", 14, true);
+        qv.setMaxLines(2);
+        qv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        box.addView(qv);
+
+        if (existing != null && existing.hasNote()) {
+            TextView nv = Ui.text(this, "笔记：" + existing.note, 14, false);
+            nv.setPadding(0, dp(6), 0, 0);
+            nv.setMaxLines(4);
+            nv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            box.addView(nv);
+        }
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(10), 0, 0);
+
+        if (existing == null) {
+            btns.addView(hlBtn("高亮", true, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    saveNewHighlight(lStart, lEnd, quote, "");
+                    closeHighlightBar();
+                    VeraToast.show(ReaderActivity.this, "已添加高亮");
+                }
+            }), hlBtnLp(false));
+            btns.addView(hlBtn("写笔记", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    closeHighlightBar();
+                    editNoteDialog(null, lStart, lEnd, quote);
+                }
+            }), hlBtnLp(true));
+            if (!isPara) {
+                btns.addView(hlBtn("选整段", false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        CharSequence cs = content.getText();
+                        if (cs == null) return;
+                        int[] pb = BookNotes.paragraphBounds(cs.toString(), (lStart + lEnd) / 2);
+                        if (pb != null && (pb[0] != lStart || pb[1] != lEnd)) {
+                            selStart = pb[0]; selEnd = pb[1];
+                            refreshPageHighlights();
+                            showHighlightBar(null, selStart, selEnd, true, tapY);
+                        } else VeraToast.show(ReaderActivity.this, "已是整段");
+                    }
+                }), hlBtnLp(true));
+            }
+            btns.addView(hlBtn("复制", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    copyText(quote);
+                    closeHighlightBar();
+                }
+            }), hlBtnLp(true));
+        } else {
+            btns.addView(hlBtn(existing.hasNote() ? "改笔记" : "写笔记", true, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    closeHighlightBar();
+                    editNoteDialog(existing, -1, -1, existing.text);
+                }
+            }), hlBtnLp(false));
+            btns.addView(hlBtn("复制", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    copyText(existing.hasNote() ? existing.text + "\n笔记：" + existing.note : existing.text);
+                    closeHighlightBar();
+                }
+            }), hlBtnLp(true));
+            btns.addView(hlBtn("删除高亮", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    deleteHighlight(existing);
+                    closeHighlightBar();
+                    VeraToast.show(ReaderActivity.this, "已删除高亮");
+                }
+            }), hlBtnLp(true));
+        }
+        box.addView(btns);
+
+        int ph = pageRoot.getHeight();
+        boolean placeTop = ph > 0 && tapY > ph * 0.55f;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            placeTop ? Gravity.TOP : Gravity.BOTTOM);
+        lp.leftMargin = dp(16); lp.rightMargin = dp(16);
+        if (placeTop) lp.topMargin = dp(36); else lp.bottomMargin = dp(36);
+        scrim.addView(box, lp);
+        hlPop = scrim;
+        pageRoot.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private TextView hlBtn(String text, boolean primary, View.OnClickListener l) {
+        TextView t = Ui.text(this, text, 15, primary);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(6), dp(9), dp(6), dp(9));
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(primary ? Color.BLACK : Color.WHITE);
+        g.setStroke(2, Color.BLACK);
+        g.setCornerRadius(dp(4));
+        t.setBackground(g);
+        t.setTextColor(primary ? Color.WHITE : Color.BLACK);
+        t.setClickable(true);
+        t.setOnClickListener(l);
+        Ui.fast(t);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams hlBtnLp(boolean gap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        if (gap) lp.leftMargin = dp(8);
+        return lp;
+    }
+
+    private void saveNewHighlight(int lStart, int lEnd, String quote, String note) {
+        int absS = shownStart + lStart, absE = shownStart + lEnd;
+        long now = System.currentTimeMillis();
+        String id = shownChapIdx + ":" + absS + ":" + absE + ":" + now;
+        bookNotes.add(new BookNotes.Entry(id, shownChapIdx, absS, absE, quote, note, now));
+        persistBookNotes(false);
+        refreshPageHighlights();
+    }
+
+    private void deleteHighlight(BookNotes.Entry e) {
+        bookNotes.remove(e);
+        persistBookNotes(false);
+        refreshPageHighlights();
+    }
+
+    private void persistBookNotes(boolean toastExport) {
+        BookNotes.save(this, path, bookNotes);
+        File md = BookNotes.exportMarkdown(bookTitle.length() > 0 ? bookTitle : new File(path).getName(), bookNotes);
+        if (toastExport) {
+            if (md != null) VeraToast.show(this, "已导出：" + md.getAbsolutePath());
+            else VeraToast.show(this, "导出失败，请检查存储权限");
+        }
+    }
+
+    private void editNoteDialog(final BookNotes.Entry existing, final int lStart, final int lEnd, final String quote) {
+        final android.widget.EditText in = Ui.editText(this);
+        in.setSingleLine(false);
+        in.setMinLines(3);
+        in.setMaxLines(6);
+        in.setGravity(Gravity.TOP | Gravity.START);
+        in.setHint("输入你的读书笔记…");
+        if (existing != null && existing.note != null) {
+            in.setText(existing.note);
+            in.setSelection(existing.note.length());
+        }
+        String preview = quote.replace('\n', ' ');
+        if (preview.length() > 48) preview = preview.substring(0, 48) + "…";
+        new VeraDialog.Builder(this)
+            .title(existing != null && existing.hasNote() ? "编辑笔记" : "写笔记")
+            .message("「" + preview + "」")
+            .view(in)
+            .negative("取消", null)
+            .positive("保存", new Runnable() {
+                @Override public void run() {
+                    String txt = String.valueOf(in.getText()).trim();
+                    if (existing != null) {
+                        existing.note = txt;
+                        persistBookNotes(false);
+                        refreshPageHighlights();
+                        VeraToast.show(ReaderActivity.this, "笔记已保存");
+                    } else {
+                        saveNewHighlight(lStart, lEnd, quote, txt);
+                        VeraToast.show(ReaderActivity.this, txt.isEmpty() ? "已添加高亮" : "已保存高亮与笔记");
+                    }
+                    if (blk && sheetOpen == 0) sheetToc(tocPage);
+                }
+            }).show();
+    }
+
+    private void copyText(String s) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("VeraHome", s));
+            VeraToast.show(this, "已复制到剪贴板");
+        } catch (Throwable ignored) { }
+    }
+
+    private void toggleHighlightMode() {
+        highlightMode = !highlightMode;
+        if (chromeVisible) toggleChrome();
+        VeraToast.show(this, highlightMode ? "划词高亮已开启：点按段落/句子即可高亮，按返回键退出" : "已关闭划词高亮模式");
+    }
+
+    private void noteItemMenu(final BookNotes.Entry e) {
+        String preview = e.text.replace('\n', ' ');
+        if (preview.length() > 40) preview = preview.substring(0, 40) + "…";
+        String msg = "「" + preview + "」" + (e.hasNote() ? "\n\n笔记：" + e.note : "");
+        String[] acts = { "跳转到原文", e.hasNote() ? "编辑笔记" : "添加笔记", "复制内容", "删除高亮" };
+        new VeraDialog.Builder(this).title("第 " + (e.chapter + 1) + " 章").message(msg)
+            .items(acts, new VeraDialog.OnPick() {
+                @Override public void onPick(int which) {
+                    if (which == 0) {
+                        if (chromeVisible) toggleChrome();
+                        jumpTo(e.chapter, e.start);
+                    } else if (which == 1) {
+                        editNoteDialog(e, -1, -1, e.text);
+                    } else if (which == 2) {
+                        copyText(e.hasNote() ? e.text + "\n笔记：" + e.note : e.text);
+                    } else {
+                        deleteHighlight(e);
+                        VeraToast.show(ReaderActivity.this, "已删除高亮");
+                        if (blk && sheetOpen == 0) sheetToc(tocPage);
+                    }
+                }
+            }).negative("关闭", null).show();
+    }
+
+    private void notesDialog() {
+        if (bookNotes.isEmpty()) {
+            new VeraDialog.Builder(this).title("笔记 / 高亮")
+                .message("还没有高亮或笔记。\n\n在正文中长按任意句子/段落（或开启「划词高亮模式」）即可添加高亮与笔记，自动导出到 /sdcard/VeraDroid/notes/。")
+                .positive("开启划词高亮", new Runnable() { @Override public void run() { toggleHighlightMode(); } })
+                .negative("知道了", null).show();
+            return;
+        }
+        final List<BookNotes.Entry> snap = new ArrayList<BookNotes.Entry>(bookNotes);
+        String[] names = new String[snap.size()];
+        for (int i = 0; i < snap.size(); i++) {
+            BookNotes.Entry e = snap.get(i);
+            String q = e.text.replace('\n', ' ').trim();
+            if (q.length() > 22) q = q.substring(0, 22) + "…";
+            names[i] = "第" + (e.chapter + 1) + "章 · " + q + (e.hasNote() ? " [笔记]" : "");
+        }
+        new VeraDialog.Builder(this).title("笔记 / 高亮（" + snap.size() + " 条）")
+            .items(names, new VeraDialog.OnPick() {
+                @Override public void onPick(int which) { noteItemMenu(snap.get(which)); }
+            })
+            .positive("导出 Markdown", new Runnable() { @Override public void run() { persistBookNotes(true); } })
+            .negative("关闭", null).show();
     }
 
     /** chapter 这段文字是哪一章（正在显示的临时章、整本读进来的章节）；它在 pos 处的插图。 */
@@ -2389,6 +2773,33 @@ public class ReaderActivity extends Activity {
         }
         box.addView(lineRow);
 
+        // 段距、首行缩进：方块风格的“排版”里一直有，经典风格这里以前没有（QQ 群 #85：“方块模式有首行缩进，经典模式没有”）。取值和方块风格同一套。
+        box.addView(Ui.text(this, "段距", 17, true));
+        LinearLayout paraRow = new LinearLayout(this);
+        paraRow.setOrientation(LinearLayout.HORIZONTAL);
+        final float[] paraV = { 0f, 0.35f, 0.75f, 1.5f };
+        final String[] paraL = { "无", "0.35 行", "0.75 行", "1.5 行" };
+        final int curPara = nearest(paraV, paraSpacing);
+        for (int i = 0; i < paraV.length; i++) {
+            final float pv = paraV[i];
+            paraRow.addView(Ui.button(this, paraL[i], 14, i == curPara, new View.OnClickListener() {
+                @Override public void onClick(View v) { paraSpacing = pv; saveStyle(); rebuildKeepPosition(); d.dismiss(); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(paraRow);
+
+        box.addView(Ui.text(this, "首行缩进", 17, true));
+        LinearLayout indentRow = new LinearLayout(this);
+        indentRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] indentL = { "无", "1 字", "2 字" };
+        for (int i = 0; i < indentL.length; i++) {
+            final int iv = i;
+            indentRow.addView(Ui.button(this, indentL[i], 14, Math.max(0, Math.min(2, indent)) == i, new View.OnClickListener() {
+                @Override public void onClick(View v) { indent = iv; saveStyle(); rebuildKeepPosition(); d.dismiss(); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(indentRow);
+
         box.addView(Ui.text(this, "边距", 17, true));
         LinearLayout marginRow = new LinearLayout(this);
         marginRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2699,25 +3110,45 @@ public class ReaderActivity extends Activity {
         sheetBox.addView(r, Blocks.match());
     }
 
-    /** 目录 / 书签：一页 6 条，翻页条翻，点翻页条中间的页码输入第几条。pg = -1：翻到现在读的这一章。 */
+    /** 目录 / 书签 / 笔记：一页 6 条，翻页条翻，点翻页条中间的页码输入第几条。pg = -1：翻到现在读的这一章。 */
     private int tocPage, tocSeg;
     private void sheetToc(int pg) {
         sheetBox.removeAllViews();
         tocPage = pg;
         final List<String> bms = bookmarks();
         boolean hasToc = !isPdf && toc.size() > 1;
-        if (!hasToc) tocSeg = 1;
-        else if (bms.isEmpty()) tocSeg = 0;
-        sheetHead("Contents", hasToc ? "目录" : "书签");
-        if (hasToc && !bms.isEmpty()) sheetBox.addView(new Blocks.SegBar(this, new String[] { "目录（" + toc.size() + "）", "书签（" + bms.size() + "）" }, tocSeg,
-            new Blocks.SegBar.Listener() { @Override public void onPick(int k) { tocSeg = k; sheetToc(-1); } }), Blocks.match());
+        boolean hasNotesTab = !isPdf;
+        if (!hasToc && tocSeg == 0) tocSeg = 1;
+        if (!hasNotesTab && tocSeg == 2) tocSeg = hasToc ? 0 : 1;
+        sheetHead("Contents", tocSeg == 2 ? "笔记与高亮" : hasToc ? "目录" : "书签");
+        final List<String> segLabels = new ArrayList<String>();
+        final List<Integer> segKinds = new ArrayList<Integer>();
+        if (hasToc) { segLabels.add("目录（" + toc.size() + "）"); segKinds.add(0); }
+        segLabels.add("书签（" + bms.size() + "）"); segKinds.add(1);
+        if (hasNotesTab) { segLabels.add("笔记（" + bookNotes.size() + "）"); segKinds.add(2); }
+        int segIdx = segKinds.indexOf(tocSeg);
+        if (segIdx < 0) { segIdx = 0; tocSeg = segKinds.get(0); }
+        if (segLabels.size() > 1) {
+            sheetBox.addView(new Blocks.SegBar(this, segLabels.toArray(new String[0]), segIdx,
+                new Blocks.SegBar.Listener() { @Override public void onPick(int k) { tocSeg = segKinds.get(k); sheetToc(-1); } }), Blocks.match());
+        }
         final List<String> names = new ArrayList<String>();
         final List<Integer> targets = new ArrayList<Integer>();
         final List<String> bmKeys = new ArrayList<String>();
+        final List<BookNotes.Entry> noteSnap = new ArrayList<BookNotes.Entry>();
         int highlight = -1;
         if (tocSeg == 0 && hasToc) {
             highlight = curToc();
             for (int c = 0; c < toc.size(); c++) { names.add(tocLabel(c)); targets.add(-1 - c); }   // 负数 = 目录第几条（还没分完页也能跳）
+        } else if (tocSeg == 2 && hasNotesTab) {
+            noteSnap.addAll(bookNotes);
+            for (int i = 0; i < noteSnap.size(); i++) {
+                BookNotes.Entry e = noteSnap.get(i);
+                String q = e.text.replace('\n', ' ').trim();
+                if (q.length() > 22) q = q.substring(0, 22) + "…";
+                names.add("第" + (e.chapter + 1) + "章 · " + q + (e.hasNote() ? " [笔记]" : ""));
+                targets.add(i);
+            }
         } else {
             int total = isPdf ? pdfPages : pages.size();
             for (String k : bms) {
@@ -2750,14 +3181,37 @@ public class ReaderActivity extends Activity {
             t.setGravity(Gravity.CENTER_VERTICAL);
             if (n == highlight) { t.setBackgroundColor(Color.BLACK); t.setTextColor(Color.WHITE); }
             t.setClickable(true);
-            t.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (to < 0) gotoToc(-1 - to); else jumpBookmark(bmKeys.get(to)); } });
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (tocSeg == 2) noteItemMenu(noteSnap.get(to));
+                    else if (to < 0) gotoToc(-1 - to);
+                    else jumpBookmark(bmKeys.get(to));
+                }
+            });
             Blocks.fast(t);
             if (list.getChildCount() > 0) list.addView(Blocks.hair(this));
             list.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
         }
-        if (names.isEmpty()) { TextView t = Ui.text(this, "这本书没有目录，也还没有书签。", 15, false); t.setPadding(dp(10), dp(14), dp(10), dp(14)); list.addView(t); }
+        if (names.isEmpty()) {
+            String emptyMsg = tocSeg == 2 ? "长按正文句子/段落（或点下方划词高亮）即可添加高亮与笔记。" : "这本书没有目录，也还没有书签。";
+            TextView t = Ui.text(this, emptyMsg, 15, false);
+            t.setPadding(dp(10), dp(14), dp(10), dp(14));
+            list.addView(t);
+        }
         sheetBox.addView(list, Blocks.gap(this, 6));
-        if (isPdf || tocSeg == 1 || !hasToc) {
+        if (tocSeg == 2) {
+            LinearLayout nr = new LinearLayout(this);
+            nr.setOrientation(LinearLayout.HORIZONTAL);
+            nr.addView(Blocks.button(this, highlightMode ? "退出划词高亮" : "划词高亮模式", highlightMode, new View.OnClickListener() {
+                @Override public void onClick(View v) { toggleHighlightMode(); }
+            }), Blocks.weight(1));
+            LinearLayout.LayoutParams ep = Blocks.weight(1);
+            ep.leftMargin = dp(8);
+            nr.addView(Blocks.button(this, "导出 Markdown", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { persistBookNotes(true); }
+            }), ep);
+            sheetBox.addView(nr, Blocks.gap(this, 6));
+        } else if (isPdf || tocSeg == 1 || !hasToc) {
             final boolean marked = bookmarkedHere();
             sheetRow(marked ? "当前页已加书签" : "当前页书签", marked ? "Tap to remove" : "Add bookmark here",
                 Blocks.button(this, marked ? "移除书签" : "添加书签", !marked, new View.OnClickListener() {

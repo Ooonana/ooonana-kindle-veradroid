@@ -128,6 +128,7 @@ final class BlocksHome {
             if (c.getVisibility() != vis) c.setVisibility(vis);
         }
         cur = key;
+        if (key >= 10 && key != S_LIBRARY) prefs.edit().putInt("last_blocks_set", key).apply();
         nav.setActive(key == S_LIBRARY ? HOME : key >= 10 ? ME : key);
         if (key == HOME) { tickClock(); BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); } } }); }
         if (key == ME) refreshMe();
@@ -226,7 +227,9 @@ final class BlocksHome {
     boolean back() {
         if (cur >= 10) {
             Blocks.swipe(a, Blocks.DIR_RIGHT, Blocks.KIND_PAGE);
-            show(trail.isEmpty() ? backTo : trail.remove(trail.size() - 1));
+            int next = trail.isEmpty() ? backTo : trail.remove(trail.size() - 1);
+            if (next == ME) prefs.edit().putInt("last_blocks_set", ME).apply();
+            show(next);
             a.changed();
             return true;
         }
@@ -235,8 +238,11 @@ final class BlocksHome {
         return true;
     }
 
+    static final String TOPNAME_KEY = "topname";
+
     void refreshStatus(String clock, String state) {
-        String name = prefs.getString("name", "VeraDroid");
+        // 左上角小字单独一项（“顶栏文字”，#827）：以前用的是“桌面标题”，改了标题以后首页大标题和这里同一句话出现两遍
+        String name = prefs.getString(TOPNAME_KEY, "VeraDroid");
         if (!name.contentEquals(stLeft.getText())) stLeft.setText(name);
         String r = clock + "    " + state;
         if (!r.contentEquals(stRight.getText())) stRight.setText(r);
@@ -625,6 +631,7 @@ final class BlocksHome {
             ch.length() > 0 ? "【" + ch + "】" : null, b.ext() + " · " + BlocksCards.size(b.size) + " · " + BlocksCards.ago(b.lastRead), b.percent, BlocksCards.ago(b.lastRead));
         row.setClickable(true);
         row.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openBook(b); } });
+        row.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { a.bookMenu(b); return true; } });
         Blocks.fast(row);
         row.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { a.bookMenu(b); return true; } });
         return row;
@@ -1328,6 +1335,7 @@ final class BlocksHome {
         sh.setGravity(Gravity.BOTTOM);
         sh.addView(Ui.text(a, expert ? "系统设置（资深）" : "常用设置（小白）", 15, true), Blocks.weight(1));
         sh.addView(Blocks.cap(a, expert ? "Expert settings" : "Simple settings"));
+        sh.setTag("grouphead");   // 翻页时组名跟着下面的列表走（PageScrollView.nextTop）
         content.addView(sh, Blocks.gap(a, 8));
         LinearLayout list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -1337,13 +1345,13 @@ final class BlocksHome {
         String[][] rows = expert
             ? new String[][] {
                 { "显示与刷新（电子墨水中心）", "一键选场景（高清/均衡/极速）· 亮度 · 文字加黑 · 旋转 · 单应用优化" },
-                { "网络与传书", "Wi-Fi · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
+                { "网络与手机管理", "Wi-Fi · 蓝牙翻页器 · 手机管理（传书）· 存储空间" },
                 { "电源与交互", "自动休眠 · 开机直启 · 回 Kindle · 手势 · 输入法 · 时间" },
                 { "桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 简洁模式 · 壁纸" },
                 { "系统与维护", "设备信息 · 性能与内存 · 系统更新 · 反馈 · 恢复" } }
             : new String[][] {
                 { "显示与刷新（电子墨水中心）", "一键选场景（高清/均衡/极速）· 亮度 · 文字加黑 · 单应用优化" },
-                { "网络与传书", "Wi-Fi 联网 · 蓝牙翻页器 · 手机网页传书 · 存储空间" },
+                { "网络与手机管理", "Wi-Fi 联网 · 蓝牙翻页器 · 手机管理（传书）· 存储空间" },
                 { "电源与系统", "自动休眠 · 开机直启 · 回 Kindle · 输入法 · 检查更新" },
                 { "桌面与外观", "首页卡片 · 界面风格 · 界面字号/字重 · 简洁模式" } };
         final Icons.Kind[] icons = expert

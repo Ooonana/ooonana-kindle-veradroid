@@ -119,6 +119,35 @@ final class AppProf {
         HostLink.cmd("appset " + pkg + "|" + spec);
     }
 
+    /** 仅恢复所有用户单独设置过的应用的显示类键（KFB_* / DENSITY），保留 KEEPALIVE / BGSTOP / SLIM / OEC_* 等非显示配置。 */
+    static void resetDisplayAll() {
+        Map<String, String[]> t = table();
+        for (Map.Entry<String, String[]> e : t.entrySet()) {
+            String pkg = e.getKey();
+            String[] v = e.getValue();
+            if (pkg == null || v == null || v.length < 2 || !v[0].startsWith("u")) continue;
+            if ("-".equals(v[1])) { save(pkg, ""); continue; }
+            Map<String, String> m = parse(v[1]);
+            boolean changed = false;
+            java.util.Iterator<String> it = m.keySet().iterator();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k.startsWith("KFB_") || "DENSITY".equals(k)) { it.remove(); changed = true; }
+            }
+            if (!changed) continue;
+            if (m.isEmpty()) {
+                save(pkg, "");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                for (Map.Entry<String, String> me : m.entrySet()) {
+                    if (sb.length() > 0) sb.append(';');
+                    sb.append(me.getKey()).append('=').append(me.getValue());
+                }
+                save(pkg, sb.toString());
+            }
+        }
+    }
+
     /** 这个应用现在的设置：{来源 b|u|"", spec（"" = 跟随全局）}；用户的 > 内置精确 > 内置前缀（最长的） */
     static String[] lookup(Map<String, String[]> t, String pkg) {
         String[] hit = t.get(pkg);

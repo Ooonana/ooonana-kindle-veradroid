@@ -109,8 +109,10 @@ public class AppDisplayActivity extends Activity {
         for (int i = 0; i < ks.size(); i++) {
             Knob k = ks.get(i);
             int p = picked[i];
-            if (p <= 0 || p >= k.values.length || k.values[p] == null) m.remove(k.key);
-            else {
+            if (p <= 0 || p >= k.values.length || k.values[p] == null) {
+                m.remove(k.key);
+                if ("KFB_SMOOTH".equals(k.key)) m.remove("KFB_MODE");
+            } else {
                 m.put(k.key, k.values[p]);
                 if ("KFB_SMOOTH".equals(k.key)) m.remove("KFB_MODE");
             }
@@ -205,8 +207,8 @@ public class AppDisplayActivity extends Activity {
         String src = newHost ? AppProf.lookup(table, pkg)[0] : "";
         TextView hint = Ui.text(this, (newHost
             ? (src.startsWith("u") ? "当前已启用独立配置。" : src.equals("b") ? "当前使用内置预设（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "当前沿用全局默认配置。")
-              + "选择“跟随”即恢复全局配置；点选下方选项可查看效果说明，点击右上角“完成”保存生效。"
-            : "选择“跟随”即沿用全局配置，调整完成后点击右上角“完成”生效。"), 13, false);
+              + "选择“跟随”即恢复全局配置；点选下方选项可查看效果说明，点击右上角“完成”或直接返回即可自动保存。"
+            : "选择“跟随”即沿用全局配置，调整完成后点击右上角“完成”或直接返回即可自动保存。"), 13, false);
         hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY); hint.setPadding(0, dp(2), 0, dp(8)); body.addView(hint);
 
         if (!expert) {
