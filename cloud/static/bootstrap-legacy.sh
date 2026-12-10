@@ -2170,15 +2170,83 @@ is_installer_path() {
     esac
     return 1
 }
+# BEGIN vd_write_launch_entry
+# 书库启动入口 documents/VeraDroid.sh（#148：文件名只用 ASCII；以前的“VeraDroid 启动.sh”在 KPW6 5.18.6 上点了白屏、脚本根本没跑，
+# 另一台 PW6 5.20.2 上文件名显示成“VeraDroid ??.sh”）。书库里显示的标题来自脚本头的 "# Name: VeraDroid 启动"。
+# VeraDroid.sh 也是在线安装器的文件名，所以先看那里现在是什么：
+#  - 已经是我们的启动入口：内容一样就不动（避免 Kindle sh_integration 的“删条目 + 重建”bug），不一样才换；
+#  - 是我们的安装器（标题“VeraDroid 安装…”，多半就是正在跑的这一个）：换成启动入口，书库给安装器建的 .sdr（安装器的封面）一起删；
+#  - 别的文件（用户自己的）：不覆盖，旧名字的入口也留着（不然书库里一个入口都没有）。
+# 一律写临时文件再 mv（换新 inode），不原地改写：安装器的 sh 还开着这个文件，原地改写会让它接着读到启动入口的后半截。
+# 写好以后，旧名字“VeraDroid 启动.sh”的入口是我们的就删掉，书库里只留一个。
+# 用法：vd_write_launch_entry <准备好的入口内容> <documents 目录>；成功返回 0。改了文件设 _we_scan=1，删了旧入口设 _we_retired=1
+vd_launch_is_ours() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    head -5 "$1" 2>/dev/null | grep -q -e '^# Name: VeraDroid$' -e '^# Name: VeraDroid 启动$' || return 1
+    grep -q '/mnt/base-us/veradroid/boot/veradroid.sh' "$1" 2>/dev/null
+}
+vd_write_launch_entry() {
+    _we_src=$1; _we_dst=$2/VeraDroid.sh; _we_old="$2/VeraDroid 启动.sh"; _we_tmp=$2/.VeraDroid.sh.new
+    [ -s "$_we_src" ] && [ -d "$2" ] || return 1
+    _we_kind=new
+    if [ -e "$_we_dst" ] || [ -L "$_we_dst" ]; then
+        if vd_launch_is_ours "$_we_dst"; then
+            _we_kind=launcher; cmp -s "$_we_src" "$_we_dst" 2>/dev/null && _we_kind=same
+        elif [ -f "$_we_dst" ] && [ ! -L "$_we_dst" ] && head -5 "$_we_dst" 2>/dev/null | grep -q '^# Name: VeraDroid 安装'; then
+            _we_kind=installer
+        else
+            vlog "library: $_we_dst is neither our launcher nor our installer: left alone (old entry kept)"
+            return 1
+        fi
+    fi
+    if [ $_we_kind != same ]; then
+        if ! { cp "$_we_src" "$_we_tmp" 2>/dev/null && chmod 755 "$_we_tmp" 2>/dev/null && mv -f "$_we_tmp" "$_we_dst" 2>/dev/null; }; then
+            rm -f "$_we_tmp" 2>/dev/null; vlog "library: could not write $_we_dst"; return 1
+        fi
+        if [ $_we_kind = installer ]; then
+            for _we_s in "$_we_dst.sdr" "$2/VeraDroid.sdr"; do [ -d "$_we_s" ] && [ ! -L "$_we_s" ] && rm -rf "$_we_s" 2>/dev/null; done
+            vlog "library: installer $_we_dst replaced by the launch entry"
+        fi
+        touch "$_we_dst" 2>/dev/null || true
+        _we_scan=1
+    fi
+    if vd_launch_is_ours "$_we_old"; then
+        rm -f "$_we_old" 2>/dev/null && { _we_retired=1; vlog "library: removed the old entry with the non-ASCII name $_we_old"; }
+        for _we_s in "$_we_old.sdr" "${_we_old%.sh}.sdr"; do [ -d "$_we_s" ] && [ ! -L "$_we_s" ] && rm -rf "$_we_s" 2>/dev/null; done
+    fi
+    return 0
+}
+# END vd_write_launch_entry
+# 不走完整安装的那几条路（已是最新版、本机更新、补丁包、查不到服务器版本）以前不碰书库入口：旧名字的入口会一直留着，
+# 在线安装器 VeraDroid.sh 还会被 remove_installer_later 删掉、一个能用的入口都没有。从程序目录的备用入口准备同样的内容
+# （和完整安装那段一样：标题、trap '' PIPE），再交给 vd_write_launch_entry。内容一样时什么都不做。
+vd_launch_entry_sync() {
+    [ -f "$VD/VeraDroid-Launch.sh" ] || return 0
+    _ls_out=/tmp/vd-launch-sync.$$.sh
+    sed 's/^# Name: .*/# Name: VeraDroid 启动/' "$VD/VeraDroid-Launch.sh" > "$_ls_out" 2>/dev/null || { rm -f "$_ls_out"; return 0; }
+    if ! grep -q "trap '' PIPE" "$_ls_out" 2>/dev/null; then
+        awk 'f==0 && !/^#/ {print "trap '\'''\'' PIPE"; f=1} {print}' "$_ls_out" > "$_ls_out.2" 2>/dev/null && mv "$_ls_out.2" "$_ls_out" || true
+    fi
+    _ls_d=/mnt/us/documents; [ -d "$_ls_d" ] || _ls_d=/mnt/base-us/documents
+    _we_scan=; _we_retired=
+    vd_write_launch_entry "$_ls_out" "$_ls_d" || true
+    rm -f "$_ls_out" "$_ls_out.2" 2>/dev/null
+    [ -n "$_we_scan" ] && { sync 2>/dev/null; lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null; } || true   # set -eu
+    [ -n "$_we_retired" ] && lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
+    return 0
+}
+# 启动入口现在也叫 documents/VeraDroid.sh（#148）：安装器 VeraDroid.sh 装完就被换成了启动入口（vd_write_launch_entry），
+# 到时候那个文件里是启动我们 veradroid.sh 的内容，就不删。
 # 安装器运行时把自己（书库里的 VeraDroid*.sh）交给我们删：父进程 sh 还在读这个文件，立刻删掉会让它读到半截
 # （KT6 模拟器：“line 27: syntax error: unterminated quoted string”）。等它退出后再删。
 # 书库给每个被索引的文件建一个附属文件夹（脚本是 <文件名>.sh.sdr，放图标；txt 是 <去掉扩展名>.sdr）；
 # 安装器删掉后它就是垃圾，一起删。只认这几个固定名字，只删紧挨着安装器的那两个目录名。
 remove_installer_later() {
+    vd_launch_entry_sync   # 先把启动入口写好、旧名字的换掉（#148）：在线安装器 VeraDroid.sh 就在这一步变成入口，下面不会再删它
     if [ -n "${VD_INSTALLER:-}" ] && [ -f "$VD_INSTALLER" ]; then
         case "$(basename "$VD_INSTALLER")" in
             VeraDroid.sh|VeraDroid-Experimental.sh|VeraDroid-Offline.sh|VeraDroid-Legacy.sh|VeraDroid-Update.sh)
-                ( cd / && setsid sh -c 'sleep 30; rm -f "$1"; for d in "$1.sdr" "${1%.sh}.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done; sync' sh "$VD_INSTALLER" ) </dev/null >/dev/null 2>&1 & ;;
+                ( cd / && setsid sh -c 'sleep 30; grep -q /mnt/base-us/veradroid/boot/veradroid.sh "$1" 2>/dev/null && exit 0; rm -f "$1"; for d in "$1.sdr" "${1%.sh}.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done; sync' sh "$VD_INSTALLER" ) </dev/null >/dev/null 2>&1 & ;;
         esac
     fi
 }
@@ -2664,6 +2732,7 @@ apply_patch() {
             cp -a "$TMP/patch/veradroid-pw6/$f" "$VD/$f" 2>/dev/null || true
         fi
     done
+    vd_launch_entry_sync   # 书库入口（#148：ASCII 文件名）在启动 Android（停掉 scanner）之前写好
     echo "$LATEST_VER" > "$VERSION_FILE"
     echo "$LATEST_VER" > "$VD/version"
     vd_phase done
@@ -3599,21 +3668,25 @@ if [ -f "$TMP/veradroid-pw6/VeraDroid-Launch.sh" ]; then
     # 避免触发 Kindle sh_integration 的“删条目 + 重建”bug 导致重启后启动入口从书库消失。
     _vl_src="$TMP/veradroid-pw6/VeraDroid-Launch.sh"
     _vl_out="$TMP/vd-launch-ready.sh"
-    if grep -q "trap '' PIPE" "$_vl_src" 2>/dev/null; then
-        cp "$_vl_src" "$_vl_out" 2>/dev/null || true
+    # 书库里的标题是“VeraDroid 启动”（和 framework.sh 补回的、vd_launch_entry_sync 写的一样；内容不同会让两边来回改写）
+    sed 's/^# Name: .*/# Name: VeraDroid 启动/' "$_vl_src" > "$_vl_out.1" 2>/dev/null || cp "$_vl_src" "$_vl_out.1" 2>/dev/null || true
+    if grep -q "trap '' PIPE" "$_vl_out.1" 2>/dev/null; then
+        mv "$_vl_out.1" "$_vl_out" 2>/dev/null || true
     else
-        awk 'f==0 && !/^#/ {print "trap '\'''\'' PIPE"; f=1} {print}' "$_vl_src" > "$_vl_out" 2>/dev/null || cp "$_vl_src" "$_vl_out" 2>/dev/null || true
+        awk 'f==0 && !/^#/ {print "trap '\'''\'' PIPE"; f=1} {print}' "$_vl_out.1" > "$_vl_out" 2>/dev/null || cp "$_vl_out.1" "$_vl_out" 2>/dev/null || true
     fi
-    _vl_dst="$DOCS/VeraDroid 启动.sh"
-    [ -d /mnt/us/documents ] && _vl_dst="/mnt/us/documents/VeraDroid 启动.sh"
-    if [ -s "$_vl_out" ] && ! cmp -s "$_vl_out" "$_vl_dst" 2>/dev/null; then
-        cp "$_vl_out" "$_vl_dst" 2>/dev/null || cp "$_vl_out" "$DOCS/VeraDroid 启动.sh" 2>/dev/null || true
-        chmod 755 "$_vl_dst" "$DOCS/VeraDroid 启动.sh" 2>/dev/null || true
-        touch "$_vl_dst" 2>/dev/null || true
+    rm -f "$_vl_out.1" 2>/dev/null || true
+    # 入口文件 documents/VeraDroid.sh（ASCII 文件名，#148），旧名字“VeraDroid 启动.sh”的换掉：见 vd_write_launch_entry
+    _vl_d=$DOCS; [ -d /mnt/us/documents ] && _vl_d=/mnt/us/documents
+    _we_scan=; _we_retired=
+    vd_write_launch_entry "$_vl_out" "$_vl_d" || { [ "$_vl_d" != "$DOCS" ] && vd_write_launch_entry "$_vl_out" "$DOCS"; } || true
+    if [ -n "$_we_scan" ]; then
         sync 2>/dev/null || true
-        lipc-set-prop com.lab126.scanner reScanFile "/mnt/us/documents/VeraDroid 启动.sh" 2>/dev/null || true
+        lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null || true
         sleep 2
     fi
+    # 旧入口删掉后让书库把它的条目拿掉（同上面的卸载入口）
+    [ -n "$_we_retired" ] && lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
     rm -f "$_vl_out" 2>/dev/null || true
 fi
 # KUAL is an alternative for jailbreaks that do not index .sh books.
@@ -3652,7 +3725,7 @@ if [ "$LOOP" = 1 ]; then
     done
 fi
 # The native library should show one VeraDroid launcher, not installer + launcher.
-# Delete only the known installer names, never "VeraDroid 启动.sh".
+# Delete only the known installer names, never the launch entry (documents/VeraDroid.sh once it holds the launcher, see vd_write_launch_entry).
 remove_installer_later
 remove_offline_package
 echo

@@ -486,6 +486,17 @@ static int edge_strip(int x0, int y0, int x1, int y1)
 static long long hint_until;
 static long long noflip_until = 0;   /* NOFLIP <ms>: VeraIME's keyboard is coming up */
 static long long now_ms(void);
+/* QQ 群 #141 (KPW4, 微信读书段评): scrolling the paragraph comments up / down played the left / right page-turn animation.
+   Only real page turns animate: a horizontal swipe or a side tap (DIR 2 / 3 / 12 / 13). A vertical swipe (DIR 0 / 1) or a
+   drag that ended without a horizontal direction (SCROLL 1 with no DIR after it: slow drags of more than 800 ms send no
+   DIR) blocks the page-turn animation for the changes that follow it, until the next horizontal turn or VSWIPE_BLOCK_MS. */
+#define VSWIPE_BLOCK_MS 2500
+static long long vswipe_t = 0;       /* last vertical swipe / drag; 0 = the last gesture was a horizontal turn */
+static long long now_ms(void);
+static int vswipe_block(void)
+{
+    return vswipe_t && now_ms() - vswipe_t < VSWIPE_BLOCK_MS;
+}
 static int page_like(int x0, int y0, int x1, int y1, int rows)
 {
     long long t = now_ms();
@@ -556,6 +567,7 @@ static int maybe_animate(FBInkConfig *c, int w, int h, int flash)
         return 1;
     }
     if (anim_mode == 0) return 0;
+    if (vswipe_block()) return 0;   /* #141: a vertical swipe / scroll is never a page turn */
     if (anim_steps < 1) anim_steps = 1;
     if (anim_steps > MTK_MAX_SWIPE) anim_steps = MTK_MAX_SWIPE;
     int want = one || ((long)w * h > (long)W * H * anim_min_pct / 100);
@@ -588,6 +600,7 @@ static int maybe_animate(FBInkConfig *c, int w, int h, int flash)
 static int imx_swipe_draw(const uint8_t *gray_src, int x, int y, int w, int h, FBInkConfig *c, int flash)
 {
     if (g_is_mtk || flash || anim_mode <= 0) return 0;
+    if (vswipe_block()) return 0;   /* #141: a vertical swipe / scroll is never a page turn */
     if ((long)w * h <= (long)W * H * anim_min_pct / 100) return 0;
     int n = anim_steps / 2;
     if (n < 4) n = 4;
@@ -2578,7 +2591,7 @@ static int show_page_rows(const uint8_t *shm, int page, int mode, int force_full
         anim_bbox_area = (long)(abx1 - abx0) * (aby1 - aby0);
     }
     if ((g_is_mtk || anim_mode > 0) && !(g_is_mtk && (g_invert || g_dark_frame)) && mode != M_FULL && !g_scroll &&
-        ((g_is_mtk && anim_next && once_dir >= 0) || (anim_mode > 0 && flip_count_on && t_now >= noflip_until &&
+        ((g_is_mtk && anim_next && once_dir >= 0) || (anim_mode > 0 && flip_count_on && t_now >= noflip_until && !vswipe_block() &&
                        page_like(vbx0, vby0, vbx1, vby1, vrows) &&
                        (flip_total > (long)W * H * anim_min_pct / 100 ||
                         (anim_bbox_area > (long)W * H * anim_min_pct / 100 &&
@@ -3608,8 +3621,12 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
                    Older vinput binaries sent "DIR x 12" and silently overrode the 6-step setting. */
                 int d = anim_dir;
                 if (sscanf(line + 3, "%d", &d) >= 1) {
-                    if (d >= 0 && d <= 3) { anim_dir_raw = d; anim_dir = d; }
-                    else if (d >= 10 && d <= 13) { anim_dir_raw = d; anim_dir = d - 10; }
+                    /* #141: a vertical swipe (0 = down, 1 = up) only blocks the page-turn animation; it no longer
+                       becomes the direction of the next animated page (mode 1 slid pages up / down, mode 6 / 7
+                       turned it into a left / right turn) */
+                    if (d == 0 || d == 1) vswipe_t = now_ms();
+                    else if (d == 2 || d == 3) { anim_dir_raw = d; anim_dir = d; vswipe_t = 0; }
+                    else if (d >= 10 && d <= 13) { anim_dir_raw = d; anim_dir = d - 10; vswipe_t = 0; }
                 }
             }
             else if (!strncmp(line, "ANIMHOLD", 8)) {   /* ANIMHOLD <ms>: page-slide hold quiet window (0 = off); checked before ANIM */
@@ -3668,6 +3685,7 @@ static int cmd_run(const char *shm, const char *fifo, const char *ctl)
             else if (!strncmp(line, "SCROLL ", 7)) {
                 int v = atoi(line + 7);
                 long long t = now_ms();
+                if (v) vswipe_t = t;        /* #141: a drag is not a page turn unless a horizontal DIR follows at the lift */
                 if (scroll_delay_ms <= 0) { /* off */ }
                 else if (v && !scroll_on) { scroll_on = 1; scroll_t_on = t; scroll_frames = 0; if (tlog) fprintf(stderr, "[%lld] epd: scroll begin\n", t); }
                 else if (!v && scroll_on) {

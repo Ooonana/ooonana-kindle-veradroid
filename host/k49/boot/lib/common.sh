@@ -226,10 +226,14 @@ wifi_set() { # 0|1
     wd=$(wifi_dis wifi)
     if [ -n "$wd" ]; then
         wn=$(wifi_dis wan); [ "$1" = 1 ] && wv=0 || wv=1
-        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1
+        _wsr=0
+        echo "{ wan = (${wn:-0}), wifi = ($wv) }" | vd_timeout 5 lipc-hash-prop com.lab126.cmd disableInterfaces >/dev/null 2>&1 || _wsr=$?
         [ "$1" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.wifid enable 0 >/dev/null 2>&1 || true
         # 用户明确要开 Wi-Fi 而飞行模式开着：只有关掉飞行模式 Wi-Fi 才会真的开（蓝牙按 Kindle 自己的规则恢复）
-        [ "$1" = 1 ] && [ "$(vd_timeout 5 lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] && vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 1
+        if [ "$1" = 1 ] && [ "$(vd_timeout 5 lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ]; then
+            vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable 1 || return $?
+        fi
+        return $_wsr   # disableInterfaces 没写成就报失败（调用方据此不记 wifi.idleoff 等），但关的时候上面照样让 wifid 停下
     else vd_timeout 5 lipc-set-prop -i com.lab126.cmd wirelessEnable "$1"; fi
 }
 # 只修“不一致”（2026-12-07 P0，user_feedback #72）：Kindle 认为 Wi-Fi 开着，wifid 却停着（wifi_set 0 单独写过 enable 0，
@@ -496,6 +500,22 @@ KLIB_MP=/kindle_library
 KLIB_FSP=/kindle_library_fsp
 klib_fsp_src() { # Kindle 的解密视图（fuse.fsp）在不在：在就打印它的 documents
     awk '$2 == "/mnt/us" && $3 == "fuse.fsp" { f = 1 } END { exit !f }' /proc/mounts && [ -d /mnt/us/documents ] && echo /mnt/us/documents
+}
+# Kindle 自己的书和元数据在 Android 里只读（官网 #146 / #147：“能否对安卓关闭 documents 中原系统的书和字典的通道”）。
+# 书库最外层照旧可写：传书网页 / 文件管理“传到 Kindle 书库”是用户明确要做的事。Kindle 买的书和它们的侧边数据（Downloads）、
+# 词典（dictionaries）不是 Android 该改的：在容器自己的（已 make-rprivate 的）挂载命名空间里，把 documents 的可写绑定下面这两个
+# 目录各自绑到自身再改成只读（klib_rw 用 rbind 把可写层叠上去，连这两个只读子挂载一起）。Android 的应用读得到，写 / 删 / 改名
+# 都是 EROFS；Kindle 那一侧（宿主命名空间）看不到这些挂载，完全不受影响。chroot 模式（HOSTNS）的挂载就在宿主上，不做。KLIB_PROTECT=0 关掉。
+klib_protect() { # $1 = 容器私有命名空间里 documents 的可写绑定（$R$KLIB_MP / $R$KLIB_FSP）
+    [ "${KLIB_PROTECT:-1}" = 1 ] && [ -z "$HOSTNS" ] || { echo "veradroid: klib: protect skipped (${HOSTNS:+chroot mode}${HOSTNS:-KLIB_PROTECT=$KLIB_PROTECT})" >&2; return 0; }
+    kp_ok=; kp_bad=
+    for kp_d in Downloads dictionaries; do
+        [ -d "$1/$kp_d" ] && [ ! -L "$1/$kp_d" ] || continue
+        mount --bind "$1/$kp_d" "$1/$kp_d" 2>/dev/null || { kp_bad="$kp_bad $kp_d(bind)"; continue; }
+        if mount -o remount,ro,bind "$1/$kp_d" 2>/dev/null; then kp_ok="$kp_ok $kp_d"; else umount "$1/$kp_d" 2>/dev/null; kp_bad="$kp_bad $kp_d(ro)"; fi
+    done
+    echo "veradroid: klib: protect $1:${kp_ok:- none} read-only${kp_bad:+, failed:$kp_bad}" >&2
+    return 0
 }
 klib_dir() { # $1 = data 目录（宿主 $SYS/data，或容器里的 $R/data）。KindleLibrary 是空目录（可以当挂载点）返回 0
     kl_m=$1/media/0; kl=$kl_m/KindleLibrary

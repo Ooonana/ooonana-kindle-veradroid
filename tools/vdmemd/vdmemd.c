@@ -165,6 +165,23 @@ static const char *g_touch_ts_path = "/dev/shm/veradroid/kfb/touch_ts";
 static const char *g_compact_path = "/proc/sys/vm/compact_memory";
 static int g_compact_disabled = 0;
 static int g_last_tick_frozen = 0;
+/* Battery (QQ 群 #134, PW6 2.0.79: vdmemd 3.4 % CPU on average, 30 s of CPU in 15 min): every 250 ms tick walked all of /proc
+   (~260 processes on a PW6 with the Kindle framework kept running) and read every /proc/<pid>/status. The fast tick is only
+   needed while the user interacts (thaw / boost the app being switched to). Adaptive mode (main loop only; the unit tests
+   call vdmemd_tick directly and keep the old every-tick scan):
+     - within ACTIVE_WINDOW_MS of the last touch: 250 ms ticks, a full scan every tick (as before);
+     - otherwise: IDLE_TICK_MS ticks with only the cheap reads (frozen marker, meminfo, vmstat, foreground package), and a
+       full /proc scan when the foreground package changed, memory is at the emergency level, or IDLE_SCAN_MS passed.
+   The thrashing guard compares the major-fault burst per g_interval_ms, so a longer tick does not make it trigger sooner. */
+#define ACTIVE_WINDOW_MS    5000
+#define IDLE_TICK_MS        1000
+#define IDLE_SCAN_MS        2000
+#define FROZEN_TICK_MS      5000
+static int g_adaptive = 0;
+static int64_t g_last_scan_ms = 0;
+static int64_t g_last_pgmaj_ms = 0;
+static int g_last_tick_active = 1;
+static char g_last_scan_fg[MAX_PKG_LEN];
 static const volatile uint64_t *g_touch_ts_map = NULL;
 static int64_t g_touch_ts_retry_ms = -10000;
 static int64_t g_last_parasite_kill_ms = 0;
@@ -1020,19 +1037,32 @@ static void vdmemd_tick(int64_t now, uint32_t gen, int total_mb,
     if (read_pgmajfault(&cur_pgmaj) == 0) {
         if (*have_pgmaj && cur_pgmaj >= *prev_pgmaj)
             pgmaj_delta = cur_pgmaj - *prev_pgmaj;
+        /* adaptive ticks: the burst threshold is per g_interval_ms, scale a longer gap down to it */
+        if (g_adaptive && g_last_pgmaj_ms > 0 && now - g_last_pgmaj_ms > g_interval_ms && g_interval_ms > 0)
+            pgmaj_delta = pgmaj_delta * (uint64_t)g_interval_ms / (uint64_t)(now - g_last_pgmaj_ms);
+        g_last_pgmaj_ms = now;
         *prev_pgmaj = cur_pgmaj;
         *have_pgmaj = 1;
     }
 
     int64_t touch_ts = read_touch_ts_ms(now);
     int in_touch_sprint = (touch_ts > 0 && now >= touch_ts && (now - touch_ts) < TOUCH_SPRINT_MS);
+    g_last_tick_active = (touch_ts > 0 && now >= touch_ts && (now - touch_ts) < ACTIVE_WINDOW_MS);
 
     char fg_pkg[MAX_PKG_LEN];
     fg_pkg[0] = '\0';
     int fg_is_third_party = 0;
     read_fg_pkg(fg_pkg, sizeof(fg_pkg));
 
-    if (in_touch_sprint) {
+    /* #134: idle (no touch for ACTIVE_WINDOW_MS): no full /proc walk unless something changed or IDLE_SCAN_MS passed */
+    int skip_scan = 0;
+    if (g_adaptive && !in_touch_sprint && !g_last_tick_active && g_last_scan_ms > 0 &&
+        now - g_last_scan_ms < IDLE_SCAN_MS && strcmp(fg_pkg, g_last_scan_fg) == 0 && cur_avail_mb >= g_emer_mb)
+        skip_scan = 1;
+
+    if (skip_scan) {
+        /* nothing: the tracked list from the last scan stays; the thrashing guard below still runs */
+    } else if (in_touch_sprint) {
         /* Even during touch sprint, immediately thaw/restore any tracked process matching fg_pkg
          * so rapid taps switching to a previously SIGSTOP'd app cannot leave it stuck in T state. */
         if (fg_pkg[0]) {
@@ -1052,6 +1082,8 @@ static void vdmemd_tick(int64_t now, uint32_t gen, int total_mb,
             }
         }
     } else {
+        g_last_scan_ms = now;
+        snprintf(g_last_scan_fg, sizeof(g_last_scan_fg), "%s", fg_pkg);
         refresh_container_id();
         (void)warm_core_libs_once(cur_total_mb);
 
@@ -1345,8 +1377,10 @@ int main(int argc, char **argv)
         g_emer_mb = 40;
     }
 
+    g_adaptive = getenv("VDMEMD_ADAPTIVE") == NULL || strcmp(getenv("VDMEMD_ADAPTIVE"), "0") != 0;
     uint64_t prev_pgmaj = 0;
     int have_pgmaj = (read_pgmajfault(&prev_pgmaj) == 0);
+    g_last_pgmaj_ms = mono_ms();
     int64_t last_kill_ms = 0;
     uint32_t gen = 0;
 
@@ -1365,7 +1399,9 @@ int main(int argc, char **argv)
         if (g_once || g_stop)
             break;
 
-        int sleep_ms = g_last_tick_frozen ? 2000 : g_interval_ms;
+        int sleep_ms = g_last_tick_frozen ? FROZEN_TICK_MS : g_interval_ms;
+        if (!g_last_tick_frozen && !g_last_tick_active && sleep_ms < IDLE_TICK_MS)
+            sleep_ms = IDLE_TICK_MS;   /* #134: no touch for ACTIVE_WINDOW_MS: 1 wakeup / s instead of 4 */
         struct timespec req;
         req.tv_sec = sleep_ms / 1000;
         req.tv_nsec = (long)(sleep_ms % 1000) * 1000000L;

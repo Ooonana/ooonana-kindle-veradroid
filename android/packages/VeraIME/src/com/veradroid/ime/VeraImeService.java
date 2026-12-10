@@ -149,11 +149,11 @@ public class VeraImeService extends InputMethodService {
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(Color.WHITE);
         normal.setStroke(dp(2), Color.BLACK);
-        normal.setCornerRadius(dp(6));
+        normal.setCornerRadius(0);   // 直角框（#115：圆角框和方块风格不搭，墨水屏上圆角边也会抖成灰点）
         GradientDrawable pressed = new GradientDrawable();
         pressed.setColor(Color.BLACK);
         pressed.setStroke(dp(2), Color.BLACK);
-        pressed.setCornerRadius(dp(6));
+        pressed.setCornerRadius(0);   // 直角框（#115：圆角框和方块风格不搭，墨水屏上圆角边也会抖成灰点）
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[] { android.R.attr.state_pressed }, pressed);
         s.addState(new int[] { android.R.attr.state_selected }, pressed);

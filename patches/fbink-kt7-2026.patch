@@ -1,12 +1,12 @@
-FBInk v1.25.0-543-g886f25f1: add Kindle Basic 2026 (KT7 / Prosecco / Platpo8)
-device IDs to fbink_device_id.c so `fbink -e` reports MT8113 Platpo8 quirks
-and 300 DPI cleanly on real hardware.
+FBInk v1.25.0-543-g886f25f1: add Kindle Basic 2026 (KT7 / Prosecco) and Paperwhite 7 (PW7 / Amaro)
+device IDs to fbink_device_id.c so fbink treats them as MTK (hwtcon) instead of i.MX;
+without them every refresh was rejected by the driver (screensaver / splash never shown).
 
 diff --git a/fbink_device_id.c b/fbink_device_id.c
-index dfa8304c..b4426491 100644
+index dfa8304c..43038be5 100644
 --- a/fbink_device_id.c
 +++ b/fbink_device_id.c
-@@ -349,6 +349,24 @@ static bool
+@@ -349,6 +349,41 @@ static bool
  			strtcpy(deviceQuirks.deviceCodename, "Sangria", sizeof(deviceQuirks.deviceCodename));
  			strtcpy(deviceQuirks.devicePlatform, "Bellatrix4", sizeof(deviceQuirks.devicePlatform));
  			return true;
@@ -28,6 +28,40 @@ index dfa8304c..b4426491 100644
 +			strtcpy(deviceQuirks.deviceCodename, "Prosecco", sizeof(deviceQuirks.deviceCodename));
 +			strtcpy(deviceQuirks.devicePlatform, "Platpo8", sizeof(deviceQuirks.devicePlatform));
 +			return true;
++		case 0x1720u:    // PW7 (Kindle Paperwhite 2026 / Amaro): 5R0..5R5, 65N/65P/65Q
++		case 0x1721u:
++		case 0x1722u:
++		case 0x1723u:
++		case 0x1724u:
++		case 0x1725u:
++		case 0x18B6u:
++		case 0x18B7u:
++		case 0x18B8u:
++			deviceQuirks.isMTK              = true;
++			deviceQuirks.isKindleBellatrix4 = true;
++			deviceQuirks.hasEclipseWfm      = true;
++			deviceQuirks.screenDPI          = 300U;
++			strtcpy(deviceQuirks.deviceName, "PaperWhite 7", sizeof(deviceQuirks.deviceName));
++			strtcpy(deviceQuirks.deviceCodename, "Amaro", sizeof(deviceQuirks.deviceCodename));
++			strtcpy(deviceQuirks.devicePlatform, "Bellatrix4", sizeof(deviceQuirks.devicePlatform));
++			return true;
  		case 0xFA0u:    // KS2
  		case 0xFA1u:
  		case 0xFE5u:
+@@ -1943,6 +1978,16 @@ static void
+ {
+ #	if defined(FBINK_FOR_KINDLE)
+ 	identify_kindle();
++	// QEMU/unknown Kindle may not expose /proc/usid; keep the log safe.
++	if (deviceQuirks.deviceName[0] == '\0') {
++		strtcpy(deviceQuirks.deviceName, "Kindle", sizeof(deviceQuirks.deviceName));
++	}
++	if (deviceQuirks.deviceCodename[0] == '\0') {
++		strtcpy(deviceQuirks.deviceCodename, "Unknown", sizeof(deviceQuirks.deviceCodename));
++	}
++	if (deviceQuirks.devicePlatform[0] == '\0') {
++		strtcpy(deviceQuirks.devicePlatform, "Unknown", sizeof(deviceQuirks.devicePlatform));
++	}
+ 	if (deviceQuirks.deviceId > 0xFFu) {
+ 		char* restrict dev_id = to_base(deviceQuirks.deviceId, 32U, 3U);
+ 		ELOG("Detected a Kindle %s (%s -> 0x%03X => %s on %s)",

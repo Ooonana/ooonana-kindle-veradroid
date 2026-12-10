@@ -18,8 +18,10 @@ for l in pw6 k49 legacy; do
     B=$T/$l
     mkdir -p "$B/base-us/veradroid/backup/media-keep/0" \
              "$B/base-us/documents/VeraDroid 启动.sh.sdr" \
+             "$B/base-us/documents/VeraDroid.sh.sdr" \
              "$B/base-us/documents/VeraDroid-Uninstall.sh.sdr" \
              "$B/us/documents/VeraDroid 启动.sh.sdr" \
+             "$B/us/documents/VeraDroid.sh.sdr" \
              "$B/us/documents/VeraDroid-Uninstall.sh.sdr" \
              "$B/us/extensions/VeraDroid" \
              "$B/us/extensions/OtherExt" \
@@ -35,6 +37,7 @@ for l in pw6 k49 legacy; do
     echo 'other-ext' > "$B/us/extensions/OtherExt/start.sh"
     for d in "$B/us/documents" "$B/base-us/documents"; do
         printf '#!/bin/sh\nsh /mnt/base-us/veradroid/boot/veradroid.sh\n' > "$d/VeraDroid 启动.sh"
+        printf '#!/bin/sh\n# Name: VeraDroid 启动\nsh /mnt/base-us/veradroid/boot/veradroid.sh\n' > "$d/VeraDroid.sh"
         printf '#!/bin/sh\n# Name: VeraDroid 卸载\nVD=/mnt/base-us/veradroid\n' > "$d/VeraDroid-Uninstall.sh"
     done
     printf '#!/bin/sh\n# veradroid kual\n' > "$B/us/extensions/VeraDroid/start.sh"
@@ -81,6 +84,8 @@ for l in pw6 k49 legacy; do
     for d in "$B/us/documents" "$B/base-us/documents"; do
         [ ! -e "$d/VeraDroid 启动.sh" ] || { echo "FAIL $l: launch entry left in $d"; fail=1; }
         [ ! -e "$d/VeraDroid 启动.sh.sdr" ] || { echo "FAIL $l: launch .sdr left in $d"; fail=1; }
+        [ ! -e "$d/VeraDroid.sh" ] || { echo "FAIL $l: ASCII launch entry left in $d"; fail=1; }
+        [ ! -e "$d/VeraDroid.sh.sdr" ] || { echo "FAIL $l: ASCII launch .sdr left in $d"; fail=1; }
         [ ! -e "$d/VeraDroid-Uninstall.sh" ] || { echo "FAIL $l: uninstall entry left in $d"; fail=1; }
         [ ! -e "$d/VeraDroid-Uninstall.sh.sdr" ] || { echo "FAIL $l: uninstall .sdr left in $d"; fail=1; }
     done

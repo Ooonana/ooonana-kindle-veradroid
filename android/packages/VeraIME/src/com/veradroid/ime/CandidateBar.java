@@ -190,8 +190,8 @@ final class CandidateBar extends View {
         for (int k = 0; k < items.size(); k++) {
             RectF r = rects.get(k);
             boolean down = pressed == k;
-            if (down) c.drawRoundRect(r, dp(6), dp(6), fill);
-            c.drawRoundRect(r, dp(6), dp(6), box);
+            if (down) c.drawRect(r, fill);
+            c.drawRect(r, box);
             text.setColor(down ? Color.WHITE : Color.BLACK);
             c.save();
             c.clipRect(r);
@@ -207,8 +207,8 @@ final class CandidateBar extends View {
         // Always-visible one-tap hide keyboard button aligned with the rightmost key column
         RectF hr = new RectF(hideLeft(w), dp(4), hideRight(w), h - dp(4));
         boolean hdown = pressed == HIDE;
-        if (hdown) c.drawRoundRect(hr, dp(6), dp(6), fill);
-        c.drawRoundRect(hr, dp(6), dp(6), box);
+        if (hdown) c.drawRect(hr, fill);
+        c.drawRect(hr, box);
         hideText.setColor(hdown ? Color.WHITE : Color.BLACK);
         Paint.FontMetrics hfm = hideText.getFontMetrics();
         float hbase = cy - (hfm.ascent + hfm.descent) / 2;
@@ -219,7 +219,7 @@ final class CandidateBar extends View {
     /** drawn, not a glyph: the system font has no ‹ › */
     private void chevron(Canvas c, float x, float y, int dir, boolean on, boolean down) {
         float s = dp(9);
-        if (down) c.drawRoundRect(new RectF(x - arrowW() / 2 + dp(2), dp(2), x + arrowW() / 2 - dp(2), getHeight() - dp(2)), dp(6), dp(6), fill);
+        if (down) c.drawRect(new RectF(x - arrowW() / 2 + dp(2), dp(2), x + arrowW() / 2 - dp(2), getHeight() - dp(2)), fill);
         arrow.setColor(down ? Color.WHITE : on ? Color.BLACK : Color.rgb(200, 200, 200));
         c.drawLine(x - dir * s / 2, y - s, x + dir * s / 2, y, arrow);
         c.drawLine(x + dir * s / 2, y, x - dir * s / 2, y + s, arrow);

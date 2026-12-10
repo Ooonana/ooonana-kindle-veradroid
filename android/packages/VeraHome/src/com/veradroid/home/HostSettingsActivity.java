@@ -125,6 +125,7 @@ public class HostSettingsActivity extends Activity {
         line.setGravity(Gravity.CENTER_VERTICAL);
         View.OnClickListener step = null;
         final int[] committed = { idx[0] >= 0 ? idx[0] : 0 };
+        final View.OnClickListener[] dirL = new View.OnClickListener[2];
         for (int dir = -1; dir <= 1; dir += 2) {
             final int d = dir;
             View.OnClickListener l = new View.OnClickListener() {
@@ -193,6 +194,7 @@ public class HostSettingsActivity extends Activity {
                     HostLink.settings(line);
                 }
             };
+            dirL[dir < 0 ? 0 : 1] = l;
             if (dir < 0) {
                 line.addView(Ui.button(this, "<", 26, false, l), new LinearLayout.LayoutParams(dp(72), dp(56)));
                 LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0, blk ? dp(56) : ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -203,6 +205,14 @@ public class HostSettingsActivity extends Activity {
             }
         }
         row.addView(line);
+        if (values.length == 2) {
+            // 只有两档（关 / 开）：点这一行的任何地方就换到另一档（QQ 群 #138：单手操作够不着两边的小按钮）
+            row.setClickable(true);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { dirL[idx[0] == 1 ? 0 : 1].onClick(v); }
+            });
+            if (blk) Blocks.fast(row); else Ui.fast(row);
+        }
         list.addView(row);
     }
 

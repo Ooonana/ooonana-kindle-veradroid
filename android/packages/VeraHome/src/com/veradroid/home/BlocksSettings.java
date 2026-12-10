@@ -134,7 +134,9 @@ final class BlocksSettings {
             h.setPadding(0, dp(2), 0, dp(6));
             r.addView(h);
         }
-        r.addView(new Blocks.SegBar(a, labels, sel, l), Blocks.match());
+        Blocks.SegBar bar = new Blocks.SegBar(a, labels, sel, l);
+        r.addView(bar, Blocks.match());
+        Blocks.wholeRow(r, bar);   // 只有两档（关 / 开）时点整行就换另一档（#138）
         return r;
     }
 
@@ -828,12 +830,14 @@ final class BlocksSettings {
                 final int wid = BlocksCards.widgetId(id);
                 r.addView(Blocks.squareButton(a, Icons.Kind.MORE, new View.OnClickListener() { @Override public void onClick(View v) { widgetMenu(wid); } }));
             } else {
-                r.addView(toggle(on, new Icons.Toggle.Listener() { @Override public void onToggle(boolean v) {
+                final View tg;
+                r.addView(tg = toggle(on, new Icons.Toggle.Listener() { @Override public void onToggle(boolean v) {
                     List<String> l = BlocksCards.order(a);
                     if (v && !l.contains(id)) { l.add(id); h.flashCard = id; } else if (!v) l.remove(id);
                     saveOrder(l);
                     UiMode.guide(a, (v ? "已在首页显示「" : "已在首页隐藏「") + BlocksCards.name(a, id) + "」卡片");
                 } }));
+                Blocks.wholeRow(r, tg);   // 点卡片名字那一行也能显示 / 隐藏（#138）；上移 / 下移按钮照旧
             }
             if (on) {
                 View sp = new View(a); r.addView(sp, Blocks.lp(dp(8), 1));

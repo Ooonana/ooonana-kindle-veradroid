@@ -195,9 +195,14 @@ while IFS= read -r te; do
         *) fail "安装包包含越界路径（$te）" ;;
     esac
 done < "$STAGE/tar.list"
+# 包里的小文件（除了 rootfs.tar.gz 都很小）解到 x/，顺便整读一遍 gzip（CRC 错就失败）。
+# 不用 --exclude：Kindle 的 busybox tar 不认它（不报错、直接忽略），几百 MB 的 rootfs.tar.gz 会被一起解出来，空间紧时更新失败。
+# 改成按名字解顶层两级（目录名连带里面的文件）。
+lu_members=$(cut -d/ -f1-2 "$STAGE/tar.list" | grep -v '/$' | grep -vx 'veradroid-pw6/rootfs.tar.gz' | grep -vx 'veradroid-pw6' | sort -u)
 rm -f "$STAGE/tar.list"
-# 包里的小文件（除了 rootfs.tar.gz 都很小）解到 x/，顺便整读一遍 gzip（CRC 错就失败）
-tar -xzf "$B" -C "$STAGE/x" --exclude veradroid-pw6/rootfs.tar.gz 2>$STAGE/tar.err || fail "安装包损坏（$(head -c 100 $STAGE/tar.err)）"
+[ -n "$lu_members" ] || fail "安装包为空"
+# shellcheck disable=SC2086
+tar -xzf "$B" -C "$STAGE/x" $lu_members 2>$STAGE/tar.err || fail "安装包损坏（$(head -c 100 $STAGE/tar.err)）"
 P=$STAGE/x/veradroid-pw6
 [ -f "$P/manifest.json" ] || fail "安装包里没有 manifest.json"
 mprod=$(sed -n 's/.*"product": *"\([^"]*\)".*/\1/p' "$P/manifest.json")

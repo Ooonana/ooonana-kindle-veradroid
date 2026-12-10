@@ -723,9 +723,45 @@ public class HomeActivity extends Activity {
         }
         r.addView(left, Blocks.weight(1));
         r.setTag(r);
+        wholeRowOnAdd(r, r);
         bAdd(list, r);
         return r;
     }
+
+    /**
+     * 设置行整行可点（QQ 群 #138，KT6：以前只有右边框起来的两个字有反应，单手拿着够不着）。控件是调用方后来加进 container 的，
+     * 这里等它加进来：是状态控件（开关 / 步进器 / 经典风格的值按钮）就把整行的点按交给它；行里有了第二个控件就撤掉（不知道该算哪个）。
+     * 会马上执行动作的按钮（action 行）不在这里接，由 action() 按按钮上的字决定。
+     */
+    private void wholeRowOnAdd(final LinearLayout row, final ViewGroup container) {
+        final int base = container.getChildCount();
+        container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) {
+                int controls = container.getChildCount() - base;
+                if (controls > 1) { Blocks.unWholeRow(row); return; }
+                Runnable act = Blocks.rowAction(child);
+                if (act == null && child instanceof ValueButton) act = clickOf(child);
+                if (act != null) wholeRow(row, act);
+            }
+            @Override public void onChildViewRemoved(View parent, View child) { }
+        });
+    }
+
+    private static Runnable clickOf(final View v) {
+        return new Runnable() { @Override public void run() { v.performClick(); } };
+    }
+
+    private void wholeRow(View row, Runnable act) {
+        if (bs) { Blocks.wholeRow(row, act); return; }
+        row.setClickable(true);
+        final Runnable a = act;
+        row.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.run(); } });
+        Ui.fast(row);
+    }
+
+    /** 按钮上是这些字的 action 行：点下去马上动手（上传、清理）或者是删 / 重置一类，只认按钮本身，不接整行，免得翻页时误触。 */
+    private static final java.util.Set<String> ROW_TAP_SKIP = new java.util.HashSet<String>(java.util.Arrays.asList(
+        "上传", "清理", "重启", "卸载", "恢复", "去掉", "保存"));
 
     /** 步进器的值格按最长的选项定宽（括号里的说明不进值格）。 */
     private Blocks.Stepper bStepper(String[] labels, int idx, Blocks.Stepper.Listener l) {
@@ -2843,6 +2879,7 @@ public class HomeActivity extends Activity {
             d.setEllipsize(android.text.TextUtils.TruncateAt.END);
             r.addView(d);
         }
+        wholeRowOnAdd(r, top);
         list.addView(r);
         list.addView(Ui.rule(this, 1, Color.BLACK));
         return r;
@@ -2884,7 +2921,9 @@ public class HomeActivity extends Activity {
 
     private void action(LinearLayout list, String title, String desc, String label, View.OnClickListener l) {
         LinearLayout r = row(list, title, desc);
-        ((LinearLayout) r.getTag()).addView(bs ? Blocks.button(this, label, false, l) : button(label, l));
+        View b = bs ? Blocks.button(this, label, false, l) : button(label, l);
+        ((LinearLayout) r.getTag()).addView(b);
+        if (l != null && !ROW_TAP_SKIP.contains(label)) wholeRow(r, clickOf(b));   // 打开 / 选择 / 修改…：点整行也行（#138）
     }
 
     /** A choice kept in this app: tap the value for the next one; the page is drawn again so everything follows at once. */

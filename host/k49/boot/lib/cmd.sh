@@ -243,6 +243,9 @@ wifi_current() {
     lipc-hash-prop -n com.lab126.wifid currentEssid 2>/dev/null | sed -n 's/^[[:space:]]*essid = "\(.*\)"[[:space:]]*$/\1/p' | head -1
 }
 # cmState 是字符串属性：不带 -s 时 lipc-get-prop 先按整数读，每次在 /var/log/messages 里记一条 “LIPC access error”
+wifi_essid_any() { # currentEssid 里的网络名（不管 connected 字段）
+    lipc-hash-prop -n com.lab126.wifid currentEssid 2>/dev/null | sed -n 's/^[[:space:]]*essid = "\(.*\)"[[:space:]]*$/\1/p' | head -1
+}
 wifi_cm() { lipc-get-prop -s com.lab126.wifid cmState 2>/dev/null; }
 wifi_netid() { # 网络名 -> 已保存配置的 netid（没有就空）
     lipc-hash-prop -n com.lab126.wifid profileData 2>/dev/null | awk -v want="$1" '
@@ -277,7 +280,8 @@ wifi_scan() {
     command -v lipc-hash-prop >/dev/null 2>&1 || { : > $X/ctl/wifi.scan; chmod 644 $X/ctl/wifi.scan 2>/dev/null; return 0; }
     _ws=$$; read -r _ws _ < /proc/self/stat 2>/dev/null || true
     [ "$(wifi_state)" = 1 ] || { wifi_scanlist > "$X/ctl/wifi.scan.tmp.$_ws"; chmod 644 "$X/ctl/wifi.scan.tmp.$_ws" 2>/dev/null; mv -f "$X/ctl/wifi.scan.tmp.$_ws" $X/ctl/wifi.scan; return 0; }
-    lipc-set-prop com.lab126.wifid scan "" 2>/dev/null
+    # scan 是字符串属性：不带 -s 时 lipc-set-prop 按整数写，wifid 回 "Property found but with a differnt type"（KPW5 诊断 #950）
+    lipc-set-prop -s com.lab126.wifid scan "" 2>/dev/null || lipc-set-prop com.lab126.wifid scan "" 2>/dev/null
     i=0
     while [ $i -lt 8 ]; do
         sleep 1; i=$((i + 1))
@@ -323,6 +327,7 @@ wifi_connect() {
     fi
     orig=$(wifi_current)
     if [ "$(wifi_state)" != 1 ]; then
+        rm -f "$W/wifi.idleoff" "$W/wifi.idle"
         wifi_set 1
         i=0; while [ $i -lt 15 ] && [ "$(lipc-get-prop com.lab126.wifid enable 2>/dev/null)" != 1 ]; do sleep 1; i=$((i + 1)); done
         [ "$(wifi_state)" = 1 ] || { t "wificonnect: wifi did not come on"; wifi_result ok=0 "error=wifioff" "essid=$hex"; return 1; }
@@ -372,6 +377,10 @@ wifi_connect() {
     while [ $i -lt 40 ]; do
         sleep 1; i=$((i + 1))
         if [ "$(wifi_current)" = "$want" ] && [ "$(wifi_cm)" = CONNECTED ]; then ok=1; break; fi
+        # KPW5（#950）：wifid 已经 conn-done，但上面的判断 40 秒都没成立，超时后又切回了原网络。退一步：
+        # 系统日志里 cmConnect 之后出现了 conn-done，并且 currentEssid 里的名字就是要连的那个（不看 connected 字段）
+        if [ $i -ge 3 ] && wifi_essid_any | grep -qxF -- "$want" \
+            && tail -n +$((m0 + 1)) /var/log/messages 2>/dev/null | grep -q 'spectator:conn-done'; then ok=1; break; fi
     done
     if [ -n "$ok" ]; then
         t "wificonnect: connected after ${i}s"
@@ -381,6 +390,8 @@ wifi_connect() {
         tail -n +$((m0 + 1)) /var/log/messages 2>/dev/null | grep -qiE 'WRONG_KEY|auth_failures|4-Way Handshake|pre-shared key may be incorrect|reason=15|AuthFail' && why=auth
         [ "$why" = timeout ] && ! wifi_scanlist | awk -F '\t' -v w="$want" '$5 == w { f = 1 } END { exit !f }' && why=notfound
         t "wificonnect: failed ($why)"
+        # 下次诊断能看到 wifid 当时的样子（名字只记十六进制以外的字段）
+        t "wificonnect: wifid cm=$(wifi_cm) cur=[$(lipc-hash-prop -n com.lab126.wifid currentEssid 2>/dev/null | grep -E 'netid|connected' | tr -d ' \t\n')] log=[$(tail -n +$((m0 + 1)) /var/log/messages 2>/dev/null | grep -oE 'spectator:[a-z-]+|cmConnect[^:]*:[^:]*' | tail -8 | tr '\n' ' ')]"
         if [ -n "$created" ]; then id=$(wifi_netid "$want"); [ -n "$id" ] && lipc-set-prop -i com.lab126.wifid deleteProfile "$id"; fi
         back=; key=kept
         if [ -n "$orig" ] && [ "$(wifi_current)" != "$orig" ]; then
@@ -783,8 +794,8 @@ cmd_listen() {
         optimize) ( opt_run ) 3>&- & ;;   # 面板的“优化机器状态”（opt_run）
         poke|dl.active) touch $W/dl.active 2>/dev/null; [ -f "$X/ctl/sleep" ] || [ -f "$W/saver_frozen" ] || vd_timeout 5 lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;
         wifi)    case "$a" in
-                     0) touch "$W/wifi.useroff" 2>/dev/null; rm -f "$W/wifi.sleepoff" "$W/wifi.idleoff"; wifi_set 0; status_write ;;
-                     1) rm -f "$W/wifi.useroff"; wifi_set 1; status_write ;;
+                     0) touch "$W/wifi.useroff" 2>/dev/null; rm -f "$W/wifi.sleepoff" "$W/wifi.idleoff" "$W/wifi.idle"; wifi_set 0; status_write ;;
+                     1) rm -f "$W/wifi.useroff" "$W/wifi.idleoff" "$W/wifi.idle"; wifi_set 1; status_write ;;
                  esac ;;   # 只开关 Wi-Fi，不动飞行模式和蓝牙（common.sh wifi_set）
         wifilist)    ( wifi_list ) 3>&- & ;;
         wificonnect) ( wifi_connect "$a" ) 3>&- & ;;   # 参数在 wifi_connect 里校验（十六进制、没有控制字符）；新网络的密码另走管理请求 wifipsk

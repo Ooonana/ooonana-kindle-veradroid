@@ -42,6 +42,7 @@ public class MiniStatusService extends Service {
 
     private WindowManager wm;
     private View reserve;   // 顶部角落模式下的透明 TYPE_STATUS_BAR 占位窗口：让应用顶栏（如微信读书搜索栏）自动下移不重叠
+    private View strip;     // 顶部角落模式：占位让出来的那一截整条刷白（不然没人画，显示成一条黑边，#123 / #124）
     private WifiIcon icon;
     private StatusBarService.BtIconView btIcon;
     private InfoView info;
@@ -234,7 +235,33 @@ public class MiniStatusService extends Service {
         });
         info = new InfoView(this);
         try {
-            if (top) addReserve(h);
+            if (top) {
+                addReserve(h);
+            }
+            if (top && reserve != null) {   // 占位没加上（老镜像 / 没权限）时应用不让位，白条会盖住应用顶上：不加
+                // 占位窗口让系统给应用顶上留出一截（系统按 status_bar_height 留，不是按小图标的高度），这一截在应用窗口外面：
+                // 应用不画、我们也只画了角上两小块，其余部分显示成黑色——在自带阅读器里就是顶上一整条黑（#123 / #124，KPW5）。
+                // 和完整状态栏一样，用一条不接触摸的白条把让出来的整截盖住；小图标后加，在白条上面。
+                // 全屏的应用（系统把状态栏 / 占位窗口藏起来，不让位）不能盖：白条只在系统真的给顶部留了一截时才涂白。
+                // 这一条是 LAYOUT_IN_SCREEN 的普通浮窗，系统按当前状态栏在不在给它顶部 inset，状态栏一藏 inset 变 0，白条变透明。
+                strip = new View(this);
+                strip.setBackgroundColor(Color.TRANSPARENT);
+                strip.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                    @Override public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets in) {
+                        int c = in.getSystemWindowInsetTop() > 0 ? Color.WHITE : Color.TRANSPARENT;
+                        Object was = v.getTag();
+                        if (!(was instanceof Integer) || (Integer) was != c) { v.setTag(c); v.setBackgroundColor(c); }
+                        return in;
+                    }
+                });
+                int sh = Math.max(h, StatusBarService.height(this));
+                WindowManager.LayoutParams sp = lp(WindowManager.LayoutParams.MATCH_PARENT, sh, Gravity.TOP | Gravity.LEFT, 0, 0, true, "VeraMiniStrip");
+                // 要 LAYOUT_IN_SCREEN + LAYOUT_INSET_DECOR、不要 LAYOUT_NO_LIMITS：系统才按状态栏给它算内容区（顶部 inset = 让出来的高度，
+                // 状态栏藏起来时 = 0）。别的组合下系统浮窗的内容区是整屏，inset 永远是 0（PW6 模拟器实测），白条不会出现
+                sp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+                sp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR;
+                wm.addView(strip, sp);
+            }
             WindowManager.LayoutParams ip = lp(iconW, h, grav, edge, edge, false, "VeraMiniWifi");
             wm.addView(icon, ip);
             // 固定宽度（不用 WRAP_CONTENT：窗口大小跟着文字变会让显示桥丢掉这一块）；有时间就宽一点
@@ -315,8 +342,9 @@ public class MiniStatusService extends Service {
             if (btIcon != null) try { wm.removeViewImmediate(btIcon); } catch (Throwable ignored) { }
             if (info != null) try { wm.removeViewImmediate(info); } catch (Throwable ignored) { }
             if (reserve != null) try { wm.removeViewImmediate(reserve); } catch (Throwable ignored) { }
+            if (strip != null) try { wm.removeViewImmediate(strip); } catch (Throwable ignored) { }
         }
-        icon = null; btIcon = null; info = null; reserve = null; shown = false; reserving = false;
+        icon = null; btIcon = null; info = null; reserve = null; strip = null; shown = false; reserving = false;
     }
 
     private void teardown() {

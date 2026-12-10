@@ -49,6 +49,51 @@ fw_services() {
     [ "$FW_MODE" = stop ] && FW_SERVICES="$FW_SERVICES framework"
     return 0
 }
+# 回到 Kindle 以后让 Kindle 的索引服务（scanner）认识 Android 运行期间 documents 里的变化（QQ 群 / 官网 #146 #147）。
+# 以前只要 documents 目录的修改时间变了（传了一本书、Kindle 自己在里面写了崩溃转储……）就 doFullScan：整个书库重扫一遍。
+# 书多的机器上 Kindle 要在后台扫很久（耗电、发热），重扫时原有条目被重建，用户看到书从收藏夹里掉到“未收藏”、书库里不显示进度。
+# 现在：暂停 Kindle 界面时在内存里记一个时间标记和文件清单（fw_docs_mark，后台做，不拖慢启动）；回来时只对这期间新增 / 改过的
+# 文件逐个 reScanFile（不碰 .sdr 侧边目录、隐藏文件、半截文件和 Kindle 自己的崩溃转储）。只有文件被删了（索引里会留下打不开的
+# 条目）、一次变了很多（> 30 个）或者没有标记可比（老版本暂停的）时才像以前一样整库重扫。没有任何变化就什么都不做。
+fw_docs_mark() {
+    rm -f $W/docs.list $W/docs.list.t
+    : > $W/docs.mark 2>/dev/null || return 0
+    ( cd /mnt/base-us 2>/dev/null && find documents -type f 2>/dev/null | grep -v -e '\.sdr/' -e '/\.' > $W/docs.list.t && mv -f $W/docs.list.t $W/docs.list ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+fw_docs_rescan() { # W dm0 dm1（回来以后脱离出来的那个子 shell 里跑）
+    fdr_w=$1; fdr_full=
+    if [ ! -f "$fdr_w/docs.mark" ]; then
+        [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] && fdr_full="no mark to compare with"
+    else
+        ( cd /mnt/base-us 2>/dev/null && find documents -type f -newer "$fdr_w/docs.mark" 2>/dev/null ) | grep -v -e '\.sdr/' -e '/\.' -e '\.part$' -e '\.partial$' -e '\.tmp$' > "$fdr_w/docs.new" 2>/dev/null
+        fdr_n=0; fdr_c=0; fdr_gone=0
+        while IFS= read -r fdr_f; do
+            fw_is_crash_dump "${fdr_f##*/}" && { fdr_c=$((fdr_c + 1)); continue; }
+            fdr_n=$((fdr_n + 1))
+        done < "$fdr_w/docs.new"
+        if [ -s "$fdr_w/docs.list" ]; then
+            while IFS= read -r fdr_f; do [ -e "/mnt/base-us/$fdr_f" ] || { fdr_gone=1; break; }; done < "$fdr_w/docs.list"
+        fi
+        # 目录变了却没找到新文件（也不是 Kindle 的崩溃转储，那些由 fw_tidy_crash 挪走并自己重扫）：vfat 的修改时间只精确到 2 秒，刚暂停那一刻写进来的文件可能比标记“旧”。宁可照以前整库重扫
+        [ -z "$fdr_full" ] && [ "$fdr_n" = 0 ] && [ "$fdr_c" = 0 ] && [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] && fdr_full="library changed, nothing new found"
+        [ "$fdr_gone" = 1 ] && fdr_full="files were removed"
+        [ "$fdr_n" -gt 30 ] && fdr_full="$fdr_n files changed"
+        if [ -z "$fdr_full" ] && [ "$fdr_n" -gt 0 ]; then
+            while IFS= read -r fdr_f; do
+                fw_is_crash_dump "${fdr_f##*/}" && continue
+                lipc-set-prop com.lab126.scanner reScanFile "/mnt/us/$fdr_f" 2>/dev/null
+            done < "$fdr_w/docs.new"
+            t "fw: asked the Kindle indexer to look at $fdr_n new / changed file(s) in documents"
+        fi
+    fi
+    if [ -n "$fdr_full" ]; then
+        lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null
+        t "fw: full library rescan ($fdr_full)"
+    fi
+    rm -f "$fdr_w/docs.mark" "$fdr_w/docs.list" "$fdr_w/docs.list.t" "$fdr_w/docs.new"
+    return 0
+}
 # 当前在跑的 upstart 任务名（一行一个）
 fw_running() { initctl list 2>/dev/null | awk '$2 ~ /^start\// {print $1}'; }
 
@@ -240,6 +285,7 @@ framework_stop() {
     # pillow、awesome、触摸都停着却没人恢复。
     : > $FWD/stopped; rm -f $FWD/stopdone; touch $FWD/paused
     stat -c %Y /mnt/base-us/documents > $W/docs.mtime 2>/dev/null      # 回到 Kindle 时用来判断书库目录有没有变过
+    fw_docs_mark                                                          # 回来时只重扫变过的文件（fw_docs_rescan）
     echo "|/bin/true" > /proc/sys/kernel/core_pattern
     t "fw: screen saved"
     # 书库程序要停的时候（低内存模式、KINDLE_UI=stop）：先把它停掉，再关 pillow、冻 awesome / volumd。它退出时要和这两个打交道，
@@ -365,18 +411,37 @@ fw_tidy_crash() {
     return 0
 }
 
-# 书库入口“VeraDroid 启动”（documents/VeraDroid 启动.sh）。用户找不到它是最常见的“进不去”：误删了、从 KUAL / 备用入口启动的、
-# 书库按“最近”排时被新书挤到后面几页（KO3 上）。补回去的地方：安装器、veradroid.sh 每次启动（launcher_restore）、
-# 回到 Kindle 时（launcher_ensure）、KUAL 菜单“恢复书库入口”（kual/restore-entry.sh，同样几步，不依赖这里）。
-LAUNCH_ENTRY="/mnt/us/documents/VeraDroid 启动.sh"
-# 入口文件不在：从程序目录的备用入口拷一份，标题改回正式的。补了返回 0
+# 书库入口“VeraDroid 启动”（documents/VeraDroid.sh，书库里显示的标题来自脚本头的 "# Name: VeraDroid 启动"）。用户找不到它是最常见的“进不去”：
+# 误删了、从 KUAL / 备用入口启动的、书库按“最近”排时被新书挤到后面几页（KO3 上）。补回去的地方：安装器、veradroid.sh
+# 每次启动（launcher_restore）、回到 Kindle 时（launcher_ensure）、KUAL 菜单“恢复书库入口”（kual/restore-entry.sh，同样几步，不依赖这里）。
+# 文件名只用 ASCII（#148）：以前叫“VeraDroid 启动.sh”，KPW6 5.18.6 上点它白屏、脚本根本没跑（ASCII 名字的正常），
+# 另一台 PW6 5.20.2 上文件名显示成“VeraDroid ??.sh”。旧名字的入口是我们的就删掉（新入口已经在的前提下），书库里只留一个。
+# 注意 documents/VeraDroid.sh 也是在线安装器的文件名（标题“VeraDroid 安装（在线）”）：同名的文件不是我们的启动入口时一律不碰。
+LAUNCH_ENTRY="/mnt/us/documents/VeraDroid.sh"
+LAUNCH_ENTRY_OLD="/mnt/us/documents/VeraDroid 启动.sh"
+# 是不是我们的启动入口：普通文件，标题是 VeraDroid / VeraDroid 启动，内容是启动我们的 veradroid.sh（安装器、用户自己的文件都不算）
+launcher_is_ours() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    head -5 "$1" 2>/dev/null | grep -q -e '^# Name: VeraDroid$' -e '^# Name: VeraDroid 启动$' || return 1
+    grep -q '/mnt/base-us/veradroid/boot/veradroid.sh' "$1" 2>/dev/null
+}
+# 旧名字（中文 + 空格）的入口：新入口已经是我们的、旧的也是我们的，才删（连同书库给它建的 .sdr）。删了返回 0
+launcher_retire_old() {
+    launcher_is_ours "$LAUNCH_ENTRY" && launcher_is_ours "$LAUNCH_ENTRY_OLD" || return 1
+    rm -f "$LAUNCH_ENTRY_OLD" 2>/dev/null || return 1
+    for s in "$LAUNCH_ENTRY_OLD.sdr" "${LAUNCH_ENTRY_OLD%.sh}.sdr"; do [ -d "$s" ] && [ ! -L "$s" ] && rm -rf "$s" 2>/dev/null; done
+    t "launcher: removed the old library entry with the non-ASCII file name (now documents/VeraDroid.sh)"
+    return 0
+}
+# 入口文件不在：从程序目录的备用入口拷一份，标题改回正式的。补了返回 0。顺带把旧名字的入口换掉
 launcher_restore() {
     [ -d /mnt/us/documents ] || return 1
-    [ -f "$LAUNCH_ENTRY" ] && return 1
+    if [ -e "$LAUNCH_ENTRY" ] || [ -L "$LAUNCH_ENTRY" ]; then launcher_retire_old; return 1; fi
     [ -f "$VD/VeraDroid-Launch.sh" ] || return 1
     sed 's/^# Name: .*/# Name: VeraDroid 启动/' "$VD/VeraDroid-Launch.sh" > "$LAUNCH_ENTRY" 2>/dev/null && chmod 755 "$LAUNCH_ENTRY" 2>/dev/null \
         || { rm -f "$LAUNCH_ENTRY" 2>/dev/null; return 1; }
     t "launcher: library entry file restored"
+    launcher_retire_old
     lipc-set-prop com.lab126.scanner reScanFile "$LAUNCH_ENTRY" 2>/dev/null && t "launcher: asked the scanner to index the library entry"
     return 0
 }
@@ -385,6 +450,7 @@ launcher_ensure() {
     L=$LAUNCH_ENTRY
     launcher_restore && return 0
     [ -f "$L" ] || return 0
+    launcher_is_ours "$L" || return 0   # 同名的是安装器或者用户自己的文件：不碰
     # 以前的入口标题是“VeraDroid”，说明文字里却一直写“VeraDroid 启动”：改成一样的（只认我们的那一行）
     if head -3 "$L" 2>/dev/null | grep -q '^# Name: VeraDroid$'; then
         sed 's/^# Name: VeraDroid$/# Name: VeraDroid 启动/' "$L" > "$L.tmp" 2>/dev/null && chmod 755 "$L.tmp" 2>/dev/null && mv -f "$L.tmp" "$L" \
@@ -392,6 +458,15 @@ launcher_ensure() {
         rm -f "$L.tmp" 2>/dev/null
     fi
     command -v sqlite3 >/dev/null 2>&1 && [ -f /var/local/cc.db ] || return 0
+    # 旧名字的入口删掉时 scanner 可能没在跑（Android 开着），书库里会留一个打不开的空条目：还在数据库里就整库重扫一次（只试一次）
+    if [ ! -e "$LAUNCH_ENTRY_OLD" ] && [ ! -f $SYS/launcher-old.rescanned ]; then
+        o=$(sqlite3 /var/local/cc.db "select count(*) from Entries where p_location='$LAUNCH_ENTRY_OLD'" 2>/dev/null)
+        if [ -n "$o" ] && [ "$o" -gt 0 ] 2>/dev/null; then
+            date > $SYS/launcher-old.rescanned 2>/dev/null
+            lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null && t "launcher: old entry still in the library database, asked the scanner for a full scan"
+            return 0
+        fi
+    fi
     n=$(sqlite3 /var/local/cc.db "select count(*) from Entries where p_location='$L'" 2>/dev/null)
     if [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null; then
         # 书库按“最近”排（p_lastAccess）：比入口新的书 / 文档有 4 本以上，入口就不在第一屏了。改一下文件时间再让索引服务重扫，
@@ -522,13 +597,13 @@ framework_start() {
     fi
     [ -f $FWD/core_pattern ] && cat $FWD/core_pattern > /proc/sys/kernel/core_pattern
     rm -rf $FWD
-    # Android 运行期间 Kindle 的索引服务是停的：这期间传进 documents 的书，回来以后要让它整库重扫一次才会出现在书库里
+    # Android 运行期间 Kindle 的索引服务是停的：这期间传进 documents 的书，回来以后要让它重扫才会出现在书库里（只扫变过的，见 fw_docs_rescan）
     dm0=$(cat $W/docs.mtime 2>/dev/null); dm1=$(stat -c %Y /mnt/base-us/documents 2>/dev/null); rm -f $W/docs.mtime
     if [ -f $W/usb.switched ]; then
         rm -f $W/usb.switched
         t "fw: usb switch active, skipping delayed post-resume tasks"
     else
-        ( cd / && setsid sh -c 'sleep 10; [ -f "$1/usb.switched" ] && exit 0; [ -d /mnt/base-us/documents ] || exit 0; W=$1; VD=$2; SYS=$3; dm0=$4; dm1=$5; t() { :; }; [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && { launcher_ensure; fw_tidy_crash; }; if [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi' _ "$W" "$VD" "$SYS" "$dm0" "$dm1" </dev/null >/dev/null 2>&1 & )
+        ( cd / && setsid sh -c 'sleep 10; [ -f "$1/usb.switched" ] && exit 0; [ -d /mnt/base-us/documents ] || exit 0; W=$1; VD=$2; SYS=$3; dm0=$4; dm1=$5; t() { echo "[$(date +%H:%M:%S)] $*" >> "$W/fw-after.log" 2>/dev/null; }; [ -f "$VD/boot/lib/framework.sh" ] && . "$VD/boot/lib/framework.sh" && { launcher_ensure; fw_tidy_crash; }; if type fw_docs_rescan >/dev/null 2>&1; then fw_docs_rescan "$W" "$dm0" "$dm1"; elif [ -n "$dm0" ] && [ -n "$dm1" ] && [ "$dm0" != "$dm1" ]; then lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null; fi' _ "$W" "$VD" "$SYS" "$dm0" "$dm1" </dev/null >/dev/null 2>&1 & )
     fi
     t "kindle ui resumed"
 }

@@ -1314,7 +1314,7 @@ final class BlocksHome {
         simpleL.addView(Ui.text(a, "简洁模式（精简桌面与设置）", 15, true));
         simpleL.addView(Ui.text(a, simple ? "已开启 · 紧凑卡片、隐藏冗余按钮、进阶设置折叠" : "关闭 · 显示完整菜单与全部设置项", 12, false));
         simpleBox.addView(simpleL, Blocks.weight(1));
-        simpleBox.addView(new Blocks.Switch(a, simple, new Icons.Toggle.Listener() {
+        final Blocks.Switch simpleSw = new Blocks.Switch(a, simple, new Icons.Toggle.Listener() {
             @Override public void onToggle(boolean on) {
                 prefs.edit().putBoolean(Blocks.SIMPLE_KEY, on).commit();
                 invalidate(HOME);
@@ -1327,7 +1327,9 @@ final class BlocksHome {
                 a.changed();
                 UiMode.guide(a, on ? "已开启简洁模式：首页紧凑排布，设置页已收起进阶项" : "已关闭简洁模式：恢复完整桌面与设置项");
             }
-        }));
+        });
+        simpleBox.addView(simpleSw);
+        Blocks.wholeRow(simpleBox, simpleSw);   // 点整块都能切换（#138）
         content.addView(simpleBox, Blocks.gap(a, 8));
 
         // 设置分类（按当前模式清晰分层，绝无重复项、绝不套娃，一屏全展示）

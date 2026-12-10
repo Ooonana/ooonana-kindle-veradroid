@@ -74,6 +74,7 @@ public class HostService extends Service {
             // 锁屏密码（LockScreen）：USB 上放了重置文件就先清掉；仅在收到宿主上锁请求（act.lock）或本次开机尚未解锁时盖上锁屏，
             // 避免 512MB 机型 LMK 杀掉桌面后 START_STICKY 重建在阅读中途误弹锁屏。
             handle("lock.reset");
+            CompileLock.sync(HostService.this);   // 桌面进程重启时宿主正在锁屏编译
             if (lockReq || !LockScreen.isUnlocked(HostService.this)) LockScreen.show(HostService.this);
             else if (panelReq && !LockScreen.showing()) Panel.open(HostService.this);
         } });
@@ -324,6 +325,8 @@ public class HostService extends Service {
 
     private void handle(String name) {
         if ("sleep".equals(name)) { Stats.flushForeground(this); return; }
+        // 微信读书预编译锁（宿主 compile.sh 的 COMPILE_LOCK）：文件到了就盖上，之后 CompileLock 自己每 5 秒看文件还在不在
+        if ("compile.lockui".equals(name)) { if (isRootRegularFile(new File(HostLink.CTL + name))) CompileLock.sync(this); return; }
         boolean isHostCtl = name.equals("app") || name.equals("storage.notice")
                 || (name.startsWith("notice.") && !name.endsWith(".tmp"))
                 || name.equals("usb.ask") || name.equals("usb.gone")

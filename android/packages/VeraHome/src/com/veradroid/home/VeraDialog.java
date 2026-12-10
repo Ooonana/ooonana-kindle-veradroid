@@ -140,18 +140,13 @@ final class VeraDialog {
             pager.setVisibility(View.GONE);
             final TextView pageInfo = Ui.text(a, "", 14, false);
             pageInfo.setGravity(Gravity.CENTER);
-            final View prevBtn = Ui.button(a, "▲", 14, false, new View.OnClickListener() {
+            // 上一页 / 下一页画成矢量箭头：以前是文字 ▲ ▼，经典风格用用户选的系统字体，很多字体里没有这两个字，显示成方框（#126，KT7）
+            final View prevBtn = pageButton(a, Icons.Kind.CHEV_U, blk, new View.OnClickListener() {
                 @Override public void onClick(View v) { if (sv.page(-1)) sv.firePage(); }
             });
-            final View nextBtn = Ui.button(a, "▼", 14, false, new View.OnClickListener() {
+            final View nextBtn = pageButton(a, Icons.Kind.CHEV_D, blk, new View.OnClickListener() {
                 @Override public void onClick(View v) { if (sv.page(1)) sv.firePage(); }
             });
-            if (blk) {
-                prevBtn.setBackground(Blocks.plain(a));
-                nextBtn.setBackground(Blocks.plain(a));
-            }
-            ((LinearLayout.LayoutParams) prevBtn.getLayoutParams()).leftMargin = 0;
-            ((LinearLayout.LayoutParams) nextBtn.getLayoutParams()).leftMargin = 0;
             pager.addView(prevBtn);
             pager.addView(pageInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             pager.addView(nextBtn);
@@ -246,5 +241,20 @@ final class VeraDialog {
         }
 
         private int dp(int v) { return Ui.dp(a, v); }
+    }
+
+    /** 翻页小按钮：方框里一个画出来的箭头（不靠字体里有没有 ▲ ▼）；到头了变灰。 */
+    static View pageButton(Context c, Icons.Kind k, boolean blk, View.OnClickListener l) {
+        android.widget.FrameLayout f = new android.widget.FrameLayout(c) {
+            @Override public void setEnabled(boolean e) { super.setEnabled(e); setAlpha(e ? 1f : 0.35f); }
+        };
+        f.setBackground(blk ? Blocks.plain(c) : Ui.frame(c, false));
+        int s = Ui.dp(c, 20);
+        f.addView(new Icons.IconView(c, k), new android.widget.FrameLayout.LayoutParams(s, s, Gravity.CENTER));
+        f.setClickable(true);
+        f.setOnClickListener(l);
+        Ui.fast(f);
+        f.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(c, 56), Ui.dp(c, blk ? 48 : 44)));
+        return f;
     }
 }

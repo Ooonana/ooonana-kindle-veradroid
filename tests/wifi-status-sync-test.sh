@@ -61,7 +61,7 @@ EOF
 cat > "$T/bin/ifconfig" <<'EOF'
 #!/bin/sh
 case "$1:${MOCK_IF:-wlan0}" in
-    wlan0:wlan0) echo "wlan0     Link encap:Ethernet  inet addr:192.168.1.42  Bcast:192.168.1.255" ;;
+    wlan0:wlan0) echo "wlan0     Link encap:Ethernet  inet addr:10.9.8.42  Bcast:10.9.8.255" ;;
     mlan0:mlan0) echo "mlan0: flags=4163<UP>  inet 10.0.0.7  netmask 255.255.255.0" ;;
     *) return 1 ;;
 esac

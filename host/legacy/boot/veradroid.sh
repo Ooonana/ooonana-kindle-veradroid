@@ -212,6 +212,9 @@ peer_edition_stop() {
 }
 peer_edition_stop
 
+# 书库入口换成 ASCII 文件名 documents/VeraDroid.sh（#148）：每次启动补上新入口、换掉旧名字“VeraDroid 启动.sh”的（framework.sh 的 launcher_migrate）
+type launcher_migrate >/dev/null 2>&1 && launcher_migrate && { lipc-set-prop com.lab126.scanner reScanFile "$LAUNCH_ENTRY" 2>/dev/null; true; }
+
 P=$(cat $W/pid 2>/dev/null)
 # 社区（KPW6 KUAL 越狱）：“不时出 bug 之后点启动就进不去系统，只能用更新脚本进”。更新脚本能进是因为它先完整 stop.sh、再冷启动；
 # 而“启动”看到 Android 还在（冻着或在跑）就只解冻 / 打开应用——那个 Android 要是已经坏了（system_server / surfaceflinger 没了、

@@ -326,7 +326,7 @@ PW5 / KT5 / KT6 / Scribe（`host/k49`）。PW6（`host/pw6`）没有镜像，And
 
 | 位置 | 文件 | 谁写 | 谁删 |
 |---|---|---|---|
-| `documents/` | `VeraDroid 启动.sh`（书库标题 **VeraDroid**）和它的 `.sdr` | 安装器；被删后 `launcher_ensure` 补回 | 卸载 |
+| `documents/` | `VeraDroid.sh`（书库标题 **VeraDroid 启动**；#148 起用 ASCII 文件名，旧的 `VeraDroid 启动.sh` 会被换掉）和它的 `.sdr` | 安装器；被删后 `launcher_restore` / `launcher_ensure` 补回 | 卸载（新旧两个名字都删） |
 | `documents/` | `VeraDroid.sh` / `VeraDroid-Experimental.sh` / `VeraDroid-Offline.sh`（标题“VeraDroid 安装…”）和 `.sdr` | 用户自己放的 | 安装成功 30 秒后安装器删掉 |
 | `documents/` | 离线包带来的 `veradroid-*-*.tar.gz`、`bootstrap.sh`、我们那份 `README.txt` | 用户放的 | 离线安装成功后 |
 | `veradroid/` | 程序目录；其中 `VeraDroid-Launch.sh` 是入口的备份，标题 **VeraDroid（备用入口）** | 安装器 | 卸载 |

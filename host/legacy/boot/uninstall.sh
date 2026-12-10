@@ -287,9 +287,11 @@ fi
 rm -f /mnt/base-us/veradroid-version /mnt/base-us/veradroid-model /mnt/base-us/veradroid-device-id /mnt/base-us/veradroid-fullupdate.log /mnt/base-us/veradroid-fullupdate.rc   # root-legacy: 很早的版本放在根目录的元数据
 # 书库里我们自己建的启动入口和 KUAL 菜单也拿掉：程序没了以后入口还留着，点了只会说“未安装”（用户报告：只剩一个入口而且打不开）。
 # 只按固定名字删我们自己建的东西；KUAL 目录要确认里面是我们那几份文件才删。别的 .sh 入口、别的扩展一律不动。
-for uL in "/mnt/us/documents/VeraDroid 启动.sh" "/mnt/base-us/documents/VeraDroid 启动.sh"; do
-    if [ -f "$uL" ] && grep -q '/mnt/base-us/veradroid/boot/veradroid.sh' "$uL" 2>/dev/null; then
-        rm -f "$uL"; [ -d "$uL.sdr" ] && [ ! -L "$uL.sdr" ] && rm -rf "$uL.sdr"
+# 启动入口现在叫 documents/VeraDroid.sh（#148，ASCII 文件名），以前叫“VeraDroid 启动.sh”：两个都删。VeraDroid.sh 也是在线安装器的名字，
+# 内容不是启动我们的 veradroid.sh（安装器、用户自己的文件）就不动。
+for uL in /mnt/us/documents/VeraDroid.sh /mnt/base-us/documents/VeraDroid.sh "/mnt/us/documents/VeraDroid 启动.sh" "/mnt/base-us/documents/VeraDroid 启动.sh"; do
+    if [ -f "$uL" ] && [ ! -L "$uL" ] && grep -q '/mnt/base-us/veradroid/boot/veradroid.sh' "$uL" 2>/dev/null; then
+        rm -f "$uL"; for uS in "$uL.sdr" "${uL%.sh}.sdr"; do [ -d "$uS" ] && [ ! -L "$uS" ] && rm -rf "$uS"; done
         t "uninstall: 已删除书库入口 $uL"
     fi
 done
@@ -332,7 +334,7 @@ if [ "$PURGE" = 1 ]; then
     [ -f $man ] || man=/mnt/base-us/veradroid-docs-manifest; [ -f $man ] || man=$man.checked   # root-legacy: 老版本安装器写的
     # 我们自己的书库入口（启动入口和它的 .sdr，上面刚删掉）不算少了的书：升级装的清单里有它们，以前因此总说“少了 2 个文件”、留着备份
     miss=0; [ -f $man ] && while IFS= read -r f; do
-        case "$f" in "documents/VeraDroid 启动.sh"|"documents/VeraDroid 启动.sh.sdr/"*|documents/VeraDroid-*.sh|documents/VeraDroid-*.sh.sdr/*|documents/VeraDroid-*.sdr/*) continue ;; esac
+        case "$f" in documents/VeraDroid.sh|documents/VeraDroid.sh.sdr/*|documents/VeraDroid.sdr/*|"documents/VeraDroid 启动.sh"|"documents/VeraDroid 启动.sh.sdr/"*|documents/VeraDroid-*.sh|documents/VeraDroid-*.sh.sdr/*|documents/VeraDroid-*.sdr/*) continue ;; esac
         [ -e "/mnt/base-us/$f" ] || miss=$((miss + 1)); done < $man
     for f in "/mnt/us/documents/VeraDroid-Report.sh" "/mnt/us/documents/VeraDroid-Uninstall.sh" "/mnt/us/documents/VeraDroid-Experimental.sh" \
              "/mnt/base-us/documents/VeraDroid-Report.sh" "/mnt/base-us/documents/VeraDroid-Uninstall.sh" "/mnt/base-us/documents/VeraDroid-Experimental.sh"; do
@@ -340,6 +342,8 @@ if [ "$PURGE" = 1 ]; then
         for d in "$f.sdr" "${f%.sh}.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done
     done
     for d in "/mnt/us/documents/VeraDroid 启动.sdr" "/mnt/us/documents/VeraDroid 启动.sh.sdr"; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done
+    # 新入口 VeraDroid.sh 的 .sdr：同名文件还在（那是安装器 / 用户的文件）就留着
+    [ -e /mnt/us/documents/VeraDroid.sh ] || for d in /mnt/us/documents/VeraDroid.sdr /mnt/us/documents/VeraDroid.sh.sdr; do [ -d "$d" ] && [ ! -L "$d" ] && rm -rf "$d"; done
     rm -f /mnt/base-us/veradroid/logs/install-detail.log /mnt/us/veradroid/logs/install.log /mnt/base-us/veradroid/logs/install.log /mnt/base-us/veradroid/logs/autoupdate.log \
           /mnt/base-us/veradroid/logs/*.log /mnt/base-us/veradroid/logs/*.log.old /mnt/base-us/veradroid/state/autoupdate-bootstrap.sh \
           /mnt/base-us/veradroid/state/confirm /mnt/base-us/veradroid/state/launchers-restored 2>/dev/null

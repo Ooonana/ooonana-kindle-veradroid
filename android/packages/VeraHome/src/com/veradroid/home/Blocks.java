@@ -386,15 +386,51 @@ final class Blocks {
         r.addView(left, weight(1));
         if (control != null) {
             r.addView(control);
-            if (control instanceof Switch || control instanceof Icons.Toggle) {
-                r.setClickable(true);
-                r.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { control.performClick(); }
-                });
-                fast(r);
-            }
+            wholeRow(r, control);
         }
         return r;
+    }
+
+    /**
+     * 整行都能点（QQ 群 #138：以前只有右边那个小框 / 两个字有反应，单手拿着 Kindle 时够不着）：行里是一个“状态”控件
+     * （开关、步进器、只有两档的分段条）时，点这一行的任何地方都等于点它——开关就切换，步进器等于点中间的值（下一档 / 打开选择表），
+     * 两档分段就换到另一档。别的控件（会立刻执行动作的按钮之类）不接管，返回 null。
+     */
+    static Runnable rowAction(final View control) {
+        if (control == null) return null;
+        if (control instanceof Switch || control instanceof Icons.Toggle) {
+            return new Runnable() { @Override public void run() { control.performClick(); } };
+        }
+        if (control instanceof Stepper) {
+            return new Runnable() { @Override public void run() { ((Stepper) control).tap(); } };
+        }
+        if (control instanceof SegBar && ((SegBar) control).count() == 2) {
+            return new Runnable() { @Override public void run() { ((SegBar) control).flip(); } };
+        }
+        return null;
+    }
+
+    /** 把 row 整行的点按交给 control（见 {@link #rowAction}）；control 不是状态控件时什么都不做，返回 false。 */
+    static boolean wholeRow(View row, View control) {
+        return wholeRow(row, rowAction(control));
+    }
+
+    static boolean wholeRow(View row, final Runnable act) {
+        if (row == null || act == null) return false;
+        row.setClickable(true);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { act.run(); }
+        });
+        fast(row);
+        return true;
+    }
+
+    /** 撤掉 {@link #wholeRow}（行里后来又加了第二个控件：点空白处不知道该算哪个）。 */
+    static void unWholeRow(View row) {
+        if (row == null) return;
+        row.setOnTouchListener(null);
+        row.setOnClickListener(null);
+        row.setClickable(false);
     }
 
     /** 竖排列表里两行之间的细线。 */
@@ -941,6 +977,9 @@ final class Blocks {
 
         void setValueWidth(int dpw) { value.getLayoutParams().width = dp(getContext(), dpw); }
 
+        /** 整行点按（{@link Blocks#rowAction}）：和点中间的值一样。 */
+        void tap() { value.performClick(); }
+
         private View arrow(Context c, Icons.Kind k, final int dir) {
             FrameLayout f = new FrameLayout(c);
             f.setBackground(plain(c));
@@ -1095,9 +1134,11 @@ final class Blocks {
         interface Listener { void onPick(int i); }
         private final TextView[] cells;
         private int selected = -1;
+        private final Listener listener;
 
         SegBar(Context c, String[] labels, int sel, final Listener l) {
             super(c);
+            listener = l;
             setOrientation(HORIZONTAL);
             setBackground(frame(c));
             int st = stroke(c);
@@ -1134,6 +1175,15 @@ final class Blocks {
         }
 
         int selected() { return selected; }
+        int count() { return cells.length; }
+
+        /** 两档的分段条：换到另一档（整行点按用）。 */
+        void flip() {
+            if (cells.length != 2) return;
+            int n = selected == 0 ? 1 : 0;
+            select(n);
+            if (listener != null) listener.onPick(n);
+        }
     }
 
     // ------------------------------------------------------------------ pager “‹ 1/4 ›”

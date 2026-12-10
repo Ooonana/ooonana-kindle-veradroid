@@ -107,6 +107,17 @@ mem_keep_tick() {
         echo 1 > $MEMKEEP_CG/memory.move_charge_at_immigrate 2>/dev/null
         t "memkeep: cgroup vdkeep (swappiness 0) for home / ime${MEM_KEEP_APPS:+ / $MEM_KEEP_APPS}"
     fi
+    _mk_up=
+    if [ -r "${WIFI_UPTIME:-/proc/uptime}" ]; then
+        read -r _mk_up _ < "${WIFI_UPTIME:-/proc/uptime}" 2>/dev/null; _mk_up=${_mk_up%%.*}
+        case "$_mk_up" in ''|*[!0-9]*) _mk_up= ;; esac
+    fi
+    if [ -n "$_mk_up" ] && [ -r $W/memkeep.t ]; then
+        read -r _mk_pt _ < $W/memkeep.t 2>/dev/null
+        case "$_mk_pt" in ''|*[!0-9]*) _mk_pt= ;; esac
+        [ -n "$_mk_pt" ] && [ "$_mk_up" -ge "$_mk_pt" ] && [ $((_mk_up - _mk_pt)) -lt 60 ] && return 0
+    fi
+    [ -n "$_mk_up" ] && echo "$_mk_up" > $W/memkeep.t
     for mk_p in com.veradroid.home com.veradroid.ime $(echo "$MEM_KEEP_APPS" | tr ',' ' ') $(mem_knob_pkgs KEEPALIVE 1); do
         for mk_id in $(pidof "$mk_p" 2>/dev/null); do
             grep -qx "$mk_id" $MEMKEEP_CG/cgroup.procs 2>/dev/null || echo "$mk_id" > $MEMKEEP_CG/cgroup.procs 2>/dev/null
@@ -289,7 +300,7 @@ mem_fg() {
     [ "$mf_locked" = 1 ] && memfg_unlock
     [ "$mf_changed" = 1 ] || return 0
     wifi_idle_wake
-    [ "$mf_new" = home ] && mem_keep_tick
+    [ "$mf_new" = home ] && { rm -f $W/memkeep.t; mem_keep_tick; }
     if [ "$mf_sched" = 1 ]; then
         ( sleep "${BG_FREEZE_DELAY:-15}"; bg_freeze_sweep ) </dev/null >/dev/null 2>&1 &
     fi
@@ -396,44 +407,85 @@ boot_block_apply() {
     return 0
 }
 
+_wifi_status_sync() { type status_write >/dev/null 2>&1 && status_write >/dev/null 2>&1 || true; }
 # ---- Wi-Fi 空闲关闭（WIFI_IDLE_OFF_MIN）----
+wifi_ssh_busy() {
+    _ws_f=
+    [ -r "${WIFI_PROC_NET_TCP:-/proc/net/tcp}" ] && _ws_f="${WIFI_PROC_NET_TCP:-/proc/net/tcp}"
+    [ -r "${WIFI_PROC_NET_TCP6:-/proc/net/tcp6}" ] && _ws_f="${_ws_f:+$_ws_f }${WIFI_PROC_NET_TCP6:-/proc/net/tcp6}"
+    [ -n "$_ws_f" ] || return 1
+    awk '
+        FNR == 1 { next }
+        $4 == "01" {
+            n = split($2, a, ":")
+            if (n == 2 && a[2] ~ /^(08[Aa][Ee]|0016)$/ && a[1] !~ /^(0100007[Ff]|0000000000000000(0000000000000001|[Ff][Ff][Ff][Ff]00000100007[Ff]))$/) {
+                found = 1; exit 0
+            }
+        }
+        END { exit !found }
+    ' $_ws_f 2>/dev/null
+}
+_wifi_busy_guard() {
+    if [ -f $W/fwd.id ] || [ -f $W/adbfwd.id ] || [ -f $W/adb.until ] || wifi_ssh_busy; then
+        return 0
+    fi
+    if [ -f $W/dl.active ]; then
+        _wi_dl=$(stat -c %Y "$W/dl.active" 2>/dev/null || stat -f %m "$W/dl.active" 2>/dev/null || echo 0)
+        [ $(( $(date +%s) - _wi_dl )) -lt 35 ] && return 0
+    fi
+    if type pkg_busy >/dev/null 2>&1 && pkg_busy; then
+        return 0
+    fi
+    return 1
+}
 wifi_idle_tick() {
-    [ "${WIFI_IDLE_OFF_MIN:-0}" -gt 0 ] 2>/dev/null || return 0
+    [ "${WIFI_IDLE_OFF_MIN:-0}" -gt 0 ] 2>/dev/null || { rm -f $W/wifi.idle; return 0; }
     type wifi_dev >/dev/null 2>&1 && type wifi_set >/dev/null 2>&1 || return 0
     if [ -f $W/wifi.idleoff ]; then
         # 关掉以后又有人碰屏幕：开回来。以前只在换应用时开，一直在微信读书里看书、想查百科时就上不了网（#101，PW6 2.0.72）
-        wi_lt=$(stat -c %Y $X/lasttouch 2>/dev/null || echo 0); wi_ot=$(stat -c %Y $W/wifi.idleoff 2>/dev/null || echo 0)
+        wi_lt=$(stat -c %Y "$X/lasttouch" 2>/dev/null || stat -f %m "$X/lasttouch" 2>/dev/null || echo 0)
+        wi_ot=$(stat -c %Y "$W/wifi.idleoff" 2>/dev/null || stat -f %m "$W/wifi.idleoff" 2>/dev/null || echo 0)
         if [ "$wi_lt" -gt "$wi_ot" ] 2>/dev/null; then
             rm -f $W/wifi.idleoff $W/wifi.idle
-            wifi_set 1 && t "wifi: back on (screen touched after idle off)"
+            wifi_set 1 && { t "wifi: back on (screen touched after idle off)"; _wifi_status_sync; }
         fi
         return 0
     fi
-    [ -f $W/fwd.id ] && { rm -f $W/wifi.idle; return 0; }       # 传书网页开着
-    [ -f $W/dl.active ] && [ $(( $(date +%s) - $(stat -c %Y $W/dl.active 2>/dev/null || echo 0) )) -lt 35 ] && { rm -f $W/wifi.idle; return 0; }   # 下载进行中不关 Wi-Fi
-    wi_d=$(wifi_dev); wi_now=$(cut -d. -f1 /proc/uptime)
-    [ -d /sys/class/net/$wi_d ] || return 0
-    wi_b=$(( $(cat /sys/class/net/$wi_d/statistics/rx_bytes 2>/dev/null || echo 0) + $(cat /sys/class/net/$wi_d/statistics/tx_bytes 2>/dev/null || echo 0) ))
+    if _wifi_busy_guard; then
+        rm -f $W/wifi.idle; return 0
+    fi
+    wi_d=$(wifi_dev)
+    [ -d "${WIFI_SYS_NET:-/sys/class/net}/$wi_d" ] || { rm -f $W/wifi.idle; return 0; }
+    read -r wi_now _ < "${WIFI_UPTIME:-/proc/uptime}" 2>/dev/null || wi_now=0
+    wi_now=${wi_now%%.*}
+    case "$wi_now" in ''|*[!0-9]*) wi_now=0 ;; esac
+    wi_b=$(( $(cat "${WIFI_SYS_NET:-/sys/class/net}/$wi_d/statistics/rx_bytes" 2>/dev/null || echo 0) + $(cat "${WIFI_SYS_NET:-/sys/class/net}/$wi_d/statistics/tx_bytes" 2>/dev/null || echo 0) ))
     set -- $(cat $W/wifi.idle 2>/dev/null)        # 上次采样时间 字节数 开始空闲的时间
     if [ -z "$1" ]; then echo "$wi_now $wi_b $wi_now" > $W/wifi.idle; return 0; fi
     wi_dt=$((wi_now - $1)); wi_since=$3
-    if [ "$wi_b" -lt "$2" ] 2>/dev/null; then
+    if [ "$wi_now" -lt "$1" ] 2>/dev/null || [ "$wi_b" -lt "$2" ] 2>/dev/null; then
         wi_since=$wi_now
-    elif [ $wi_dt -gt 0 ] && [ $(( (wi_b - $2) / wi_dt )) -ge ${WIFI_IDLE_BPS:-512} ]; then
+    elif [ "$wi_dt" -gt 0 ] && [ $(( (wi_b - $2) / wi_dt )) -ge ${WIFI_IDLE_BPS:-512} ]; then
         wi_since=$wi_now
     fi
     echo "$wi_now $wi_b $wi_since" > $W/wifi.idle
     # 人还在用（这段时间里碰过屏幕，比如一直在翻页看书）：网络再闲也不关，免得要联网时 Wi-Fi 已经没了
-    wi_lt=$(stat -c %Y $X/lasttouch 2>/dev/null || echo 0)
-    [ $(( $(date +%s) - wi_lt )) -lt $((WIFI_IDLE_OFF_MIN * 60)) ] 2>/dev/null && return 0
+    if [ -e "$X/lasttouch" ]; then
+        wi_lt=$(stat -c %Y "$X/lasttouch" 2>/dev/null || stat -f %m "$X/lasttouch" 2>/dev/null || echo 0)
+        [ $(( $(date +%s) - wi_lt )) -lt $((WIFI_IDLE_OFF_MIN * 60)) ] 2>/dev/null && return 0
+    fi
     if [ $((wi_now - wi_since)) -ge $((WIFI_IDLE_OFF_MIN * 60)) ]; then
-        wifi_set 0 && { touch $W/wifi.idleoff; rm -f $W/wifi.idle; t "wifi: idle ${WIFI_IDLE_OFF_MIN} min, turned off (on again at the next app switch)"; }
+        if type wifi_state >/dev/null 2>&1 && [ "$(wifi_state 2>/dev/null)" = 0 ]; then
+            rm -f $W/wifi.idle
+            return 0
+        fi
+        wifi_set 0 && { touch $W/wifi.idleoff; rm -f $W/wifi.idle; t "wifi: idle ${WIFI_IDLE_OFF_MIN} min, turned off (on again at the next app switch)"; _wifi_status_sync; }
     fi
     return 0
 }
 wifi_idle_wake() {
     [ -f $W/wifi.idleoff ] || return 0
     rm -f $W/wifi.idleoff $W/wifi.idle
-    type wifi_set >/dev/null 2>&1 && wifi_set 1 && t "wifi: back on (app switch after idle off)"
+    type wifi_set >/dev/null 2>&1 && wifi_set 1 && { t "wifi: back on (app switch after idle off)"; _wifi_status_sync; }
     return 0
 }

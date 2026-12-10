@@ -125,7 +125,7 @@ for p in $ps; do kill -9 $p 2>/dev/null; done
 kmsg "helpers and container killed"
 for p in $(pgrep -f "^[^ ]*slirp4netns .*--api-socket $W/slirp.sock" 2>/dev/null); do kill $p 2>/dev/null; done
 for f in guard watchdog sleep lipc usb cmd boot afterboot slirp shutw compile aot; do rm -f $W/$f.pid; done
-rm -rf $W/ss.pid $W/prefault.done $W/prefault.d $W/prefault.pid $W/aot.out $W/compile.manual $W/compile.wake $W/compile.mkill.* $W/compile.stale $W/compile.lock $W/compile.queue $W/compile.total $W/compile.index $W/booted $W/pkglist.stamp $W/wifi.rx $W/wifi.busy $W/wifi.dl
+rm -rf $W/ss.pid $W/prefault.done $W/prefault.d $W/prefault.pid $W/aot.out $W/compile.manual $W/compile.wake $W/compile.mkill.* $W/compile.stale $W/compile.lock $W/compile.queue $W/compile.total $W/compile.index $W/kfb/ctl/compile.lockui $W/booted $W/pkglist.stamp $W/wifi.rx $W/wifi.busy $W/wifi.dl
 [ -n "$STALE" ] || [ "${VD_KEEP_RETRY:-0}" = 1 ] || rm -f $W/boot.retry
 input_stop
 display_stop
@@ -139,7 +139,7 @@ rm -rf $W/wa.lock.* 2>/dev/null
 rm -f $W/netheal.pid $W/net.sig $W/net.last $W/net.fail $W/netheal.sig $W/netheal.again $W/resolv.new
 rm -rf $W/netheal.lock $W/unusable.since
 rm -f $W/fwd.id $W/fwd.ipt $W/fwd.port $W/epd.log $W/pid $W/unshare.pid $W/frozen $W/saver_frozen $W/saver_nofreeze $W/slirp.sock $W/slirp.log $W/resolv.conf $W/input.log $W/input.err
-rm -rf $W/appslim.lock $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/idlefz $W/idlefz.t $W/exiting $W/exit.ack $W/alarmfix $W/appprof.pkg $W/bat.start $W/bw.released $W/docs.before $W/docs.missing $W/gestures $W/inject $W/lastinput $W/lasttouch $W/memfg.cur $W/poem $W/shutw.log $W/sleep.cur $W/sleep.ev.* $W/splash.* $W/tz.android $W/uiderr.lines $W/webview.mode $W/fl.max $W/status.noals
+rm -rf $W/appslim.lock $W/bgfz.lock $W/memfg.bg $W/memfg.bg.tmp* $W/memfg.frozen $W/memfg.frozen.tmp* $W/memfg.stopped $W/wifi.idle $W/net.offline $W/net.sig.cache $W/sleep.wake_up $W/memkeep.t $W/wfp.home $W/wfp.weread $W/idlefz $W/idlefz.t $W/exiting $W/exit.ack $W/alarmfix $W/appprof.pkg $W/bat.start $W/bw.released $W/docs.before $W/docs.missing $W/gestures $W/inject $W/lastinput $W/lasttouch $W/memfg.cur $W/poem $W/shutw.log $W/sleep.cur $W/sleep.ev.* $W/splash.* $W/tz.android $W/uiderr.lines $W/webview.mode $W/fl.max $W/status.noals
 [ -n "$SHUT" ] || rm -f $W/stop-shutdown.sh
 
 # chroot 模式（3.0 内核，没有命名空间）：容器进程不会随 init 一起消失，按根目录逐个杀；

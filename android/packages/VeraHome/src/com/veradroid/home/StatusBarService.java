@@ -247,6 +247,26 @@ public class StatusBarService extends Service {
 
     private boolean builtBlocks;
     private int builtHeight;
+    private float builtScaled;
+
+    /**
+     * 字号封顶（QQ 群 #127，KPW4）：时间 / 电量的字号是 sp，跟着系统字号（和桌面“文字与图标大小”）一起放大，
+     * 但这一条的高度是系统的 status_bar_height（24dp）不变，字一大就上下出格、被切掉。按这个字体实际的行高算出这一条
+     * 放得下的最大字号，超了就压到这个字号；没超（默认字号）就不动。系统字号再小也不往下压，照常跟着变小。
+     */
+    private void fitText(TextView tv, int barH) {
+        if (tv == null) return;
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        float avail = barH - dp(2) * 2;   // 上下各 2dp 的 padding（见 show()）
+        if (avail <= 0) return;
+        float size = tv.getTextSize();
+        android.graphics.Paint.FontMetrics fm = tv.getPaint().getFontMetrics();
+        float ratio = size > 0 ? (fm.descent - fm.ascent) / size : 1.2f;
+        if (ratio < 1f || ratio > 2f) ratio = 1.2f;
+        float max = avail / ratio;
+        if (size > max) tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, (float) Math.floor(max));
+    }
 
     /**
      * 显示密度变了（appprof.sh 给多看这类应用临时换密度）：系统按新密度的 status_bar_height 让位，
@@ -254,7 +274,9 @@ public class StatusBarService extends Service {
      */
     @Override public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
-        if (bar == null || height(this) == builtHeight) return;
+        if (bar == null) return;
+        // 高度变了（换密度）或系统字号变了（#127：字号要按新的字号重新封顶）：重搭这一条
+        if (height(this) == builtHeight && getResources().getDisplayMetrics().scaledDensity == builtScaled) return;
         removeBar();   // 只换这一条；占位窗口留着改高度（系统里只能有一个状态栏窗口，撤了马上再加会被拒）
         refreshNow();
     }
@@ -344,6 +366,9 @@ public class StatusBarService extends Service {
         });
         int h = height(this);
         builtHeight = h;
+        builtScaled = getResources().getDisplayMetrics().scaledDensity;
+        fitText(clock, h);
+        fitText(batt, h);
         // 方块风格以前在这一条下面加一道黑线：盖在别的应用上面时就是“多出来一条线”（QQ 群 #104，KT6），和经典风格一样不加
         wrap.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
         addReserve(h);

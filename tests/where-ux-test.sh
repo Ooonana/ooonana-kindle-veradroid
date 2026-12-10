@@ -35,7 +35,7 @@ for B in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
     # written directly, or (1.4x) through a temp file that also gets trap '' PIPE and is copied only when it changed
     { grep -q "sed 's/^# Name: .\*/# Name: VeraDroid 启动/' \"\$TMP/veradroid-pw6/VeraDroid-Launch.sh\" > \"\$D/VeraDroid 启动.sh\"" "$B" ||
       { grep -q "sed 's/^# Name: .\*/# Name: VeraDroid 启动/' \"\$TMP/veradroid-pw6/VeraDroid-Launch.sh\" > \"\$_vl_out\"" "$B" &&
-        grep -q 'cp "$_vl_out" "$_vl_dst"' "$B"; }; } || F "$B: library entry not written with the VeraDroid 启动 title"
+        grep -q '^    vd_write_launch_entry "$_vl_out" "$_vl_d"' "$B"; }; } || F "$B: library entry not written with the VeraDroid 启动 title"
     # 函数要在增量更新（patch）用到之前定义
     [ "$(grep -n '^vd_launch_backup()' "$B" | cut -d: -f1)" -lt "$(grep -n '^    vd_launch_backup$' "$B" | head -1 | cut -d: -f1)" ] || F "$B: vd_launch_backup used before it is defined"
 done
@@ -111,14 +111,14 @@ for v in pw6 k49 legacy; do
     D=$T/$v; rm -rf "$D"; mkdir -p "$D/docs" "$D/vd" "$D/bin"
     sed 's/^# Name: .*/# Name: VeraDroid 启动（备用，可拷进 documents）/' host/$v/VeraDroid-Launch.sh > "$D/vd/VeraDroid-Launch.sh"
     printf '#!/bin/sh\necho "$*" >> %s/lipc.log\n' "$D" > "$D/bin/lipc-set-prop"
-    printf '#!/bin/sh\ncase "$2" in *"count(*) from Entries where p_location"*) echo 1 ;; *"VeraDroid-%%"*) echo 50 ;; *"max(p_lastAccess)"*) echo 100 ;; *"p_lastAccess>100"*) cat %s/newer ;; esac\n' "$D" > "$D/bin/sqlite3"
+    printf '#!/bin/sh\ncase "$2" in *"p_location=\x27%s\x27"*) echo 0 ;; *"count(*) from Entries where p_location"*) echo 1 ;; *"VeraDroid-%%"*) echo 50 ;; *"max(p_lastAccess)"*) echo 100 ;; *"p_lastAccess>100"*) cat %s/newer ;; esac\n' "$D/docs/VeraDroid 启动.sh" "$D" > "$D/bin/sqlite3"
     chmod 755 "$D/bin/"*; : > "$D/cc.db"; echo 0 > "$D/newer"
-    fns=$(sed -n '/^LAUNCH_ENTRY=/p; /^launcher_restore() {/,/^}/p; /^launcher_ensure() {/,/^}/p' "$fw" \
+    fns=$(sed -n '/^LAUNCH_ENTRY=/p; /^LAUNCH_ENTRY_OLD=/p; /^launcher_is_ours() {/,/^}/p; /^launcher_retire_old() {/,/^}/p; /^launcher_restore() {/,/^}/p; /^launcher_ensure() {/,/^}/p' "$fw" \
         | sed -e "s#/mnt/us/documents#$D/docs#g" -e "s#/var/local/cc.db#$D/cc.db#g")
     run() { PATH=$D/bin:$PATH VD=$D/vd SYS=$D sh -c "t() { echo \"\$*\" >> $D/t.log; }; $fns
 $1"; }
     run launcher_ensure
-    E="$D/docs/VeraDroid 启动.sh"
+    E="$D/docs/VeraDroid.sh"
     [ -f "$E" ] || F "$v: launcher_ensure did not restore the entry"
     [ "$(title "$E")" = "VeraDroid 启动" ] || F "$v: restored entry title: $(title "$E")"
     grep -q "reScanFile $E" "$D/lipc.log" 2>/dev/null || F "$v: restored entry not indexed"
@@ -151,10 +151,11 @@ for k in host/*/kual; do
     sh "$D/r.sh" >/dev/null 2>&1 && F "$k: restore-entry.sh succeeds without a program dir"
     sed 's/^# Name: .*/# Name: VeraDroid 启动（备用，可拷进 documents）/' cloud/static/VeraDroid-Launch.sh > "$D/vd/VeraDroid-Launch.sh"
     sh "$D/r.sh" >/dev/null 2>&1 || F "$k: restore-entry.sh failed"
-    [ "$(title "$D/docs/VeraDroid 启动.sh")" = "VeraDroid 启动" ] || F "$k: restored entry title"
+    [ "$(title "$D/docs/VeraDroid.sh")" = "VeraDroid 启动" ] || F "$k: restored entry title"
+    [ -e "$D/docs/VeraDroid 启动.sh" ] && F "$k: restore-entry.sh wrote the old non-ASCII name"
     grep -q reScanFile "$D/lipc.log" 2>/dev/null || F "$k: not indexed"
-    echo mine > "$D/docs/VeraDroid 启动.sh"; sh "$D/r.sh" >/dev/null 2>&1
-    [ "$(cat "$D/docs/VeraDroid 启动.sh")" = mine ] || F "$k: restore-entry.sh overwrote an existing entry"
+    echo mine > "$D/docs/VeraDroid.sh"; sh "$D/r.sh" >/dev/null 2>&1
+    [ "$(cat "$D/docs/VeraDroid.sh")" = mine ] || F "$k: restore-entry.sh overwrote an existing entry"
 done
 [ -n "$NEWF" ] && [ -d host/pw6/kual ] && { diff -r host/pw6/kual host/k49/kual >/dev/null || F "host/pw6/kual differs from host/k49/kual"; }
 for B in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
