@@ -102,7 +102,7 @@ public class InboxActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.suppress(this, true);
+        StatusBarService.suppress(this, StatusBarService.hideOnSubPage(this));
         StatusBarService.refresh(this);
     }
 

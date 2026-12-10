@@ -85,6 +85,9 @@ public class StatusBarService extends Service {
         if (v) suppressors.add(owner);
         else suppressors.remove(owner);
     }
+    /** 设置的二级页面要不要让开状态栏（#151 #182：以前所有二级页面都藏掉，检查更新时看不到 Wi-Fi、电量和时间）。
+     *  用户开着状态栏就照常显示：页面是非全屏主题，系统按占位窗口（TYPE_STATUS_BAR）自动把内容排在它下面。 */
+    static boolean hideOnSubPage(Context c) { return !Store.prefs(c, "home").getBoolean("statusbar", false); }
     /** 清除全部抑止持有者（如内置阅读器首帧就绪、需要立刻放出状态栏时）。 */
     static synchronized void releaseAll() {
         legacySuppressed = false;

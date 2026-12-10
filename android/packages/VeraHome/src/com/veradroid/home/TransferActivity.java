@@ -187,7 +187,7 @@ public class TransferActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.suppress(this, true);
+        StatusBarService.suppress(this, StatusBarService.hideOnSubPage(this));
         StatusBarService.refresh(this);
         if (transfer != null && transfer.running()) HostLink.cmd("fwd " + transfer.port());
         HostLink.cmd("status");

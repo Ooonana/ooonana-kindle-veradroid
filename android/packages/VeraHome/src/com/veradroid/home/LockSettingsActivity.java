@@ -223,7 +223,7 @@ public class LockSettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        StatusBarService.suppress(this, true);
+        StatusBarService.suppress(this, StatusBarService.hideOnSubPage(this));
         StatusBarService.refresh(this);
         if ((step == OLD_FOR_CHANGE || step == OLD_FOR_OFF) && LockScreen.waitMs(this) > 0) waitMsg();
     }

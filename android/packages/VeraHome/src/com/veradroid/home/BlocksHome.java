@@ -129,6 +129,7 @@ final class BlocksHome {
         }
         cur = key;
         if (key >= 10 && key != S_LIBRARY) prefs.edit().putInt("last_blocks_set", key).apply();
+        a.syncBar();   // 设置页按用户的状态栏开关显示状态栏，标签页藏掉（#151 #182）
         nav.setActive(key == S_LIBRARY ? HOME : key >= 10 ? ME : key);
         if (key == HOME) { tickClock(); BlocksCards.maybeFetchWeather(a, new BlocksCards.Changed() { @Override public void changed() { if (!a.isFinishing() && !a.isDestroyed() && cur == HOME) { dataChanged(); a.changed(); } } }); }
         if (key == ME) refreshMe();

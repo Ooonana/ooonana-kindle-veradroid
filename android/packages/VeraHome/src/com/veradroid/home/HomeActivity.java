@@ -435,6 +435,7 @@ public class HomeActivity extends Activity {
         } }, 1000);
         StatusBarService.suppress(this, true);
         StatusBarService.refresh(this);
+        if (inSettings || (blocks != null && Blocks.on(this))) syncBar();
         HostLink.cmd("status");
         long tv = Theme.version();
         if (tv != themeVer) { themeVer = tv; wallApplied = ""; }   // 在传书网页换了壁纸 / 图标
@@ -921,6 +922,7 @@ public class HomeActivity extends Activity {
         Perf.measure(page, which == TAB_LIB ? "library" : "home");
         inSettings = false;
         mainTab = which;
+        syncBar();
         // 图标缓存只在图标大小、样式或主题变了时才丢：以前每回一次主页就把所有图标重新解码一遍
         String ik = iconKey();
         if (!ik.equals(iconCacheKey)) { iconCache.clear(); iconCacheKey = ik; gridRenderedAt = 0; }
@@ -2193,6 +2195,15 @@ public class HomeActivity extends Activity {
         }
     }
 
+    /** 主页 / 书库有自己的顶部信息，藏掉全局状态栏；设置各页（经典的设置、方块的设置页）在用户开着状态栏时照常显示（#151 #182）。 */
+    void syncBar() {
+        boolean sub;
+        if (blocks != null && Blocks.on(this)) { int k = blocks.current(); sub = k >= 10 && k != BlocksHome.S_LIBRARY; }
+        else sub = inSettings;
+        StatusBarService.suppress(this, !sub || StatusBarService.hideOnSubPage(this));
+        StatusBarService.refresh(this);
+    }
+
     private void showSettings() {
         if (tab >= CATS.length || tab < -1) tab = -1;
         // 方块风格：经典设置的各类都是方块的设置页（BlocksHome 里的 S_CATS 一组）。这里的“重画设置页”就是重画当前那一页。
@@ -2210,6 +2221,7 @@ public class HomeActivity extends Activity {
         applyWallpaper(false);
         showOnly(settingsView(tab));
         syncXferTick();
+        syncBar();
     }
 
     /**

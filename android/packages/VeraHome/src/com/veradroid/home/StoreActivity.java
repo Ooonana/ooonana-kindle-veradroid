@@ -853,7 +853,7 @@ public class StoreActivity extends Activity {
         live = this;
         if (jobMsg != null && status != null) status.setText(jobMsg);
         if (!apps.isEmpty()) refreshInstalled(true);
-        StatusBarService.suppress(this, true);
+        StatusBarService.suppress(this, StatusBarService.hideOnSubPage(this));
         StatusBarService.refresh(this);
     }
 

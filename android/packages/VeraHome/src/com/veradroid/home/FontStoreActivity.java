@@ -638,7 +638,7 @@ public class FontStoreActivity extends Activity {
         super.onResume();
         live = this;
         if (jobMsg != null && status != null) status.setText(jobMsg);
-        StatusBarService.suppress(this, true);
+        StatusBarService.suppress(this, StatusBarService.hideOnSubPage(this));
         StatusBarService.refresh(this);
     }
 
