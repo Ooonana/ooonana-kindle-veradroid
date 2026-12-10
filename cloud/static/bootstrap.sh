@@ -727,14 +727,23 @@ if vd_old_installer && vd_lock_alive "$(cat /mnt/base-us/veradroid-install.lock/
 vd_root_tidy
 # 安装 / 更新期间不让 Kindle 睡、Wi-Fi 不省电（2026-11-14 真机：桌面里点的更新解压到一半设备失联，原因没查明，先把能想到的都堵上）。
 # 记下原值，所有退出路径（vd_cleanup，包括 die）都恢复；值读不到就不动。
-VD_PSS0=$(lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null || true)
+# lipc 调用最多等 10 秒：Kindle 框架刚起来 / 没起来时 powerd、scanner 可能一直不回，lipc-set-prop 就一直挂着，安装停在
+# “正在安装 Android 系统”不动（2026-12-10 PW6 模拟器门禁两次卡 40 分钟，杀掉那个 lipc 进程就接着装完了）。
+# 正常返回时不多等（只等 lipc 本身）；计时的子 shell 10 秒后看一眼还在不在，在才杀（不去杀计时的，免得日志里冒出 "Terminated"）。
+# 计时的输出必须丢掉，否则 $(vd_lipc lipc-get-prop ...) 会等它 10 秒。
+vd_lipc() {
+    "$@" & _vl_p=$!
+    ( sleep 10; kill -0 "$_vl_p" 2>/dev/null && kill "$_vl_p" 2>/dev/null ) >/dev/null 2>&1 &
+    wait "$_vl_p"
+}
+VD_PSS0=$(vd_lipc lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null || true)
 if [ "$VD_PSS0" = 1 ]; then
     ka_o=$(cat /mnt/base-us/veradroid/state/keepawake.orig 2>/dev/null || true)
     case "$ka_o" in 0) VD_PSS0=0 ;; esac
 fi
 # 被硬杀（SIGKILL）时 EXIT 陷阱不跑，1 会一直留着、电源键进不了屏保（社区报告）：改之前把原值记在 state/keepawake.orig，下次启动时 veradroid.sh 放回
 [ "$VD_PSS0" = 0 ] && { mkdir -p /mnt/base-us/veradroid/state && echo 0 > /mnt/base-us/veradroid/state/keepawake.orig; } 2>/dev/null || true
-case "$VD_PSS0" in 0) lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true ;; *) VD_PSS0= ;; esac
+case "$VD_PSS0" in 0) vd_lipc lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true ;; *) VD_PSS0= ;; esac
 VD_WPS0=
 vd_wifi_awake() { # Wi-Fi 省电关掉（stop.sh 的 wifi_ps_restore 会把它打开，停完 Android 再调一次）
     [ "$(iwconfig wlan0 2>/dev/null | sed -n 's/.*Power Management:\(o[nf]*\).*/\1/p')" = on ] || return 0
@@ -759,6 +768,7 @@ vd_ssh_back() {
     return 0
 }
 vd_awake_restore() {
+    # 退出时改回防休眠：直接、同步地调（0.9.87 换成了后台的 vd_lipc，退出 / 被信号打断时没生效，更新后一直不能息屏，群 #433）。
     [ "$VD_PSS0" = 0 ] && lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 2>/dev/null && rm -f /mnt/base-us/veradroid/state/keepawake.orig
     [ "$VD_WPS0" = on ] && iwconfig wlan0 power on 2>/dev/null
     VD_PSS0=; VD_WPS0=; return 0
@@ -1168,7 +1178,7 @@ vp_netcheck() {
     rt=$(awk '$2 == "00000000" && $1 != "lo" {print $1; exit}' /proc/net/route 2>/dev/null)
     ip_=
     [ -n "$rt" ] && ip_=$(ip -4 addr show "$rt" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1)
-    cm=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null || true)
+    cm=$(vd_lipc lipc-get-prop com.lab126.wifid cmState 2>/dev/null || true)
     if [ -n "$rt" ]; then NC_WIFI=ok; NC_LINES="■ Wi-Fi 已连接（${rt}${ip_:+ $ip_}）"
     else NC_LINES="□ Wi-Fi 没有连上${cm:+（$cm）}"; NC_CODE=11; NC_MSG="没连 Wi-Fi：请在 Kindle 的设置里连上 Wi-Fi 再试"; NC_EN="No Wi-Fi. Connect Wi-Fi, tap again."; return 1; fi
     w=$(curl_do -sS -o /dev/null -I --connect-timeout 10 --max-time 20 -w '%{time_namelookup} %{time_connect} %{time_appconnect} %{http_code}' "$u/" 2>/dev/null) && rc=0 || rc=$?
@@ -2024,8 +2034,8 @@ vd_launch_entry_sync() {
     _we_scan=; _we_retired=
     vd_write_launch_entry "$_ls_out" "$_ls_d" || true
     rm -f "$_ls_out" "$_ls_out.2" 2>/dev/null
-    [ -n "$_we_scan" ] && { sync 2>/dev/null; lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null; } || true   # set -eu
-    [ -n "$_we_retired" ] && lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
+    [ -n "$_we_scan" ] && { sync 2>/dev/null; vd_lipc lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null; } || true   # set -eu
+    [ -n "$_we_retired" ] && vd_lipc lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
     return 0
 }
 # 启动入口现在也叫 documents/VeraDroid.sh（#148）：安装器 VeraDroid.sh 装完就被换成了启动入口（vd_write_launch_entry），
@@ -2249,10 +2259,10 @@ LOWPRI=
 UNPACK_PRI="nice -n 10"; command -v ionice >/dev/null 2>&1 && UNPACK_PRI="$UNPACK_PRI ionice -c 2 -n 7"
 if [ "$MODEL" = legacy ]; then
     LOWPRI="nice -n 10"; command -v ionice >/dev/null 2>&1 && LOWPRI="$LOWPRI ionice -c 2 -n 7"
-    if [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" != 1 ] && initctl status framework 2>/dev/null | grep -q 'start/'; then
+    if [ "$(vd_lipc lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" != 1 ] && initctl status framework 2>/dev/null | grep -q 'start/'; then
         show "等待 Kindle 界面启动完成…"
-        i=0; while [ $i -lt 60 ] && [ "$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" != 1 ]; do sleep 3; i=$((i + 1)); done
-        vlog "legacy: waited $((i * 3))s for the Kindle framework (frameworkStarted=$(lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null))"
+        i=0; while [ $i -lt 60 ] && [ "$(vd_lipc lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null)" != 1 ]; do sleep 3; i=$((i + 1)); done
+        vlog "legacy: waited $((i * 3))s for the Kindle framework (frameworkStarted=$(vd_lipc lipc-get-prop com.lab126.kaf frameworkStarted 2>/dev/null))"
     fi
     ( while kill -0 $$ 2>/dev/null; do
           for j in lab126_gui framework framework_setup; do rm -f "/var/run/upstart/$j.restarts" "/var/local/upstart/$j.restarts"; done
@@ -3508,7 +3518,7 @@ fi
 vp_step install "Android 系统（约 1–3 分钟）" "书、应用和账号都保留"
 show "正在安装 Android 系统（约 1–3 分钟）…"
 syncer_on
-lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
+vd_lipc lipc-set-prop -i com.lab126.powerd preventScreenSaver 1 2>/dev/null || true
 vd_parts_rootfs_install || ui_run in "$TMP/veradroid-pw6/rootfs.tar.gz" "${rootfs_gz:-0}" "书、应用和账号都保留" ${LOWPRI:-$UNPACK_PRI} tar -xzf "$TMP/veradroid-pw6/rootfs.tar.gz" -C "$SYS/rootfs" || { syncer_off; die "解压 Android rootfs 失败（空间不足？）"; }
 syncer_off
 [ -x "$SYS/rootfs/system/bin/sh" ] || die "Android rootfs 不完整（缺少 /system/bin/sh）"
@@ -3709,7 +3719,7 @@ if [ ! -f "$LR_MARK" ]; then
         if [ -s "$lr" ]; then
             tar -xzkf "$b" -C /mnt/us -T "$lr" 2>/dev/null || true
             vlog "launchers restored from $b: $(tr '\n' ' ' < "$lr")"
-            while IFS= read -r f; do lipc-set-prop com.lab126.scanner reScanFile "/mnt/us/${f#./}" 2>/dev/null || true; done < "$lr"
+            while IFS= read -r f; do vd_lipc lipc-set-prop com.lab126.scanner reScanFile "/mnt/us/${f#./}" 2>/dev/null || true; done < "$lr"
         fi
     done
     date > "$LR_MARK" 2>/dev/null || true
@@ -3736,7 +3746,7 @@ vd_retire_uninstall_entry() {
 # END vd_retire_uninstall_entry
 RETIRED=
 vd_retire_uninstall_entry
-[ -n "$RETIRED" ] && lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
+[ -n "$RETIRED" ] && vd_lipc lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
 if [ -f "$TMP/veradroid-pw6/VeraDroid-Launch.sh" ]; then
     # Kindle's home library may use either mount; put the launcher in both so
     # returning to Kindle always finds a "VeraDroid 启动" entry.
@@ -3752,11 +3762,11 @@ if [ -f "$TMP/veradroid-pw6/VeraDroid-Launch.sh" ]; then
     vd_write_launch_entry "$_vl_out" "$_vl_d" || { [ "$_vl_d" != "$DOCS" ] && vd_write_launch_entry "$_vl_out" "$DOCS"; } || true
     if [ -n "$_we_scan" ]; then
         sync 2>/dev/null || true
-        lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null || true
+        vd_lipc lipc-set-prop com.lab126.scanner reScanFile /mnt/us/documents/VeraDroid.sh 2>/dev/null || true
         sleep 2
     fi
     # 旧入口删掉后让书库把它的条目拿掉（同上面的卸载入口）
-    [ -n "$_we_retired" ] && lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
+    [ -n "$_we_retired" ] && vd_lipc lipc-set-prop com.lab126.scanner doFullScan 1 2>/dev/null || true
     rm -f "$_vl_out" "$_vl_out.2" 2>/dev/null || true
 fi
 # KUAL is an alternative for jailbreaks that do not index .sh books (e.g. 5.18/5.19.5 without scriptlet hotfix).

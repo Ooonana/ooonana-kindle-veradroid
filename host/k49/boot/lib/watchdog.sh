@@ -132,6 +132,9 @@ diag_save() {
             adb_sh 'export PATH=/system/bin:/system/xbin; mount' > $d/android-mounts.txt 2>&1
         fi
     fi
+    # cp -a 拷来的 pstore / anr / tombstones 等子目录保留了原来的属主和权限（root 0700 之类）：桌面和手机管理页（system 身份）
+    # 删不掉里面的文件，整个诊断文件夹也就删不掉（反馈 #154）。全部放开读写
+    chmod -R a+rwX "$d" 2>/dev/null || true
     t "diagnostics saved: $d"
 }
 
@@ -453,6 +456,9 @@ watchdog() {
         sleep $sleep_for
         kill -0 $P 2>/dev/null || { t "system exited"; log_release; sh $VD/boot/stop.sh >/dev/null 2>&1; break; }
         wd_tick=$((wd_tick + 1))
+        # 安装器结束时没把防休眠改回去（它带着锁启动了我们，开机那一次 keepawake_heal 因为锁还在就跳过了）：装完以后在这里补
+        # （群 #433 / 诊断 #987：老机型 0.9.87 更新后电源键进不了屏保）。平时只是一次文件判断
+        [ -f /mnt/base-us/veradroid/state/keepawake.orig ] && type keepawake_heal >/dev/null 2>&1 && keepawake_heal 2>/dev/null
         wd_low=0
         wd_up_s=
         [ -r "${WD_UPTIME:-/proc/uptime}" ] && read -r wd_up_s _ < "${WD_UPTIME:-/proc/uptime}" 2>/dev/null

@@ -723,6 +723,8 @@ weread_xlog_tmpfs() {
 }
 
 ota_temp_cleanup() {
+    # 以前存的诊断里有删不掉的子目录（见 watchdog.sh diag_save，反馈 #154）：开机后放开一次
+    [ -n "${SYS:-}" ] && [ -d "$SYS/data/media/0/Diagnostics" ] && chmod -R a+rwX "$SYS/data/media/0/Diagnostics" 2>/dev/null
     [ -n "${SYS:-}" ] && [ -d "$SYS/data" ] && {
         # 只删 30 分钟以前的：Android 起来以后跑，正在装的应用（PackageManager 的 vmdl*.tmp、宿主放的 *.apk）不能删，
         # 以前一律删，开机后几分钟内装的应用会 "Failed rename" 装不上（KT3 模拟器 2026-12-10：微信读书 dexopt 到一半目录没了）
