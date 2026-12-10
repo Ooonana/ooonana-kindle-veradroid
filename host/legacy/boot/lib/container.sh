@@ -11,6 +11,13 @@ touch_setup() {
     KFB_KEYS=$(input_find '"kindle-input-pt"')
     # 老机型的实体翻页键（机型文件的 PAGE_KEYS：Voyage 的 PagePress = fsr_keypad，Oasis 2 / 3 = gpio-keys），键位表见 memory.sh
     [ -z "$KFB_KEYS" ] && [ -n "$PAGE_KEYS" ] && KFB_KEYS=$(input_find "\"($PAGE_KEYS)\"")
+    # 官方磁吸翻页壳（KPW7 等，5.20）：壳上的两个键从 kindle-input-folio 出来（KEY_PAGEUP / KEY_PAGEDOWN），以前没人接，按了没反应
+    # （#139，用户真机实测并附了补丁）。交给触摸前端当实体翻页键（它独占这个节点、回 Kindle 时放开，不绑进 Android），
+    # 发出去的键仍按“翻页键发成什么键”的设置（PAGE_KEYS_MAP）
+    if [ -z "$KFB_KEYS" ]; then
+        KFB_KEYS=$(input_find '"kindle-input-folio"')
+        [ -n "$KFB_KEYS" ] && t "pt keys: page-turn cover keys from kindle-input-folio"
+    fi
     [ -n "$KFB_KEYS" ] && chmod 666 $KFB_KEYS
     export KFB_KEYS
     t "pt keys=${KFB_KEYS:-none}"

@@ -98,6 +98,10 @@ def scenario(name):
     S['edge_back_slow'] = [(t, [(0, x, y)]) for t, x, y in path(((636, 1680), (636, 1450)), 150, 6)] + [(170, [])]
     S['edge_panel'] = [(t, [(0, x, y)]) for t, x, y in path(((636, 10), (636, 300)), 150, 6)] + [(170, [])]
     S['edge_tap'] = [(0, [(0, 636, 1660)]), (40, [(0, 636, 1660)]), (60, [])]
+    # #149: a pull-down that starts just below the top strip (--edge 120; up to 2.5x the strip) is the panel too, and a
+    # tap at the same place still reaches Android
+    S['edge_panel_low'] = [(t, [(0, x, y)]) for t, x, y in path(((636, 200), (636, 500)), 150, 6)] + [(170, [])]
+    S['edge_low_tap'] = [(0, [(0, 636, 200)]), (60, [(0, 636, 200)]), (80, [])]
     # corner long press with frames every 200 ms, outside the top / bottom edge strips (--edge 120 < corner 160)
     S['corner'] = [(t, [(0, 50, 140)]) for t in range(0, 2400, 200)] + [(2450, [])]
     # corner long press starting INSIDE an edge strip (fix/corner-in-edge): the finger is held still, so after the
@@ -145,7 +149,7 @@ def scenario(name):
 
 EXPECT = {   # name -> (actions in the log, keys, touch reaches Android)
     'tap': ([], [], True), 'swipe': ([], [], True), 'vswipe': ([], [], True), 'edge_tap': ([], [], True),
-    'edge_back': (['hint back'], [KEY_BACK], False), 'edge_back_slow': (['hint back'], [KEY_BACK], 'cancel'), 'edge_panel': (['panel'], [], False),
+    'edge_back': (['hint back'], [KEY_BACK], False), 'edge_back_slow': (['hint back'], [KEY_BACK], 'cancel'), 'edge_panel': (['panel'], [], False), 'edge_panel_low': (['panel'], [], False), 'edge_low_tap': ([], [], True),
     'corner': (['tl'], [], 'cancel'),
     'corner_strip_tl': (['tl'], [], 'cancel'), 'corner_strip_tr': (['tr'], [], 'cancel'),
     'corner_strip_bl': (['bl'], [], 'cancel'), 'corner_strip_br': (['br'], [], 'cancel'),
@@ -155,7 +159,7 @@ EXPECT = {   # name -> (actions in the log, keys, touch reaches Android)
     'two_tap': (['clear'], [], False), 'two_stagger': (['clear'], [], False), 'two_long': (['invert'], [], False),
     'two_back': (['hint back'], [KEY_BACK], False), 'fast_drag': ([], [], True), 'two_stagger_wobble': (['clear'], [], False), 'pinch': ([], [], True), 'pinch_lift': ([], [], True), 'two_light': (['light +'], [], False), 'two_warmth': (['warmth -'], [], False),
 }
-ONE = ['tap', 'swipe', 'vswipe', 'edge_tap', 'edge_back', 'edge_back_slow', 'edge_panel', 'corner',
+ONE = ['tap', 'swipe', 'vswipe', 'edge_tap', 'edge_back', 'edge_back_slow', 'edge_panel', 'edge_panel_low', 'edge_low_tap', 'corner',
        'corner_strip_tl', 'corner_strip_tr', 'corner_strip_bl', 'corner_strip_br', 'corner_strip_moving',
        'corner_swipe_back', 'corner_swipe_panel', 'corner_strip_tap', 'strip_long']
 # behaviour this branch changes on purpose: the base binary fires nothing for these (corner check only in PASS)

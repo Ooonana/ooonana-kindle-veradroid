@@ -391,8 +391,41 @@ launcher_migrate() {
     launcher_retire_old
     return 0
 }
+# 自定义入口书封面（#166；群 #438：手动换了 .sdr 里的图，回 Kindle 后又变回来——索引服务按脚本头的 "# Icon:" 重新生成图）：
+# 把图片放到 veradroid/covers/<入口文件名去掉 .sh>.png（例如 VeraDroid.png、VeraDroid-Uninstall.png），这里把那个入口脚本头的
+# "# Icon:" 换成这张图（原来那一行存在 $SYS/covers/<名>.orig），再让索引服务重扫；图片删掉就换回原来的。图片要 PNG，最多 300 KB。
+covers_apply() {
+    command -v openssl >/dev/null 2>&1 || return 0
+    ca_dir=/mnt/base-us/veradroid/covers; ca_st=$SYS/covers
+    for ca_e in /mnt/us/documents/VeraDroid*.sh; do
+        [ -f "$ca_e" ] && [ ! -L "$ca_e" ] || continue
+        head -6 "$ca_e" 2>/dev/null | grep -q '^# Name: VeraDroid' || continue
+        head -6 "$ca_e" 2>/dev/null | grep -q '^# Icon: ' || continue
+        ca_n=${ca_e##*/}; ca_n=${ca_n%.sh}; ca_img=$ca_dir/$ca_n.png; ca_cur=$(head -6 "$ca_e" | grep -m1 '^# Icon: ')
+        if [ -f "$ca_img" ] && [ "$(wc -c < "$ca_img" 2>/dev/null)" -le 307200 ] 2>/dev/null && [ "$(head -c 4 "$ca_img" | od -An -tx1 | tr -d ' \n')" = 89504e47 ]; then
+            ca_want="# Icon: data:image/png;base64,$(openssl base64 -A < "$ca_img" 2>/dev/null)"
+            [ ${#ca_want} -gt 40 ] || continue
+            [ "$ca_cur" = "$ca_want" ] && continue
+            mkdir -p "$ca_st" 2>/dev/null
+            [ -f "$ca_st/$ca_n.orig" ] || printf '%s\n' "$ca_cur" > "$ca_st/$ca_n.orig"
+        elif [ -f "$ca_st/$ca_n.orig" ]; then
+            ca_want=$(cat "$ca_st/$ca_n.orig")
+            [ "$ca_cur" = "$ca_want" ] && { rm -f "$ca_st/$ca_n.orig"; continue; }
+        else
+            continue
+        fi
+        # 只换脚本头里的那一行；写到旁边再改名，权限保持可执行
+        awk -v w="$ca_want" 'NR <= 6 && /^# Icon: / && !d { print w; d = 1; next } { print }' "$ca_e" > "$ca_e.cov" 2>/dev/null && chmod 755 "$ca_e.cov" && mv -f "$ca_e.cov" "$ca_e" || { rm -f "$ca_e.cov"; continue; }
+        [ -f "$ca_img" ] || rm -f "$ca_st/$ca_n.orig"
+        rm -f "/mnt/us/documents/$ca_n.sdr/icon.png" 2>/dev/null
+        lipc-set-prop com.lab126.scanner reScanFile "$ca_e" 2>/dev/null
+        t "covers: $ca_n cover $([ -f "$ca_img" ] && echo "set from covers/$ca_n.png" || echo "restored to the original")"
+    done
+    return 0
+}
 launcher_ensure() {
     [ -d /mnt/us/documents ] || return 0
+    covers_apply 2>/dev/null
     L=$LAUNCH_ENTRY
     if launcher_migrate; then
         :

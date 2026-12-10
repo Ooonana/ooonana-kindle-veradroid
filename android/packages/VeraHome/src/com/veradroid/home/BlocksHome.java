@@ -1240,7 +1240,9 @@ final class BlocksHome {
         dc.setOrientation(LinearLayout.VERTICAL);
         dc.setPadding(dp(12), 0, 0, 0);
         dc.addView(BlocksCards.line(a, prefs.getString("name", "VeraDroid").length() > 0 ? prefs.getString("name", "VeraDroid") : "VeraDroid", 18, true));
-        dc.addView(BlocksCards.line(a, model() + " · Android " + Build.VERSION.RELEASE + " · VeraHome " + version(), 13, false));
+        // 系统版本和桌面版本一起写：以前只写“VeraHome 2.0.46”，检查更新里看到的是系统版本 2.0.83，用户以为桌面没跟着更新（诊断 #991）
+        String sysV = SysUpdate.current();
+        dc.addView(BlocksCards.line(a, model() + " · Android " + Build.VERSION.RELEASE + (sysV != null ? " · 系统 " + sysV + " · 桌面 " : " · VeraHome ") + version(), 13, false));
         dev.addView(dc, Blocks.weight(1));
         devBox.addView(dev);
         devBox.addView(Blocks.hair(a));

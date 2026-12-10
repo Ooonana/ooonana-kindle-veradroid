@@ -1121,6 +1121,22 @@ static int pending_moved(void)
     return abs(s->x - s->sx) > thr || abs(s->y - s->sy) > thr;
 }
 
+/* #149：从屏幕顶上往下拉面板时，起手常常落在顶边窄条（EDGE_TOP，默认约 4 mm）稍下面一点：以前这样的触摸直接交给应用，
+   微信读书书架顶上的搜索栏就被点开了（“下拉面板很容易误触搜索栏”）。在本来就要等的判断窗口里（PENDING），起手在窄条下方
+   2.5 倍高度以内、手指已经明显往下走（比左右多）的，也当成顶边下拉；没往下走的照常交给应用，普通点击不受影响。 */
+static int near_top_pull(void)
+{
+    if (count_active() != 1) return 0;
+    const struct slot *s = &sl[active_slot()];
+    if (!s->active || s->sx < 0 || s->sy < 0) return 0;
+    int et = EDGE_TOP >= 0 ? EDGE_TOP : EDGE;
+    if (s->sy >= et * 5 / 2) return 0;
+    int dy = s->y - s->sy, dx = abs(s->x - s->sx);
+    int thr = PASS_PX * (PW ? PW : W) / 1272;
+    if (thr < 4) thr = 4;
+    return dy > thr && dy > dx;
+}
+
 static int edge_hold_for(enum mode m, int dy)
 {
     if (m != EDGE_T) return EDGE_HOLD_MS;
@@ -1234,6 +1250,10 @@ static void handle_frame(struct input_event *fr, int n)
                 emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
             flush_held(); md = IDLE;
+        } else if (gest && G_EDGE_PANEL && near_top_pull()) {
+            /* #149: just below the top strip and already pulling down: same as a touch that started in the strip */
+            for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
+            md = EDGE_T;
         } else if (now_ms() - t_down >= WINDOW_MS || pending_moved()) {
             /* the window ran out, or the finger already moved past the touch slop (a drag, not the first finger of a
                two-finger gesture): Android gets it now instead of after the whole window */

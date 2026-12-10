@@ -390,7 +390,7 @@ after_boot() {
     # 默认桌面固定为 VeraHome（装了自带“桌面”入口的应用后，系统会让用户重新选）。cmd 走 binder，不起 JVM，约 0.1 秒。
     adb_sh 'cmd package set-home-activity com.veradroid.home/.HomeActivity' >/dev/null 2>&1
     type vd_run_user_hook >/dev/null 2>&1 && ! ab_stopping && ( vd_run_user_hook on-afterboot.sh ) </dev/null >/dev/null 2>&1 3>&- &
-    ! ab_stopping && ( ota_temp_cleanup ) </dev/null >/dev/null 2>&1 3>&- &
+    ! ab_stopping && ( ota_temp_cleanup; { fonts_from_root; weread_upgrade_cleanup; } >>$LOG 2>&1 ) </dev/null >/dev/null 2>&1 3>&- &
     for _md in "$SYS/data/media" "$SYS/data/media/0"; do
         [ ! -L "$_md" ] && [ -d "$_md" ] && chmod 777 "$_md" 2>/dev/null   # init / vold 会把它们改回 770，传书和读书应用都要能进去
     done
@@ -482,6 +482,12 @@ RDME
             VeraIME.apk)
                 if pkg_installed com.veradroid.ime; then
                     t "after_boot: VeraIME already installed, skip"; continue
+                fi ;;
+            # 系统的“文件”选择器（选文件夹 / 打开文档）：镜像里没有，TachiyomiSY 这类要选文件夹的应用打不开（#160）。
+            # 包里带一份平台签名的，装一次；装过了就不再装，安装包删掉
+            DocumentsUI.apk)
+                if pkg_installed com.android.documentsui; then
+                    rm -f "$f" 2>/dev/null; t "after_boot: DocumentsUI already installed, skip"; continue
                 fi ;;
         esac
         t "after_boot: install $(basename "$f") ($(apk_size "$f") bytes)"
@@ -652,6 +658,32 @@ lmk_tune() {
     fi
 }
 
+# 放在 Kindle 存储根目录的字体（.ttf / .otf / .ttc）挪进 fonts/：Kindle 原系统和我们的字体商店“本地字体”都只认 fonts/，
+# 放在根目录哪边都看不到（反馈 #150：把华文中圆放进 Kindle 根目录，商店的本地字体里找不到）。fonts/ 里有同名文件就不动。
+# 微信读书自己下载的升级安装包（#167：升级提示一来就下载几十 MB，存储本来就小）：开机后删掉它目录和“下载”里名字带
+# weread / upgrade / update 的大 .apk（> 5 MB、10 分钟以前的，正在下的不动）。只删安装包，书和数据一律不碰
+weread_upgrade_cleanup() {
+    [ -n "${SYS:-}" ] && [ -d "$SYS/data" ] || return 0
+    wuc_n=0
+    for wuc_d in "$SYS/data/data/com.tencent.weread.eink" "$SYS/data/data/com.tencent.weread" "$SYS/data/media/0/Android/data/com.tencent.weread.eink" "$SYS/data/media/0/Android/data/com.tencent.weread" "$SYS/data/media/0/Download"; do
+        [ -d "$wuc_d" ] || continue
+        for wuc_f in $(find "$wuc_d" -maxdepth 6 -type f \( -iname "*weread*.apk" -o -iname "*upgrade*.apk" -o -iname "*update*.apk" \) -size +5120k -mmin +10 2>/dev/null); do
+            rm -f "$wuc_f" 2>/dev/null && wuc_n=$((wuc_n + 1))
+        done
+    done
+    [ "$wuc_n" -gt 0 ] && t "weread: removed $wuc_n downloaded upgrade package(s)"
+    return 0
+}
+fonts_from_root() {
+    [ -d /mnt/base-us ] || return 0
+    for ffr in /mnt/base-us/*.ttf /mnt/base-us/*.otf /mnt/base-us/*.ttc /mnt/base-us/*.TTF /mnt/base-us/*.OTF /mnt/base-us/*.TTC; do
+        [ -f "$ffr" ] || continue
+        mkdir -p /mnt/base-us/fonts 2>/dev/null
+        [ -e "/mnt/base-us/fonts/${ffr##*/}" ] && continue
+        mv "$ffr" "/mnt/base-us/fonts/" 2>/dev/null && t "fonts: moved ${ffr##*/} from the storage root into fonts/ (Kindle and the font store only look there)"
+    done
+    return 0
+}
 ota_temp_cleanup() {
     # 以前存的诊断里有删不掉的子目录（见 watchdog.sh diag_save，反馈 #154）：开机后放开一次
     [ -n "${SYS:-}" ] && [ -d "$SYS/data/media/0/Diagnostics" ] && chmod -R a+rwX "$SYS/data/media/0/Diagnostics" 2>/dev/null

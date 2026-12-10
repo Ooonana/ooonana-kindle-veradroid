@@ -727,6 +727,22 @@ final class Panel {
         mode = new Seg(ctx, new String[] { "高清阅读", "日常均衡", "快速滑屏", "极速 A2" }, 15, new Seg.Listener() {
             @Override public void onPick(int i) {
                 lastModeSetAt = android.os.SystemClock.uptimeMillis();
+                // 第三方应用在前台：改这个应用自己的刷新档位（和块状面板一样）。以前这里只改全局，应用自己存过档位时
+                // 在这个应用里选了“极速”也不生效（反馈 #164：KPW6 微信读书存了“高清”，面板选极速后每一帧都卡）
+                String fg = HostService.profPkg;
+                if (fg != null && !"home".equals(fg) && AppProf.host()) {
+                    java.util.Map<String, String> m = AppProf.parse(AppProf.lookup(AppProf.table(), fg)[1]);
+                    m.put("KFB_SMOOTH", BOOX_SMOOTH_V[i]);
+                    m.remove("KFB_MODE"); m.remove("KFB_SCROLLDU"); m.remove("KFB_CLEAN"); m.remove("KFB_PACE"); m.remove("KFB_SCROLLWFM");
+                    StringBuilder sb = new StringBuilder();
+                    for (java.util.Map.Entry<String, String> e : m.entrySet()) {
+                        if (sb.length() > 0) sb.append(';');
+                        sb.append(e.getKey()).append('=').append(e.getValue());
+                    }
+                    AppProf.save(fg, sb.toString());
+                    AppProf.fg(fg);
+                    return;
+                }
                 HostLink.settings("KFB_SMOOTH=" + BOOX_SMOOTH_V[i] + "\n");
             }
         });

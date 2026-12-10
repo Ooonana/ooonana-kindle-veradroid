@@ -2428,6 +2428,20 @@ public class HomeActivity extends Activity {
                 @Override public void onClick(View v) { startActivity(new Intent(HomeActivity.this, TransferActivity.class)); }
             });
             localChoice(list, "文字与图标大小", "调整桌面与设置界面的字号及图标缩放，不影响第三方应用。", "size", SIZES, 0, 1);
+            // 应用字号以前只在下拉面板和单个应用的显示设置里：字体相关的都集中到这一组（#159）
+            {
+                float uf = AppFont.user(this);
+                int ui = AppFont.index(uf);
+                final String[] fl = { AppFont.LABELS[1], AppFont.LABELS[2], AppFont.LABELS[3], AppFont.LABELS[4] };
+                action(list, "应用字号", "第三方应用（微信读书等）里的字号，当前：" + (ui > 0 && ui < AppFont.LABELS.length ? AppFont.LABELS[ui] : "标准")
+                    + "。单个应用另设的字号在“应用优化”里。", "选择", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        new VeraDialog.Builder(HomeActivity.this).title("应用字号").items(fl, new VeraDialog.OnPick() {
+                            @Override public void onPick(int i) { AppFont.setUser(HomeActivity.this, AppFont.VALUES[i + 1]); reload(); }
+                        }).negative("取消", null).show();
+                    }
+                });
+            }
             action(list, "显示与刷新", "屏幕旋转、显示档位（流畅 / 均衡 / 画质），局部刷新和整页刷新分开设。", "打开", new View.OnClickListener() {
                 @Override public void onClick(View v) { HostSettingsActivity.open(HomeActivity.this, "display"); }
             });
@@ -2697,7 +2711,8 @@ public class HomeActivity extends Activity {
             am.getMemoryInfo(mi);
             String ver = "0.0";
             try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
-            info(list, "VeraDroid " + ver, "作者：ajie · wenjin.jp"
+            String sysV = SysUpdate.current();
+            info(list, sysV != null ? "VeraDroid " + sysV + "（桌面 " + ver + "）" : "VeraDroid " + ver, "作者：ajie · wenjin.jp"
                 + "\nAndroid " + Build.VERSION.RELEASE + " · " + Build.MODEL
                 + "\n内存 " + (mi.totalMem / (1024 * 1024)) + " MB，可用 " + (mi.availMem / (1024 * 1024)) + " MB"
                 + "\n\n开源字体：霞鹜文楷（SIL OFL 1.1）");

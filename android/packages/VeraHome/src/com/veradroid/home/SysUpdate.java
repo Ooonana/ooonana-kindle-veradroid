@@ -277,7 +277,22 @@ final class SysUpdate {
                     });
                     return;
                 }
-                if (i.error != null) { VeraToast.show(a, i.error); return; }
+                if (i.error != null) {
+                    // 设置的二级页面里没有顶部状态栏，看不到 Wi-Fi 开没开，只看到“检查失败”（#151）：没开就直接说，并给个按钮
+                    if ("0".equals(st("wifi"))) {
+                        new VeraDialog.Builder(a).title("Wi-Fi 没有打开").message("检查更新要联网。打开 Wi-Fi 以后会自动再检查一次。")
+                            .negative("取消", null)
+                            .positive("打开 Wi-Fi", new Runnable() { @Override public void run() {
+                                HostLink.cmd("wifi 1");
+                                VeraToast.show(a, "正在打开 Wi-Fi，连上后自动检查更新…");
+                                new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() {
+                                    if (!a.isFinishing()) check(a);
+                                } }, 12000);
+                            } }).show();
+                        return;
+                    }
+                    VeraToast.show(a, i.error); return;
+                }
                 if (i.current != null && !newer(i.latest, i.current)) {
                     new VeraDialog.Builder(a).title("已是最新版本").message("现在装的是 " + i.current + "，服务器上最新的也是 " + i.latest + "。").positive("好", null).show();
                     return;
