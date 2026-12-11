@@ -1059,6 +1059,7 @@ final class BlocksHome {
         if (nh > 0) tools.addView(Blocks.button(a, showHidden ? "藏起隐藏的应用" : "显示隐藏的（" + nh + "）", false, new View.OnClickListener() {
             @Override public void onClick(View v) { showHidden = !showHidden; invalidate(APPS); show(APPS); a.changed(); } }));
         pg.addView(tools);
+        OoonanaGrid.addSearch(pg, this);
         PagedBox grid = new PagedBox(a);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(dp(16), dp(2), dp(16), dp(4));
@@ -1080,8 +1081,10 @@ final class BlocksHome {
         return pg;
     }
 
-    private int appCols() { return Math.max(2, Math.min(5, prefs.getInt("cols", 3))); }
-    private int appCellH() { return dp(150); }
+    private int appCols() { return OoonanaGrid.columns(a); }
+    private int appCellH() { return OoonanaGrid.cellHeight(a); }
+
+    void renderOoonanaApps() { appPage = 0; renderApps(); }
 
     private void turnApps(int dir) {
         int before = appPage;
@@ -1094,8 +1097,8 @@ final class BlocksHome {
     private void renderApps() {
         if (appGrid == null || appPerPage <= 0) return;
         appGrid.removeAllViews();
-        List<ResolveInfo> apps = visibleApps();
-        int total = apps.size() + 1;   // 软件商店固定在第一格
+        List<ResolveInfo> apps = OoonanaGrid.items(visibleApps(), this, a, appGrid);
+        int total = apps.size();
         int pages = Math.max(1, (total + appPerPage - 1) / appPerPage);
         if (appPage >= pages) appPage = pages - 1;
         int c = appCols(), from = appPage * appPerPage, to = Math.min(total, from + appPerPage);
@@ -1106,7 +1109,7 @@ final class BlocksHome {
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, appCellH());
                 appGrid.addView(row, rp);
             }
-            View cell = i == 0 ? appTile(null) : appTile(apps.get(i - 1));
+            View cell = appTile(apps.get(i));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
             lp.setMargins(dp(5), dp(5), dp(5), dp(5));
             row.addView(cell, lp);
@@ -1151,6 +1154,7 @@ final class BlocksHome {
             tag.setPadding(dp(4), 0, dp(4), 0);
             c.addView(tag, 0);
         }
+        OoonanaGrid.style(c);
         return c;
     }
 

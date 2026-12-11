@@ -159,6 +159,7 @@ public class NavBarService extends Service {
         row.addView(button(Icons.Kind.SWITCH, new Runnable() { @Override public void run() { recents(); } }),
             new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
         wrap.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h));
+        OoonanaNav.decorate(wrap);
         return wrap;
     }
 

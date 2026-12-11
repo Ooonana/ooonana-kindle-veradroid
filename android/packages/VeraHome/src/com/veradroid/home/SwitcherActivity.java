@@ -285,6 +285,7 @@ public class SwitcherActivity extends Activity {
         super.onNewIntent(i);
         if (blk != Blocks.on(this)) { recreate(); return; }
         Perf.measure(root, "switcher (reused)");
+        OoonanaRecentsCarousel.attach(list);
         fill();
     }
 

@@ -1,0 +1,8 @@
+out/
+.local-keys/
+*.apk
+*.zip
+*.pk8
+*.pem
+*.p12
+*.jks

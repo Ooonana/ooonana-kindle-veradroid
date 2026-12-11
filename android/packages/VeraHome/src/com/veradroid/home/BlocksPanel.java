@@ -327,7 +327,7 @@ final class BlocksPanel {
         LinearLayout.LayoutParams flp = Blocks.weight(1);
         flp.leftMargin = dp(6);
         rrow.addView(fullBtn, flp);
-        refreshBox.addView(rrow, Blocks.match());
+        OoonanaQuickPanel.install(refreshBox, rrow);
         paintRefresh();
         body.addView(refreshBox, Blocks.gap(ctx, 12));
 
