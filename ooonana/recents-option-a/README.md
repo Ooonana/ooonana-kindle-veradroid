@@ -1,0 +1,7 @@
+# Ooonana Kindle PW4 Preview 7: Recents Option A
+
+The Blocks switcher is now a full-screen carousel: one large center card, adjacent peeks showing icons from the actual task list, a short swipe hint, and page dots. Tap a side peek to focus it or swipe horizontally. Tap the center card to resume. Previous/Next remain as alternatives. The original task selection, lock, close, close all, and memory callbacks are preserved, with an explicit Back control on the full-screen page. Edge peeks disappear instead of showing invented tasks. On a narrow screen the peeks shrink or give way to Previous and Next.
+
+This is intended for VeraDroid Blocks on the pinned Preview 6 base. Build the target-25 helpers using compile.sh (see SDK/JAVAC/SMALI_JARS). Run patch_recents.py ORIGINAL_SMALI HELPERS and integrate the independent Settings patch for the complete Preview 7. Reassemble the DEX, replace only classes.dex in VeraHome, and sign with the same private identity as Preview 6. The verified package_preview7.py checks all files except the allowed DEX replacement and README/index. This is not a test on a physical PW4.
+
+Bluetooth page-turner controls keep using the Kindle-owned stack. This package does not advertise Android audio: the Legacy system lacks an Android Bluetooth service and audio output HAL/policy. A future bridge should test the stock Kindle audio output first, then validate real PCM delivery to that output. See the upstream pinned docs for the difference between host pairing and input forwarding.
