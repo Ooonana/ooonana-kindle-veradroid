@@ -875,7 +875,7 @@ final class BlocksHome {
             card.addView(days);
             long at = prefs.getLong("wx_at", 0);
             boolean fresh = System.currentTimeMillis() - at < 3 * 3600000L && !"0".equals(HostLink.kv(HostLink.CTL + "status").get("wifi"));
-            String when = new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(at));
+            String when = new java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US).format(new java.util.Date(at));
             TextView foot = Ui.text(a, (fresh ? "更新于 " : "离线 · 上次更新 ") + when + "  ·  " + BlocksCards.source(o.optString("src")).attribution(), 11, false);
             foot.setPadding(0, dp(4), 0, 0);
             card.addView(foot);

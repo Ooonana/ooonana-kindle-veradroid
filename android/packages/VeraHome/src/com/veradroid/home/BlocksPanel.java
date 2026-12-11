@@ -764,7 +764,7 @@ final class BlocksPanel {
         seen = guarded ? null : key;
         set(clock, Ui.clock(ctx));
         StringBuilder sb = new StringBuilder();
-        sb.append(new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()));
+        sb.append(new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date()));
         if (st.get("battery") != null) {
             sb.append("  ·  电量 ").append(st.get("battery")).append("%");
             if ("1".equals(st.get("charging"))) sb.append(" 充电中");

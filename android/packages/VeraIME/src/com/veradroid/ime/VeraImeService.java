@@ -560,7 +560,7 @@ public class VeraImeService extends InputMethodService {
             return;
         }
         if (numeric) { composing.setText("数字"); bar.setSource(null); return; }
-        if (symbols) { composing.setText("符号 / 网址"); bar.setSource(null); return; }
+        if (symbols) { composing.setText("Symbols"); bar.setSource(null); return; }
         if (!chinese) {
             composing.setText("English");
             bar.setSource(null);
@@ -761,7 +761,7 @@ public class VeraImeService extends InputMethodService {
         });
         keyboard.addView(r3, rowParams());
         LinearLayout r4 = row();
-        editButton(r4, "返回键盘", 1f, new View.OnClickListener() { @Override public void onClick(View v) { openOptions(false); } });
+        editButton(r4, "Keys", 1f, new View.OnClickListener() { @Override public void onClick(View v) { openOptions(false); } });
         keyboard.addView(r4, rowParams());
     }
 
@@ -822,7 +822,7 @@ public class VeraImeService extends InputMethodService {
         shiftKey.setTextSize(smallKeySp);
         row3.addView(shiftKey);
         for (char c : "zxcvbnm".toCharArray()) addLetter(row3, c);
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
+        TextView back = key("Del", 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         });
         back.setTextSize(smallKeySp);
@@ -868,7 +868,7 @@ public class VeraImeService extends InputMethodService {
             }
         }));
         row4.addView(editKey());
-        row4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        row4.addView(key("Enter", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
         keyboard.addView(row4, rowParams());
 
         updateKeyLabels();
@@ -892,7 +892,7 @@ public class VeraImeService extends InputMethodService {
         abc.setTextSize(smallKeySp);
         r4.addView(abc);
         addDigit(r4, '0');
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
+        TextView back = key("Del", 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         });
         back.setTextSize(smallKeySp);
@@ -904,7 +904,7 @@ public class VeraImeService extends InputMethodService {
             }
         }));
         r4.addView(editKey());
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        r4.addView(key("Enter", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
         keyboard.addView(r4, rowParams());
         if (composing != null) composing.setText("数字");
     }
@@ -928,14 +928,14 @@ public class VeraImeService extends InputMethodService {
             @Override public void onClick(View v) { space(); }
         }));
         r4.addView(editKey());
-        r4.addView(key("退格", 1.5f, new View.OnClickListener() {
+        r4.addView(key("Del", 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         }));
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() {
+        r4.addView(key("Enter", 1.6f, new View.OnClickListener() {
             @Override public void onClick(View v) { enter(); }
         }));
         keyboard.addView(r4, rowParams());
-        if (composing != null) composing.setText("符号 / 网址");
+        if (composing != null) composing.setText("Symbols");
     }
 
 
@@ -993,15 +993,15 @@ public class VeraImeService extends InputMethodService {
 
         LinearLayout r3 = row();
         editButton(r3, "撤销", 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { undo(); } });
-        editButton(r3, "左移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
+        editButton(r3, "Left", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
         editButton(r3, "下移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_DOWN); } });
-        editButton(r3, "右移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
+        editButton(r3, "Right", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
         keyboard.addView(r3, rowParams());
 
         LinearLayout r4 = row();
-        editButton(r4, "返回键盘", 2f, new View.OnClickListener() { @Override public void onClick(View v) { openEdit(false); } });
-        editButton(r4, "退格", 1.1f, new View.OnClickListener() { @Override public void onClick(View v) { backspace(); } });
-        editButton(r4, "回车", 1.2f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
+        editButton(r4, "Keys", 2f, new View.OnClickListener() { @Override public void onClick(View v) { openEdit(false); } });
+        editButton(r4, "Del", 1.1f, new View.OnClickListener() { @Override public void onClick(View v) { backspace(); } });
+        editButton(r4, "Enter", 1.2f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
         keyboard.addView(r4, rowParams());
     }
 

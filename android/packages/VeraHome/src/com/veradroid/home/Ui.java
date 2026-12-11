@@ -25,11 +25,11 @@ final class Ui {
         try {
             android.content.SharedPreferences p = Store.prefs(c, "home");
             boolean is12 = p.contains("clock12") ? p.getBoolean("clock12", false) : !android.text.format.DateFormat.is24HourFormat(c);
-            return is12 ? "a h:mm" : "HH:mm";
+            return is12 ? "h:mm a" : "HH:mm";
         } catch (Throwable t) { return "HH:mm"; }
     }
     static String clock(Context c) {
-        return new java.text.SimpleDateFormat(clockPattern(c), java.util.Locale.CHINA).format(new java.util.Date());
+        return new java.text.SimpleDateFormat(clockPattern(c), java.util.Locale.US).format(new java.util.Date());
     }
 
     private Ui() { }

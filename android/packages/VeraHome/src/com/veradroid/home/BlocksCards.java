@@ -650,7 +650,7 @@ final class BlocksCards {
         int y = cal.get(Calendar.YEAR), m = cal.get(Calendar.MONTH) + 1, d = cal.get(Calendar.DAY_OF_MONTH);
         String[] l = Lunar.lunar(y, m, d);
         String t = Lunar.term(y, m, d);
-        return m + "月" + d + "日  星期" + weekday(cal) + (l != null ? "  农历" + l[0] + l[1] : "") + (t != null ? "  " + t : "");
+        return m + "/" + d + " · " + weekday(cal) + (l != null ? " · Lunar: " + l[0] + l[1] : "") + (t != null ? "  " + t : "");
     }
 
     static ImageView thumbView(Context c, Bitmap bm) {

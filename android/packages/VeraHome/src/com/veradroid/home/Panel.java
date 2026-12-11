@@ -905,7 +905,7 @@ final class Panel {
             + "|" + xfer.running() + ":" + xfer.port() + ":" + xfer.pin();
         if (!guarded && key.equals(seenStatus)) return;
         seenStatus = guarded ? null : key;
-        StringBuilder sb = new StringBuilder(new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()));
+        StringBuilder sb = new StringBuilder(new SimpleDateFormat("EEE, MMM d", Locale.US).format(new Date()));
         if (st.get("battery") != null) {
             sb.append("  电量 ").append(st.get("battery")).append("%");
             if ("1".equals(st.get("charging"))) sb.append("（充电中）");

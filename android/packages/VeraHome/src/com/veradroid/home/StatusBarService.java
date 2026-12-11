@@ -181,8 +181,8 @@ public class StatusBarService extends Service {
         if (clock != null) {
             String fmt = cfg.optString("clock_format", Ui.clockPattern(this));
             String now;
-            try { now = new SimpleDateFormat(fmt, Locale.CHINA).format(new Date()); }
-            catch (Throwable t) { now = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date()); }
+            try { now = new SimpleDateFormat(fmt, Locale.US).format(new Date()); }
+            catch (Throwable t) { now = new SimpleDateFormat("HH:mm", Locale.US).format(new Date()); }
             String text = cfg.optString("text", "").trim();
             if (!cfg.optBoolean("clock", true)) now = "";
             String clockText = text.length() == 0 ? now : now.length() == 0 ? text : text + "   " + now;
