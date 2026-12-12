@@ -239,9 +239,13 @@ final class BlocksPanel {
         }), sp);
         LinearLayout.LayoutParams kp = Blocks.weight(1);
         kp.leftMargin = dp(6);
-        go.addView(Blocks.button(ctx, "回到 Kindle", false, new View.OnClickListener() {
+        TextView kindle = Blocks.button(ctx, "To Kindle", false, new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
-        }), kp);
+        });
+        kindle.setContentDescription("Return to Kindle");
+        kindle.setSingleLine(true);
+        kindle.setPadding(dp(6), kindle.getPaddingTop(), dp(6), kindle.getPaddingBottom());
+        go.addView(kindle, kp);
         body.addView(go, Blocks.gap(ctx, 10));
 
         // 一排方块开关

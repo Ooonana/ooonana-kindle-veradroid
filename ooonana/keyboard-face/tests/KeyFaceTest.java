@@ -20,6 +20,9 @@ public final class KeyFaceTest {
             checks++;
         }
         if(!OoonanaKeyMetrics.isBackspace("Del") || OoonanaKeyMetrics.isBackspace("Edit"))throw new AssertionError();
+        if (!"Del".equals(OoonanaKeyMetrics.displayLabel("Del")) ||
+            !"Sym".equals(OoonanaKeyMetrics.displayLabel("Symbols")) ||
+            !"Edit".equals(OoonanaKeyMetrics.displayLabel("Edit"))) throw new AssertionError();
         System.out.println(checks+" width, label-fit and icon-size checks passed");
     }
 }

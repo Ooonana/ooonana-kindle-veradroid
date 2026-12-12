@@ -179,7 +179,7 @@ final class VeraDialog {
                 row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
                 row.setPadding(0, dp(14), 0, 0);
                 if (hideIme != null) {
-                    View kb = Ui.button(a, "收起键盘", 15, false, new View.OnClickListener() {
+                    View kb = Ui.button(a, "Hide keyboard", 15, false, new View.OnClickListener() {
                         @Override public void onClick(View v) { hideIme.run(); }
                     });
                     if (blk) kb.setBackground(Blocks.plain(a));

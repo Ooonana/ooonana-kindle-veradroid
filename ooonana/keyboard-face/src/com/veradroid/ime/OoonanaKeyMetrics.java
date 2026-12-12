@@ -4,6 +4,10 @@ package com.veradroid.ime;
 final class OoonanaKeyMetrics {
     private OoonanaKeyMetrics() {}
     static boolean isBackspace(String label) { return "Del".equals(label); }
+    static String displayLabel(String label) {
+        if (isBackspace(label)) return "Del";
+        return "Symbols".equals(label) ? "Sym" : label;
+    }
     static float textScale(float width,float natural,float density) {
         if (natural<=0 || width<=0) return 1f;
         return Math.min(1f,Math.max(.10f,width-4f*density)/natural);

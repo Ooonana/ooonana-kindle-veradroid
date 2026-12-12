@@ -14,3 +14,12 @@ Use the pinned legacy VeraIME APK from the private Preview 4 bundle. Its SHA-256
 Run package_preview5.py with exact Preview 4 ZIP, signed VeraIME APK, output ZIP and the Android build tools directory. Use the original adjacent packaging/package.py. This verifies signatures, exact root filesystem and outer changes, and all manifest digests.
 
 Host tests exercise the row widths, label fit and icon sizing. API25 DEX compilation and package integrity are checked. Boot, touch, paint and E Ink behavior still need a real PW4 test.
+
+## PW4 photo follow-up
+
+The next build uses a bold Del key instead of the thin backspace drawing, and
+shortens Symbols to Sym without changing its action. Accessible labels keep
+the full names. The Quick Controls shortcut is now a single-line To Kindle
+button with the full Return to Kindle screen-reader label. The password dialog
+uses Hide keyboard. These source changes are not part of the existing
+Preview 13 R1 installer or the Mono Quiet display-only patch.

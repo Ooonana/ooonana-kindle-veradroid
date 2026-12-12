@@ -2,9 +2,7 @@
 package com.veradroid.ime;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.Typeface;
 import android.inputmethodservice.InputMethodService;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -14,18 +12,14 @@ import android.widget.TextView;
 
 /** Draws key faces without changing the existing listener or input pipeline. */
 final class OoonanaKeyFace extends TextView {
-    private final boolean backspace;
-    private Paint iconPaint;
-    private Path iconPath;
-
     static TextView create(InputMethodService service, String label, float sp) {
         return new OoonanaKeyFace(service, label, sp);
     }
 
     private OoonanaKeyFace(InputMethodService service, String label, float sp) {
         super(service);
-        backspace=OoonanaKeyMetrics.isBackspace(label);
-        setText(label.equals("Enter") ? action(service.getCurrentInputEditorInfo()) : label);
+        boolean backspace=OoonanaKeyMetrics.isBackspace(label);
+        setText(label.equals("Enter") ? action(service.getCurrentInputEditorInfo()) : OoonanaKeyMetrics.displayLabel(label));
         setTextSize(sp);
         setTextColor(0xff000000);
         setIncludeFontPadding(false);
@@ -33,16 +27,9 @@ final class OoonanaKeyFace extends TextView {
         setPadding(0,0,0,0);
         if (backspace) {
             setContentDescription("Backspace");
-            iconPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-            iconPaint.setStyle(Paint.Style.STROKE);
-            iconPaint.setStrokeWidth(1.65f);
-            iconPaint.setStrokeCap(Paint.Cap.ROUND);
-            iconPaint.setStrokeJoin(Paint.Join.ROUND);
-            iconPath=new Path();
-            iconPath.moveTo(9,5); iconPath.lineTo(22,5); iconPath.lineTo(22,19);
-            iconPath.lineTo(9,19); iconPath.lineTo(2,12); iconPath.close();
-            iconPath.moveTo(12,9); iconPath.lineTo(18,15);
-            iconPath.moveTo(18,9); iconPath.lineTo(12,15);
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        } else if ("Sym".contentEquals(getText())) {
+            setContentDescription("Symbols");
         }
     }
 
@@ -60,7 +47,7 @@ final class OoonanaKeyFace extends TextView {
     }
 
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
-        if (!backspace && View.MeasureSpec.getMode(widthSpec)==View.MeasureSpec.EXACTLY) {
+        if (View.MeasureSpec.getMode(widthSpec)==View.MeasureSpec.EXACTLY) {
             float width=View.MeasureSpec.getSize(widthSpec);
             float density=getResources().getDisplayMetrics().density;
             float natural=getPaint().measureText(getText().toString())/getTextScaleX();
@@ -68,18 +55,6 @@ final class OoonanaKeyFace extends TextView {
             if(Math.abs(scale-getTextScaleX())>.003f) setTextScaleX(scale);
         }
         super.onMeasure(widthSpec,heightSpec);
-    }
-
-    @Override protected void onDraw(Canvas c) {
-        if (!backspace) { super.onDraw(c); return; }
-        float size=OoonanaKeyMetrics.iconSize(getWidth(),getHeight(),getResources().getDisplayMetrics().density);
-        if (size<=0) return;
-        int save=c.save();
-        c.translate((getWidth()-size)*.5f,(getHeight()-size)*.5f);
-        c.scale(size/24f,size/24f);
-        iconPaint.setColor(getCurrentTextColor());
-        c.drawPath(iconPath,iconPaint);
-        c.restoreToCount(save);
     }
 
     /** Keep all eight controls. Move 123 left and language to the right. */
