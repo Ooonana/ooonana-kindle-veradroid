@@ -10,3 +10,7 @@ This branch is an unofficial English-first VeraDroid source fork. [VeraDroid](ht
 - No changes to the installer, Linux kernel, native components, or Kindle firmware.
 
 The owner reported successful Paperwhite 4 operation with the earlier English Revision 3 package. That result does not verify this branch, the new UI preview, or the companion keyboard on hardware. This branch contains the targeted source edits; it is not a full source recreation of the earlier private translation package. Run `java ooonana/tests/DateSmoke.java` for the deterministic date-format check. No system image, APK, keys or device data are published here.
+
+## Tested Preview 13 R1 display update
+
+See [PW4 refresh profiles and patch](pw4-refresh/README.md) for the owner-verified Mono Quiet update. This source-only change applies to an existing Preview 13 R1 install and is independent of the UI snapshot on this branch.

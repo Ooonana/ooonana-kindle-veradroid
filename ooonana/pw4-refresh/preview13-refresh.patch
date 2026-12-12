@@ -1,0 +1,105 @@
+--- a/settings.sh
++++ b/settings.sh
+@@ -290,6 +290,7 @@
+             [ -n "$_am" ] && KFB_SMOOTH=0
+         fi
+     fi
++    epd_pw4_adaptive_mode
+     # 512 MB devices: default to full exit when returning to Kindle, unless the
+     # user already set RETURN_MODE. A frozen WeRead + Home sits on ~200 MB and
+     # is what LMK then shoots (adj 0) when the user re-opens it.
+@@ -508,10 +509,58 @@
+ 
+ # 触摸滚动的几条（显示桥 SCROLLDELAY / SCROLLSTYLE / SCROLLWFM 等，docs/legacy-perf.md）。appprof.sh 切换应用时也发
+ # （那份文件三个宿主相同：它看到 epd_scroll_lines 才发）。display/epd.c SCROLLWFM 只认 0/1，兼容旧设置里的 a2/du。
++# Adaptive: A2 while dragging, normal grayscale selection on larger changes.
++epd_pw4_adaptive_mode() {
++    [ "${MODEL_SUB:-}:${KFB_SMOOTH:-0}" = pw4:4 ] || return 0
++    case "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" in
++        adaptive|mono-adaptive) ;;
++        *) return 0 ;;
++    esac
++    if [ -f "$SYS/settings.app" ] && grep -qE '^KFB_(MODE|SMOOTH)=' "$SYS/settings.app"; then
++        return 0
++    fi
++    KFB_MODE=0
++    GLOB_KFB_MODE=0
++}
++
++# Use the driver's 1-bit text path, only in PW4 Fast/A2 and only by opt-in.
++epd_pw4_mono_level() {
++    case "${MODEL_SUB:-}:${KFB_SMOOTH:-0}" in
++        pw4:1|pw4:4)
++            case "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" in
++                mono|mono-adaptive|mono-quiet)
++                    if ! grep -qsE '^KFB_(MODE|SMOOTH|MONO)=' "$SYS/settings.app"; then
++                        printf '%s\n' 128
++                        return
++                    fi ;;
++            esac ;;
++    esac
++    printf '%s\n' "${KFB_MONO:-0}"
++}
++
++# Enable the driver's idle cleanup for the PW4 fast presets without forcing FULL.
++epd_pw4_fast_clean_ms() {
++    case "${MODEL_SUB:-}:${KFB_SMOOTH:-0}" in
++        pw4:1|pw4:4)
++            # Mono Quiet skips the delayed grayscale pass; manual FULL is unchanged.
++            if [ "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" = mono-quiet ] &&
++               ! grep -qsE '^KFB_(MODE|SMOOTH|MONO|CLEAN)=' "$SYS/settings.app"; then
++                printf '%s\n' 0
++                return
++            fi
++            case "${KFB_CLEAN:-0}" in
++                ''|*[!0-9]*) ;;
++                *) if [ "$KFB_CLEAN" -le 5000 ] 2>/dev/null; then printf '%s\n' "$KFB_CLEAN"; return; fi ;;
++            esac ;;
++    esac
++    printf '%s\n' 0
++}
++
+ epd_scroll_lines() {
++    [ "${MODEL_SUB:-}" != pw4 ] || printf 'CLEAN %s\n' "$(epd_pw4_fast_clean_ms)"
+     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sw=1 ;; *) _sw=0 ;; esac
+     echo "SCROLLDELAY ${KFB_SCROLLDELAY:-500}"; echo "SCROLLSTYLE ${KFB_SCROLLSTYLE:-1}"; echo "SCROLLWFM $_sw"
+-    echo "MONO ${KFB_MONO:-0}"; echo "MAXDEFER ${KFB_MAXDEFER:-1200}"; echo "FLIPINPUT ${KFB_FLIPINPUT:-2000}"
++    echo "MONO $(epd_pw4_mono_level)"; echo "MAXDEFER ${KFB_MAXDEFER:-1200}"; echo "FLIPINPUT ${KFB_FLIPINPUT:-2000}"
+     case "${KFB_PWRDOWN:-1000}" in off) echo "PWRDOWN -1" ;; ''|*[!0-9]*) ;; *) echo "PWRDOWN ${KFB_PWRDOWN:-1000}" ;; esac
+ }
+ epd_send_scroll() {
+--- a/container.sh
++++ b/container.sh
+@@ -67,17 +67,12 @@
+     # Hardware model detected by bootstrap; Android's ro.product.model is generic.
+     m=$(cat $SYS/model 2>/dev/null | tr -d '\r\n')
+     [ -n "$m" ] && echo "$m" > $X/model
+-    # Keep the legacy family marker for existing readers. Publish the exact detected submodel separately.
+-    rm -f "$X/submodel" "$X/submodel.new"
+-    _display_submodel=$(model_sub)
+-    case "$_display_submodel" in
+-        pw4)
+-            if printf '%s\n' "$_display_submodel" > "$X/submodel.new" && chmod 0444 "$X/submodel.new"; then
+-                mv -f "$X/submodel.new" "$X/submodel" || rm -f "$X/submodel.new"
+-            else
+-                rm -f "$X/submodel.new"
+-            fi ;;
+-    esac
++    # Optional Preview 13 full refresh; default stays on fast/idle cleanup.
++    if [ "${MODEL_SUB:-}" = pw4 ] && [ "$(cat "$VD/state/display-refresh.txt" 2>/dev/null | tr -d '\r')" = full ]; then
++        (umask 022; printf 'pw4\n' > "$X/submodel.new" &&
++            chmod 0444 "$X/submodel.new" &&
++            mv -f "$X/submodel.new" "$X/submodel") || rm -f "$X/submodel.new"
++    fi
+     hwc_prepare
+     vdshim_prepare
+     chown 0:0 $X $X/ctl 2>/dev/null || true
+@@ -177,7 +172,7 @@
+     fi
+     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
+     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sa2=1 ;; *) _sa2=0 ;; esac
+-    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --qpass ${KFB_QPASS:-0} --anim-mode ${KFB_ANIM_MODE:-0} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &
++    $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --clean "$(epd_pw4_fast_clean_ms)" --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --qpass ${KFB_QPASS:-0} --anim-mode ${KFB_ANIM_MODE:-0} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &
+     echo $! > $W/epd.pid
+     [ -n "${KFB_EPD_NICE:--8}" ] && renice -n "${KFB_EPD_NICE:--8}" "$!" >/dev/null 2>&1 || true
+     rot_deg > $W/rotate

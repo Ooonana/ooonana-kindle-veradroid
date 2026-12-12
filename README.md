@@ -1,5 +1,7 @@
 # VeraDroid
 
+[Ooonana Kindle PW4: tested refresh update and docs](ooonana/pw4-refresh/README.md)
+
 在越狱的 Kindle 上运行 Android 7.1 的开源项目。Android 和 Kindle 系统共用同一个 Linux 内核，跑在独立的根文件系统和容器里；
 不刷机、不替换内核、不改写 Kindle 的系统分区，随时可以回到 Kindle 原来的界面。
 
