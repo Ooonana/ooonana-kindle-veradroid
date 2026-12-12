@@ -14,3 +14,7 @@ The owner reported successful Paperwhite 4 operation with the earlier English Re
 ## Tested Preview 13 R1 display update
 
 See [PW4 refresh profiles and patch](pw4-refresh/README.md) for the owner-verified Mono Quiet update. This source-only change applies to an existing Preview 13 R1 install and is independent of the UI snapshot on this branch.
+
+## Preview 13 R1 Community Update 2
+
+See the [combined updater and source notes](pw4-update2/README.md) for the compact English-only keyboard, en-US locale, and Mono Quiet across apps. The release is for an existing UI Update 1 install, not a full installer.

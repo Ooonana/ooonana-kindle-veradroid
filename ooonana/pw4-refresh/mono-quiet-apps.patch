@@ -1,0 +1,100 @@
+--- a/settings.sh
++++ b/settings.sh
+@@ -291,6 +291,15 @@
+         fi
+     fi
+     epd_pw4_adaptive_mode
++    epd_pw4_quiet_apply
++    # Optional USB-side PW4 handoff override. Use the existing checked
++    # framework_stop/framework_start path; never stop lab126_gui.
++    if [ "${MODEL_SUB:-}" = pw4 ] && [ -f "$VD/state/stock-ui.txt" ]; then
++        case "$(tr -d '\r' < "$VD/state/stock-ui.txt" 2>/dev/null)" in
++            stop) KINDLE_UI=stop ;;
++            freeze) KINDLE_UI=freeze ;;
++        esac
++    fi
+     # 512 MB devices: default to full exit when returning to Kindle, unless the
+     # user already set RETURN_MODE. A frozen WeRead + Home sits on ~200 MB and
+     # is what LMK then shoots (adj 0) when the user re-opens it.
+@@ -524,11 +533,33 @@
+ }
+ 
+ # Use the driver's 1-bit text path, only in PW4 Fast/A2 and only by opt-in.
++# Mono Quiet is a global choice: foreground app profiles may tune other
++# settings, but cannot silently substitute a grayscale waveform or a flash.
++epd_pw4_quiet_lock() {
++    [ "${OOONANA_QUIET_LOCK:-0}" = 1 ]
++}
++
++epd_pw4_quiet_apply() {
++    OOONANA_QUIET_LOCK=0
++    case "${MODEL_SUB:-}:${GLOB_KFB_SMOOTH:-0}" in pw4:1|pw4:4) ;; *) return 0 ;; esac
++    [ "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" = mono-quiet ] || return 0
++    OOONANA_QUIET_LOCK=1
++    KFB_SMOOTH=$GLOB_KFB_SMOOTH
++    KFB_MODE=2
++    KFB_CLEAN=0
++    KFB_FLASH=0
++    KFB_NEWWIN=0
++    KFB_QPASS=0
++    KFB_ANIM_MODE=0
++    KFB_SCROLLWFM=$GLOB_KFB_SCROLLWFM
++}
++
+ epd_pw4_mono_level() {
++    if epd_pw4_quiet_lock; then printf '%s\n' 128; return; fi
+     case "${MODEL_SUB:-}:${KFB_SMOOTH:-0}" in
+         pw4:1|pw4:4)
+             case "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" in
+-                mono|mono-adaptive|mono-quiet)
++                mono|mono-adaptive)
+                     if ! grep -qsE '^KFB_(MODE|SMOOTH|MONO)=' "$SYS/settings.app"; then
+                         printf '%s\n' 128
+                         return
+@@ -542,12 +573,6 @@
+ epd_pw4_fast_clean_ms() {
+     case "${MODEL_SUB:-}:${KFB_SMOOTH:-0}" in
+         pw4:1|pw4:4)
+-            # Mono Quiet skips the delayed grayscale pass; manual FULL is unchanged.
+-            if [ "$(tr -d '\r' 2>/dev/null < "$VD/state/display-refresh.txt")" = mono-quiet ] &&
+-               ! grep -qsE '^KFB_(MODE|SMOOTH|MONO|CLEAN)=' "$SYS/settings.app"; then
+-                printf '%s\n' 0
+-                return
+-            fi
+             case "${KFB_CLEAN:-0}" in
+                 ''|*[!0-9]*) ;;
+                 *) if [ "$KFB_CLEAN" -le 5000 ] 2>/dev/null; then printf '%s\n' "$KFB_CLEAN"; return; fi ;;
+--- a/appprof.sh
++++ b/appprof.sh
+@@ -123,12 +123,16 @@
+     fi
+     ap_old=$(cat $SYS/settings.app 2>/dev/null)
+     if [ "$ap_new" = "$ap_old" ]; then
++        settings_load 2>/dev/null || true
++        if type epd_pw4_quiet_lock >/dev/null 2>&1 && epd_pw4_quiet_lock; then
++            ap_newpkg=1; appprof_send; ap_newpkg=0
++            return 0
++        fi
+         # 参数没变也算换了窗口：KFB_NEWWIN=1 时照样让新应用的第一屏闪刷一次；桌面 / 应用之间切换时数页开关（FLIPCOUNT）和翻页动画（ANIM）照样要换
+         if [ "$ap_pkg" = home ]; then
+             ap_msg="FLIPCOUNT 0
+ ANIM 0"
+         else
+-            settings_load 2>/dev/null || true
+             ap_msg="FLIPCOUNT 1
+ ANIM ${KFB_ANIM_MODE:-0} ${KFB_ANIM_DIR:-0} ${KFB_ANIM_STEPS:-3} ${KFB_ANIM_MIN:-50}"
+         fi
+@@ -160,7 +164,12 @@
+       echo "COLOR ${KFB_COLOR:-1}"
+       echo "HOLD ${KFB_HOLD:-70}"
+       # 桌面在前台时不数页（桌面换页、切标签不是读书翻页，用不着按页数全刷）
+-      [ -n "$ap_pkg" ] && { [ "$ap_pkg" = home ] && echo "FLIPCOUNT 0" || echo "FLIPCOUNT 1"; }
++      if type epd_pw4_quiet_lock >/dev/null 2>&1 && epd_pw4_quiet_lock; then
++          echo "FLIPCOUNT 0"
++          echo "QPASS 0"
++      elif [ -n "$ap_pkg" ]; then
++          [ "$ap_pkg" = home ] && echo "FLIPCOUNT 0" || echo "FLIPCOUNT 1"
++      fi
+       # 换了前台应用（KFB_NEWWIN=1，按新应用的设置）：新应用的第一屏整屏闪刷一次；关着就清掉上次残留
+       if [ "$ap_newpkg" = 1 ]; then [ "${KFB_NEWWIN:-0}" = 1 ] && echo NEWWIN || echo "NEWWIN 0"; fi
+       # legacy 的显示桥没有 PACE/CLEAN/REAGL/SETTLE2/SCROLLDU/IMG：那里的 settings.sh 不定义 epd_send_smooth，这几条就不发

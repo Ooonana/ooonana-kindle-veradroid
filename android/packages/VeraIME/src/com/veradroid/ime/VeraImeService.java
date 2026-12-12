@@ -61,10 +61,10 @@ public class VeraImeService extends InputMethodService {
     private int lastScreenW, lastScreenH, lastDensityDpi;
     private float lastFontScale;
 
-    private boolean chinese = true, shift = false, caps = false, numeric = false, symbols = false, passwordField = false;
+    private boolean chinese = false, shift = false, caps = false, numeric = false, symbols = false, passwordField = false;
     private long lastShiftTap = 0;
     private boolean uriField = false, emailField = false;
-    private boolean userChinese = true;   // 用户自己按“中/英”选的模式；密码 / 网址框临时切英文后要回到它
+    private boolean userChinese = false;   // 用户自己按“中/英”选的模式；密码 / 网址框临时切英文后要回到它
     /** Edit panel (copy / paste / cursor) shown instead of the letter keys; selecting = arrows extend the selection. */
     private boolean editMode = false, selecting = false;
     private int selAnchor = -1;
@@ -118,7 +118,7 @@ public class VeraImeService extends InputMethodService {
             ClipboardManager cm = clipboard();
             if (cm != null) cm.addPrimaryClipChangedListener(clipListener);
         } catch (Throwable ignored) { }
-        openEngine();
+        // English-only PW4 keyboard: no Pinyin dictionary is loaded.
     }
 
     @Override public void onDestroy() {
@@ -193,10 +193,10 @@ public class VeraImeService extends InputMethodService {
         lastFontScale = getResources().getConfiguration().fontScale;
         boolean land = dm.widthPixels > dm.heightPixels;
         int padY = root.getPaddingTop() + root.getPaddingBottom();
-        int topH = dp(land ? 24 : 26), candH = dp(land ? 40 : 44);
-        int targetTotal = (int) (dm.heightPixels * (land ? 0.50f : 0.44f));
-        int minKb = dp(land ? 180 : 280);
-        int maxKb = Math.max(dp(160), (int) (dm.heightPixels * (land ? 0.58f : 0.52f)) - topH - candH - padY);
+        int topH = dp(land ? 22 : 24), candH = 0;
+        int targetTotal = (int) (dm.heightPixels * (land ? 0.45f : 0.36f));
+        int minKb = dp(land ? 164 : 224);
+        int maxKb = Math.max(dp(160), (int) (dm.heightPixels * (land ? 0.54f : 0.46f)) - topH - candH - padY);
         int kbH = Math.min(maxKb, Math.max(minKb, targetTotal - topH - candH - padY));
         rowH = Math.max(dp(38), kbH / 4);
         kbH = rowH * 4;
@@ -214,6 +214,7 @@ public class VeraImeService extends InputMethodService {
         composing.setSingleLine(true);
         top.addView(composing, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         optionsKey = text("选项", 16, false);
+        optionsKey.setVisibility(View.GONE);
         optionsKey.setGravity(Gravity.CENTER);
         optionsKey.setPadding(dp(14), 0, dp(2), 0);
         optionsKey.setSoundEffectsEnabled(false);
@@ -550,7 +551,7 @@ public class VeraImeService extends InputMethodService {
 
     private void updateCandidates() {
         if (bar == null || composing == null) return;
-        bar.setVisibility(passwordField ? View.GONE : View.VISIBLE);
+        bar.setVisibility(View.GONE);
         if (optionsMode) { composing.setText("输入法选项"); bar.setSource(null); return; }
         if (editMode) {
             composing.setText(selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑");
@@ -814,13 +815,13 @@ public class VeraImeService extends InputMethodService {
         keyboard.addView(row2, rowParams());
 
         LinearLayout row3 = row();
-        shiftKey = key("Shift", 1.5f, new View.OnClickListener() {
+        shiftKey = key("Shift", 1.75f, new View.OnClickListener() {
             @Override public void onClick(View v) { onShiftClick(); }
         });
         shiftKey.setTextSize(smallKeySp);
         row3.addView(shiftKey);
         for (char c : "zxcvbnm".toCharArray()) addLetter(row3, c);
-        TextView back = key("Del", 1.5f, new View.OnClickListener() {
+        TextView back = key("Del", 1.75f, new View.OnClickListener() {
             @Override public void onClick(View v) { backspace(); }
         });
         back.setTextSize(smallKeySp);
@@ -828,14 +829,6 @@ public class VeraImeService extends InputMethodService {
         keyboard.addView(row3, rowParams());
 
         LinearLayout row4 = row();
-        modeKey = key("中", 1.2f, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (chinese && composingNow()) finishAll();
-                chinese = !chinese; userChinese = chinese; shift = false; caps = false; lastShiftTap = 0; pinyin.setLength(0); predictions = null; clearContext();
-                updateKeyLabels(); updateCandidates();
-            }
-        });
-        row4.addView(modeKey);
         commaKey = key("，", 0.9f, new View.OnClickListener() {
             @Override public void onClick(View v) { punct(leftPunct()); }
         });
@@ -858,7 +851,7 @@ public class VeraImeService extends InputMethodService {
                 symbols = true; numeric = false; buildKeyboard(); updateCandidates(); return true;
             }
         });
-        row4.addView(num);
+        row4.addView(num, 0);
         row4.addView(key("符", 1.0f, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 settleComposing();

@@ -15,6 +15,7 @@ import android.widget.LinearLayout;
 final class KeyRow extends LinearLayout {
     private final int gapX, gapY;
     private int[] edge = new int[0];
+    private int rowInset;
 
     KeyRow(Context c, int gapX, int gapY) {
         super(c);
@@ -33,11 +34,27 @@ final class KeyRow extends LinearLayout {
         return w;
     }
 
+    // Give the nine-letter home row the usual half-key stagger without
+    // narrowing symbol, numeric, or editing rows that also have nine keys.
+    private int letterRowInset(int width) {
+        if (getChildCount() != 9) return 0;
+        for (int i = 0; i < getChildCount(); i++) {
+            View key = getChildAt(i);
+            if (!(key instanceof android.widget.TextView)) return 0;
+            CharSequence label = ((android.widget.TextView) key).getText();
+            if (label.length() != 1) return 0;
+            char c = label.charAt(0);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return 0;
+        }
+        return width / 20;
+    }
+
     @Override protected void onMeasure(int ws, int hs) {
         int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
         setMeasuredDimension(w, h);
         int inner = w - getPaddingLeft() - getPaddingRight();
-        edge = KeyGrid.edges(inner, weights());
+        rowInset = letterRowInset(inner);
+        edge = KeyGrid.edges(inner - 2 * rowInset, weights());
         int ch = Math.max(0, h - 2 * gapY);
         for (int i = 0; i < getChildCount(); i++) {
             View v = getChildAt(i);
@@ -47,7 +64,7 @@ final class KeyRow extends LinearLayout {
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int x0 = getPaddingLeft() + gapX / 2;
+        int x0 = getPaddingLeft() + gapX / 2 + rowInset;
         for (int i = 0; i < getChildCount() && i + 1 < edge.length; i++) {
             View v = getChildAt(i);
             int left = x0 + edge[i];

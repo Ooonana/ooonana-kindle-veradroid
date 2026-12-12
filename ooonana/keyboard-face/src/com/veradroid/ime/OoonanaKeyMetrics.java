@@ -23,4 +23,15 @@ final class OoonanaKeyMetrics {
             default: return 1.05f;
         }
     }
+    // 123, comma, Space, period, Sym, Edit, Done
+    static float englishWeight(int i) {
+        switch (i) {
+            case 1: case 3: return .70f;
+            case 2: return 3.20f;
+            case 4: return 1.25f;
+            case 5: return 1.10f;
+            case 6: return 1.55f;
+            default: return 1.15f;
+        }
+    }
 }

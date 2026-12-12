@@ -1,0 +1,493 @@
+BlocksPanel|Optimizing machine state|Optimize device performance
+BlocksPanel$24|Optimizing machine state|Optimizing device performance…
+BlocksPanel|Optimization of current applications|Optimize this app
+BlocksPanel|Toggle Wall|Change orientation
+BlocksPanel|Toggle the transect will require the re-establishment of the Android container (approach) 20 (Secs) Are you sure about the switch?|Changing orientation restarts Android and takes about 20 seconds. Continue?
+BlocksPanel|We can also save electricity:|More ways to save power:
+BlocksSettings$10|Comics started/ Pictures are refreshed twice|Two-pass refresh for comics and images is on.
+BlocksSettings$10|Closed comic book/ Pictures are refreshed twice|Two-pass refresh for comics and images is off.
+BlocksSettings$11|Entered into force: comic strip dots vibrating → |Comic dithering → 
+BlocksSettings$12|Effective: Colour display → |Color display → 
+BlocksSettings$13|Night Inverse has been activated|Night mode is on.
+BlocksSettings$13|Closed Night Inverse|Night mode is off.
+BlocksSettings$14|Implemented Screen Refresher|Screen refreshed.
+BlocksSettings$15|Handwritten pens are active ink-shaping at extreme speed|Low-latency pen mode is on.
+BlocksSettings$15|Closed handwritten pens ink-sharp|Low-latency pen mode is off.
+BlocksSettings$20|Switch Screen Orientation|Change screen orientation
+BlocksSettings$20|Confirm Switch|Change orientation
+BlocksSettings$23|Automatically flipped gravitational force|Auto-rotate is on.
+BlocksSettings$23|Automatically flipped off gravity|Auto-rotate is off.
+BlocksSettings$24|Flipped Physical Pageover Keys|Page-turn buttons swapped.
+BlocksSettings$24|Default Pageover Keys Restored|Default page-turn buttons restored.
+BlocksSettings$25|Enabled fine word deepening|Thin-text enhancement is on.
+BlocksSettings$25|Closed fine word deepening|Thin-text enhancement is off.
+BlocksSettings$26|Switched to whole-screen clean-up|Full refresh when switching apps is on.
+BlocksSettings$26|Closed whole screen clean-up of software|Full refresh when switching apps is off.
+BlocksSettings$27|Refreshed rhythm set → |Screen update rate → 
+BlocksSettings$27|( Restart Effective)| (applies after restart)
+BlocksSettings$29|Entered into force: automatic hibernation → |Auto sleep → 
+BlocksSettings$29|Automatic hibernation is set as |Auto sleep set to 
+BlocksSettings$29|:  Auto-sleep saves electricity after not operating the screen|. Your Kindle sleeps after that much inactivity.
+BlocksSettings$30|Entered into force: return Kindle → |Return to Kindle → 
+BlocksSettings$31$2|Opened for a direct launch. VeraDroid ( Next re-entry effect)|Android will start automatically after the next reboot.
+BlocksSettings$31|Turn on the trigger. VeraDroid?|Start Android automatically?
+BlocksSettings$31|Confirm open.|Turn on
+BlocksSettings$32|Set: next restart will enter original Kindle|The next reboot will open the Kindle library.
+BlocksSettings$37$1|No Backstage Application|No background apps
+BlocksSettings$37$1|There are no redundant backstage applications at this time|There are no unused background apps to close.
+BlocksSettings$37$1| MB  Memory, more fluid systems.| MB of memory freed.
+BlocksSettings$38|Entered into force: reserve backstage → |Apps kept in memory → 
+BlocksSettings$47|Entered into force: Time formula → |Time format → 
+BlocksSettings$49|Enabled Wi-Fi,  Connecting saved networks|Wi-Fi is on. Connecting to a saved network…
+BlocksSettings$49|Closed Wi-Fi,  Waiting to save electricity.|Wi-Fi is off.
+BlocksSettings$53|Cellular Management Enabled: Open the lower address with a mobile phone or computer browser|Wireless management is on. Open the address below on your phone or computer.
+BlocksSettings$53|Cellular management web page closed|Wireless management is off.
+BlocksSettings$55|Turning on the wireless. ADB Debug (30  Automatically shut down in minutes)|Turning on wireless debugging for 30 minutes…
+BlocksSettings$55|Wireless off ADB Debug|Wireless debugging is off.
+BlocksSettings$59|Restore Defaults for All|Reset all app overrides
+BlocksSettings$59|Separately set applications show that the optimization is returned to the internal recommendation /  Global set-up (feasibility, streamlining, not-to-do, etc.).|Remove custom display and performance settings for all apps. Apps will use their recommended or global settings.
+BlocksSettings$61|Entered into force: card density → |Home card density → 
+BlocksSettings$7|Entered into force: Ash bottom → |Background gray level → 
+BlocksSettings$6|Entered into force: text blacked → |Text contrast → 
+BlocksSettings$70|Simplified mode started|Compact mode is on.
+BlocksSettings$70|Closed Simplified Mode|Compact mode is off.
+BlocksSettings$71|Switched to Square Style|Switched to Tiles.
+BlocksSettings$71|Switched to Classic|Switched to Classic.
+BlocksSettings$72|Entry into force: desktop flip page animation → |Launcher page animation → 
+BlocksSettings$74|Most 16  word; empty does not appear.|Up to 16 characters. Leave blank to hide the title.
+BlocksSettings$75|Entered into force: interface font → |Interface font → 
+BlocksSettings$76|Entered into force: interface word heavy → |Interface text weight → 
+BlocksSettings$8|Entered into force: automatic full brush → |Automatic full refresh → 
+BlocksSettings$9|Entered into force: reading page-to-page animations → |Reader page animation → 
+BlocksSettings|Wi-Fi • Low memory strategy · Kindle • Application of pre-compilation|Wi-Fi · memory management · Kindle · app optimization
+BlocksSettings|Incremental patches with new version preference for download|Download only changed files when an incremental update is available.
+BlocksSettings|Electricity, reading time and multi-equipment synchronization|Battery, reading time, and device sync
+BlocksSettings|Backup, Log and Restore/ Unmount|Backup, logs, recovery, and uninstall
+BlocksSettings|Optimizing which application|Choose an app to optimize
+BlocksSettings|See how big the backup you used to make when you updated it, when you did it.|View the size and date of previous update backups.
+BlocksSettings|First page card (top-down)|Home cards (top to bottom)
+BlocksSettings|The contents of the card|Card content
+BlocksSettings|Add Android  Small Widget|Add an Android widget
+BlocksSettings|Small components provided by the application have been installed and updated up to once in a minute|Widgets from installed apps can update up to once a minute.
+BlocksSettings|Keep reading about the applications.|Reading apps
+BlocksSettings| An installed reading application (no browser default)|Installed reading apps. Browsers are not selected by default.
+BlocksSettings|Not yet.|None yet
+BlocksSettings|Desktop Appearance & Panel|Launcher appearance and Quick Controls
+BlocksSettings|First page close-down, hidden menu buttons, setting the folding step item|Use compact Home cards, hide menu buttons, and collapse advanced settings.
+BlocksSettings|Desktop Turn Page Animation|Launcher page animation
+BlocksSettings|Ink transition effect when cutting a page (setup page never triggers)|Animate page changes in the launcher, except in Settings.
+BlocksSettings|Drop-down panel shortcut switch|Quick Controls shortcuts
+BlocksSettings|Interface character|Interface text size
+BlocksSettings|One key to resize desktop and set interface text|Change text size in the launcher and Settings.
+BlocksSettings|One key to adjust the desktop and set the text rough|Make text in the launcher and Settings heavier.
+BlocksSettings|English Decoration|English heading labels
+BlocksSettings|English-Auxiliary Tag Above Title|Show a small English label above section titles.
+BlocksSettings|One-click refresher mode (with immediate global effect)|Choose the default refresh preset. Changes apply immediately.
+BlocksSettings|Text Black ( Contrast)|Text contrast
+BlocksSettings|Page to Grey Bottom (Breaking)|Background gray level
+BlocksSettings|Read page-to-page animation (experimental)|Reader page animation (experimental)
+BlocksSettings|Effective on reading only, setting page does not trigger (points are directly selected)|Applies only while reading, not in Settings.
+BlocksSettings|Comics /  Pictures are refreshed twice|Two-pass refresh for comics and images
+BlocksSettings|Turn the page and read the comics./ illustration patches 16  Gradient, close to reduce double blinking|Draw the page quickly, then refine it with 16 shades of gray. Turn off to reduce flashing.
+BlocksSettings|The comic strip is shaking.|Comic and image dithering
+BlocksSettings|Comics / The illustration simulates more grey steps with a thin web point (recommended to open)|Use a fine dot pattern to show more shades of gray in comics and illustrations.
+BlocksSettings|Colors of color|Vivid color
+BlocksSettings|Colour Display|Color display
+BlocksSettings|Colorsoft  Colour screen display (text is black and white for speed)|Colorsoft only. Text stays black and white for faster refreshes.
+BlocksSettings|Inverse (night mode)|Night mode (invert)
+BlocksSettings|I want it all on screen now.|Full refresh now
+BlocksSettings|Hand-held black and white flashes. Clear all remains now.|Flash the screen once to clear ghosting.
+BlocksSettings|Handwritten pens ink at extreme speed.|Low-latency pen mode
+BlocksSettings|Optimization of fonts, fonts and singles|Fonts and per-app settings
+BlocksSettings| ·  Desktops, Settings, Readers Together| · Applies to Home, Settings, and the reader
+BlocksSettings|Font Shop|Font store
+BlocksSettings|Download the fonts you share, or use them Kindle fonts  Fonts in Folders|Download community fonts or use fonts from the Kindle’s fonts folder.
+BlocksSettings|[ Custom Refresher) is currently an expert-defined bottom parameter, which is preset by switching to open boxes at any level below the point.|Custom refresh settings are active. Choose a preset below to switch back.
+BlocksSettings|Read animated pages over pages|Reader page animation
+BlocksSettings|One key adjusts the reader to the software text size (the interface code is \" Desktop and Appearance\")|Adjust text size in the reader. For other screens, use Launcher appearance.
+BlocksSettings|Single application of independent optimization|Per-app display settings
+BlocksSettings|Wanted to give it to someone alone. App  Refresh here or dot here (or go with the whole world)|Set a refresh mode for an individual app, or use the global default.
+BlocksSettings|Supports a four-way rotation (point middle available)|Choose one of four screen orientations.
+BlocksSettings|Left-and-right hand flips automatically upside-down screens, and physical flip-key syncs|Automatically rotate when you turn the Kindle upside down. The page-turn buttons switch with the screen.
+BlocksSettings|Flip Physical Page Over Keys|Swap physical page-turn buttons
+BlocksSettings|Turn-up and down-to-physical keys (effective immediately)|Reverse what the page-turn buttons do. Applies immediately.
+BlocksSettings|Professional progress reconciliation|Advanced display settings
+BlocksSettings|Letter Deeper|Enhance thin text
+BlocksSettings|Add a light liner to the black.|Darken thin strokes to make text easier to read.
+BlocksSettings|Interface refreshing rhythm|Screen update rate
+BlocksSettings|30 Hz  Power conservation. 60 Hz Accompaniment (relaunch effective)|30 Hz saves power. 60 Hz is smoother. Applies after restarting Android.
+BlocksSettings|Experimental web kernel (Chromium 119)|Experimental web engine (Chromium 119)
+BlocksSettings|Supports modern web pages, which will account for more memory, click on this to download or switch|Supports newer websites but uses more memory. Tap to download or switch.
+BlocksSettings|Hang up or close Anjo when cutting back to the original system|Choose whether to pause or close Android when returning to Kindle.
+BlocksSettings|Next time we reboot to the original. Kindle|Open Kindle on next reboot
+BlocksSettings|Set it up.|Set once
+BlocksSettings|Backstage, security and maintenance|Background apps, security, and maintenance
+BlocksSettings|Backstage Save Application|Apps kept in memory
+BlocksSettings|Backstage applications in excess of the ceiling automatically stop memory savings (except those long fixed as permanent)|When this limit is reached, older background apps stop to free memory. Pinned apps stay open.
+BlocksSettings|Turn it on. /  Enter on Wakeup PIN|Require a PIN when waking the device.
+BlocksSettings|Enter and Gesture|Input and gestures
+BlocksSettings|Input Method Switch|Keyboard selection
+BlocksSettings|Gears and Navigator Keys|Gestures and navigation keys
+BlocksSettings|Slide on the edge, double-finger gesture, quadrant long push, navigation key.|Configure edge swipes, two-finger gestures, corner long-presses, and navigation keys.
+BlocksSettings|Time formula|Time format
+BlocksSettings|System zone|System time zone
+BlocksSettings|This one. Kindle  Start configuration without original interface|This Kindle is missing the stock interface startup configuration.
+BlocksSettings|In case of failure to open a script, check for updates once|The startup script is missing. Check for an update.
+BlocksSettings|The required tools were not implemented, and the system was updated once|The required tools aren’t available. Try updating the system.
+BlocksSettings|View electricity, read time and synchronize with multiple devices|View battery and reading time, and sync across devices.
+BlocksSettings|When you return from these applications to the desktop, the first page, \" Keep reading \", records the image of it and when you leave.|When you return from a reading app, the Continue Reading card saves a preview of where you left off.
+BlocksSettings|Wireless connection switch|Wi-Fi
+BlocksSettings|Fetching Address...|Getting the address…
+BlocksSettings|Capability and space management|Storage management
+BlocksSettings|Turn it up, turn it down. Android  Available space, fast-full automatic expansion|Resize Android storage or let it expand automatically when space runs low.
+BlocksSettings|Remove this small widget|Remove this widget
+WifiActivity|Connection |Connect to 
+WifiActivity|The password. 8–63  Characters, cannot contain quotation marks \"  Or back slash. \\|Use 8–63 characters. Quotes and backslashes aren’t supported.
+WifiActivity|There are special characters in the network name, please in Kindle  Connect in Settings|Connect to networks with unsupported characters from Kindle Settings.
+WifiActivity|This network name is too long or contains a special character and cannot be changed|This network name is too long or contains an unsupported character. Use Kindle Settings.
+WifiActivity$12|,  One moment, please...|…
+WifiActivity$12|The password. 8–63  bytes|The password must be 8–63 bytes.
+WifiActivity$12|The network name is too long or contains a special character and cannot be connected.|This network name is too long or contains an unsupported character. Use Kindle Settings.
+WifiActivity$12$1$1|Could not get the password to the system. Try again.|Couldn’t pass the password to Kindle. Try again.
+BluetoothActivity|Turn Page Keys|Page-turn keys
+BluetoothActivity|Switch bluetooth.|Bluetooth power
+BluetoothActivity|Bluetooth Operations|Bluetooth controls
+BluetoothActivity|Kindle  Page Turner|Kindle page turner
+BluetoothActivity|Key forwarding: running, waiting for page-turner to connect (button pressing)|Key forwarding is waiting for a page turner. Press a button to wake it.
+BluetoothActivity|Key forwarding: closed|Key forwarding is off.
+BluetoothActivity|The host is doing another bluetooth operation. Please try again later.|Another Bluetooth operation is in progress. Try again shortly.
+BluetoothActivity|The device has an incorrect address.|The device address is invalid.
+BluetoothActivity|.  Open the reading application and press the flipper.|. Open a reading app and press a page-turn button.
+BluetoothActivity|.  Press the flipper key to connect it.|. Press a page-turn button to connect.
+BluetoothActivity| Reject pairing. Put it back in pairing mode and do it again.| rejected pairing. Put it back in pairing mode and try again.
+BluetoothActivity|Match timeout: Confirm |Pairing timed out. Make sure 
+BluetoothActivity| In pairing mode (indicator flash), click again.| is in pairing mode (look for a flashing light), then try again.
+BluetoothActivity|:  Press the flipper button to wake it up, and click it again.|: Press a page-turn button to wake it, then tap the device again.
+BluetoothActivity|Please try again to cancel the match.|Couldn’t cancel pairing. Try again.
+BluetoothActivity|Bluetooth has been opened.|Bluetooth is on.
+BluetoothActivity|Bluetooth switch is not responding. Please come back. Kindle  Try in the settings.|Bluetooth did not respond. Try turning it on in Kindle Settings.
+BluetoothActivity|Not connected. Click to connect.|Not connected. Tap to connect.
+BluetoothActivity|The other way around.|Reverse the keys
+BluetoothActivity|Read applications such as micro-credit reading: Open \" Volume Key Turns Page \" in the reading settings. When you apply unheard key, replace it with \" Page Turns \" or \" Directional Keys \".|In apps such as WeRead, enable volume-button page turns in the reading settings. If the app doesn’t respond, try page-turn keys or arrow keys instead.
+BluetoothActivity$12|… ( Most 45  seconds; some page-turners have to press the key first)|… (up to 45 seconds). Some page turners need a button press to wake up.
+BluetoothActivity$12|Connected. Pressing the flipper key after disconnection will normally reconnect itself.|Connected. If it disconnects, pressing a page-turn button usually reconnects it.
+BluetoothActivity$13$1|Canceling pairs |Unpairing 
+BluetoothActivity$13|Cancel Matching|Unpair device
+BluetoothActivity$6|Opening Bluetooth... (maximum) 15  sec)|Turning on Bluetooth… (up to 15 seconds)
+ImeSettingsActivity|Enabled and converted to:|Keyboard switched to:
+ImeSettingsActivity|Toggle input method failed|Couldn’t switch keyboards.
+ImeSettingsActivity|( Current Default)|(Current default)
+ImeSettingsActivity|Input Method Switch|Choose a keyboard
+ImeSettingsActivity|Select an installed input method, the system will be automatically enabled and set as default.|Select an installed keyboard to enable it and make it the default.
+TestActivity|The input box below the dot, enter with the keyboard nihao, A little more candidate; all selected in Edit /  Copy /  Cut /  Paste.|Tap the text field and type “nihao” to see suggestions. Use Edit to select, copy, cut, or paste text.
+TestActivity|Second input box (paint here)|Second text field (paste here)
+VeraImeService*|Remember what I said:|Learn from typing:
+VeraImeService*|Convergence (show possible next word on screen):|Show next-word suggestions:
+VeraImeService$11|Cleared input record|Typing history cleared.
+VeraImeService$11|One more count to confirm clearance (not restored)|Tap again to clear typing history. This can’t be undone.
+VeraImeService|First of rows|Start of line
+VeraImeService|Clear Input Record (|Clear typing history (
+VeraImeService|Select the text first (all, or select) + (Keys)|Select text first. Tap Select All, or use Select and the arrow keys.
+VeraImeService|Edit. Selection: Expand the constituency with the arrow key|Editing: use the arrow keys to extend the selection.
+VeraImeService|Copy Failed|Couldn’t copy text.
+VeraImeService|Cut failed|Couldn’t cut text.
+
+BlocksFiles$19|Removed reading record (file saved)|Reading history removed. The file was kept.
+BlocksFiles$23|No new name (can not start with a dot, contain an illegal character or be scripted)/(Protected file name)|Choose a different name. Don’t start with a dot or use unsupported characters.
+BlocksFiles$23|No change of name (authorities or read-only)|Couldn’t rename the file. Check permissions and whether the folder is read-only.
+BlocksFiles$24|Kindle  Library is read-only (or unmounted), cannot be moved directly, please USB  or Kindle  Sync|The Kindle library is read-only or unavailable. Use USB or sync from Kindle to move books.
+BlocksFiles$24|Confirm movement|Move selected files?
+BlocksFiles$27|This book is gone.|This book is no longer available.
+BlocksFiles$34$1|Unable to open this picture|Couldn’t open this image.
+BlocksFiles|Protected system file, cannot be modified or deleted|This system file is protected. It can’t be changed or deleted.
+BlocksFiles|Looking for pictures|Finding images…
+BlocksFiles|Reading folders|Reading folders…
+BlocksFiles|Experiment type default not mounted Kindle  Original hangar|The stock Kindle library is not mounted by default on experimental devices.
+BlocksFiles|Available in Settings／ System & Performance Select \"Read-only Mounted\" Kindle  Library and restart Android|In Settings → System & Performance, mount the Kindle library as read-only, then restart Android.
+BlocksFiles|Remove Record Only (Reserve File)|Remove reading history only (keep file)
+BlocksFiles|End Multiple Selections|Exit multi-select
+BlocksFiles|Multiple Selections (move or delete)|Select multiple items to move or delete
+BlocksFiles|Point top right corner, clear the search|Tap the clear button at the top right to clear the search.
+BlocksFiles|Search filename|Search by filename
+BlocksHome$46|Advanced mode cut: All advanced custom and single application fine-tuning is open|Advanced mode is on. All settings and per-app controls are available.
+BlocksHome$46|Cut to small white mode: clean balanced painting and debris-proof default settings have been applied|Basic mode is on. Balanced refresh and default ghosting settings are active.
+BlocksHome$47|Simplified mode: first page compactly lined, settings page closed|Compact mode is on. Home cards are smaller and advanced settings are collapsed.
+BlocksHome$47|Closed simplicity mode: restore complete desktop and settings|Compact mode is off. All Home cards and settings are available.
+BlocksHome|Third-party application. Left-hand is the image of when we left.|The preview shows where you left off in this app.
+BlocksHome|Click back to this application.|Tap to return to this app.
+BlocksHome|Click here to pick a few: continue reading, clocks, calendars, weather...|Add cards such as Continue Reading, Clock, Calendar, or Weather.
+BlocksHome|Pick one in the file.|Choose a file to continue reading.
+BlocksHome|This application has been unloaded.|This app was uninstalled.
+BlocksHome|No city yet.|No city selected.
+BlocksHome|Fetching the weather.|Getting the weather…
+BlocksHome|Day after tomorrow.|Day after tomorrow
+BlocksHome|Weather data cannot be read and will be retrieved later.|Couldn’t load the weather. It will refresh later.
+BlocksHome|This little part is gone.／ Remove the first page from the card.|This widget is no longer available. Remove it from Home.
+FilePickerActivity|There are no selected documents here.|There are no matching files in this folder.
+BackupActivity$1|Backup before closing update?|Turn off backups before updates?
+BackupActivity$1|No backup will be provided for future system updates.\n\n Updates do not restore book and reading progress without backup.\n\n Check the library as it is updated. The missing files will be recorded, but they will not be recovered. The existing backups will not be deleted.|Future system updates won’t create a backup. If books or reading progress are lost, the update can’t restore them. Missing books will be recorded but not recovered. Existing backups won’t be deleted.
+BackupActivity*|Do Not Backup|Don’t back up
+BackupActivity$2$1|No change (no response from the host, perhaps to update first) VeraDroid)|No change was made because the Kindle host didn’t respond. Updating VeraDroid may help.
+BackupActivity|Only backup settings and reading progress|Back up settings and reading progress only
+BackupActivity|This can not be restored after the deletion. There is no such backup to recover the data when the update becomes a problem.|These backups can’t be recovered once deleted. They won’t be available if an update goes wrong.
+BackupActivity|Remove All?|Delete all backups?
+BackupActivity|Could not be restored after deletion.|Deleted backups can’t be recovered.
+BackupActivity|Remove this backup?|Delete this backup?
+BackupActivity|Note: Updates cannot resume book and reading progress without backup.|Without a backup, an update can’t restore books or reading progress.
+BackupActivity|Update backup (setup and reading progress)|Update backup (settings and reading progress)
+BackupActivity|Update backup (backup time, only part of the book)|Update backup (some books only)
+BackupActivity|Kindle  Library Index|Kindle library index
+BackupActivity|Internal storage left during unmounting|Internal storage left after uninstalling
+BackupActivity|Could not read backup information. This version does not support it. Update VeraDroid first.|Couldn’t read backup information. Update VeraDroid and try again.
+BackupActivity|Updates do not restore book and reading progress without backup.|Without a backup, updates can’t restore books or reading progress.
+BackupActivity|This updated backup will not be removed until the first check is completed.|This backup is kept until the first post-update check finishes.
+BackupActivity|Set, read progress and notes, without books.|Includes settings, reading progress, and notes, but no books.
+BackupActivity|Set, read progress, notes and some books.|Includes settings, reading progress, notes, and some books.
+BackupActivity|Unmount VeraDroid  From time to time. Android  Internal storage (books, downloaded files) and re-installation.|Android internal storage remains after uninstalling VeraDroid and can be reused if you reinstall.
+ScreensaverActivity$20|Available format: JPG, PNG, WEBP, BMP, GIF ( Extensions are both case-lined.|Supported formats: JPG, PNG, WebP, BMP, and GIF. Uppercase and lowercase extensions both work.
+ScreensaverActivity$24$1|Import screen saver pictures|Import screensaver images
+ScreensaverActivity$25$1|Importing failed:|Import failed:
+ScreensaverActivity$25$1|Imported and set as screenserver|Imported and set as the screensaver.
+ScreensaverActivity$25$1|Imported and set as screenpainted (conversion cache not written, first used as original)|Imported and set as the screensaver. The converted copy couldn’t be saved, so the original will be used.
+ScreensaverActivity|Remove screenpainted picture|Remove screensaver image
+ScreensaverActivity|My picture: Not yet.|No custom images yet.
+ScreensaverActivity|Light a picture. =  Only this one; long by picture can be deleted.|Tap an image to use it on its own. Press and hold to delete it.
+ScreensaverActivity|In use: Kindle  Self-enclosed screens.|In use: built-in Kindle screensavers
+ScreensaverActivity|How to add screen-protected pictures|How to add screensaver images
+ScreensaverActivity|Unable to save transparency screen settings|Couldn’t save transparent screensaver settings.
+ScreensaverActivity|Translucency screen closed|Transparent screensaver is off.
+ScreensaverActivity|Rotation of all pictures|Rotate through all images
+ScreensaverActivity|Transparent tab|Transparent screensaver
+ScreensaverActivity|Keep viewing pages while the screen is locked, with only one layer of transparency PNG|Overlay a transparent PNG on the current page while the screen is locked.
+StorageActivity$14|Restart now Android?|Restart Android now?
+StorageActivity$14|Android  Will close and restart, running applications will be shut down. Kindle The progress of moving files is shown on the screen and please do not turn off during this period.|Android will close your apps and restart. The Kindle screen will show the file transfer progress. Don’t turn off the device during the transfer.
+StorageActivity|Android  Storage (systems, applications and books)|Android storage (system, apps, and books)
+StorageActivity|Adjusting storage space?|Resize Android storage?
+StorageActivity|Android You will close, you will show progress on the screen, and you will automatically restart it after completion (about a few minutes).|Android will close while storage is resized. The Kindle screen will show progress, and Android will restart when it’s done. This may take a few minutes.
+StorageActivity|Do not turn off or restart during this period Kindle;  Books and application data are not affected.|Don’t turn off or restart the Kindle during resizing. Your books and app data are not affected.
+StorageActivity|Zoom Out|Shrink storage
+StorageActivity|Move Kindle  Space|Move to Kindle storage
+StorageActivity|Move back. Android Storage|Move back to Android storage
+StorageActivity|Select a size with a bit of \" adjustment \".|Select a size, then tap Resize.
+StorageActivity|Overceeding the ceiling|Size exceeds the maximum.
+StorageActivity|Lack of adjustment tools|Storage tools are missing.
+StorageActivity|Last interrupted, reverted as it was.|The last attempt was interrupted. The previous size was restored.
+StorageActivity|Kindle This way.|Kindle storage
+StorageActivity|Adjusting, please wait...|Resizing storage…
+StorageActivity|Automatically expand when full.|Expand automatically when storage is nearly full
+StorageActivity|Books and media. Kindle  Space|Books and media in Kindle storage
+StorageActivity|Okay, no more hints.|Don’t show again
+StorageActivity|Restart Android  Then you move. Kindle  Space|Restart Android to move files to Kindle storage.
+StorageActivity|Restart Android  Then move back. Android Storage|Restart Android to move files back to Android storage.
+StorageActivity|Put it on. Android Storage|Move to Android storage
+StorageActivity|Now restart and move.|Restart and move files
+StoreActivity$21|Download after binding account number|Link an account to download
+
+StoreActivity|Comics and information|Comics and news
+StoreActivity|Notes and Dictionary|Notes and dictionaries
+StoreActivity|Input method and efficiency|Keyboards and productivity
+StoreActivity|Note dictionary|Notes and dictionaries
+StoreActivity|Browse transfer|Browsing and file transfer
+StoreActivity|Efficiency input|Keyboards and productivity
+StoreActivity|Chess is smart.|Puzzles and board games
+StoreActivity|The mirror lacked the installation package and continued downloading from the main station...|This mirror doesn’t have the package. Downloading from the main server…
+StoreActivity|Downloading links refreshed, continuing from breakpoint...|Download links refreshed. Resuming…
+StoreActivity|Processing another application, waiting for it to download. /  More after installation.|Another app is being downloaded or installed. Try again when it finishes.
+StoreActivity|File size is not right (|Unexpected file size (
+StoreActivity|SHA-256  Validation failed (download file corrupted, please try again)|The download failed its integrity check. Try again.
+StoreActivity|Download complete, installation under way |Download complete. Installing 
+StoreActivity|The Internet is too slow.|The network is too slow.
+StoreActivity|Timeout for connection to server|The server connection timed out.
+StoreActivity|1 No data received in minutes.|No data received for one minute.
+StoreActivity|Not connected to server (connection denied) /  Intercepted: Change the network and try again.|The connection was refused or blocked. Try another network.
+StoreActivity|Not enough memory: restart VeraDroid  Then try again.|Not enough memory. Restart VeraDroid and try again.
+StoreActivity|The current classification has not yet been applied.|No apps in this category yet.
+StoreActivity|part of an application name or a package name; empty =  All of it.|Search by app or package name. Leave blank to show all apps.
+StoreActivity|Apply Updates|App updates
+SysUpdate$10|More than 15 No host response received in seconds: try restart VeraDroid  or check the network and try again.|The Kindle host didn’t respond within 15 seconds. Restart VeraDroid or check your connection, then try again.
+SysUpdate|Auto Install|Install automatically
+SysUpdate|Reminder Only|Notify only
+SysUpdate|Official version (stabilization recommendations)|Stable (recommended)
+SysUpdate|Test version (presumptuous experience)|Preview
+SysUpdate|The official version is fully validated and suitable for steady daily use; the test version allows for the first experience of new functionality and restoration.|Stable is recommended for daily use. Preview gives you new features and fixes earlier.
+SysUpdate|The server did not give the version number|The server didn’t report a version.
+SysUpdate|Check failed. Check the network.|Couldn’t check for updates. Check your connection.
+SysUpdate|Informing host to start updating. Please wait...|Starting the update…
+SysUpdate|Updates are not available for the time being and can be viewed on the “update log” page of the official network.|You’re up to date. See the official changelog for release notes.
+SysUpdate|Short exits when updating Android;  Data, bookshelves, and book numbers are kept. Only those parts that have changed are downloaded when there is an incremental patch.|Android closes briefly during the update. Your data and library are kept. Incremental updates download only changed files.
+SysUpdate|Backup before update closed: No backup this time, no update can be restored. This can be opened in the Settings & Device & Update Update Backup before updating.|Backups before updates are off. Turn them on in Settings → Device & updates → Backup before updating.
+SysUpdate|New Version |New version 
+LockSettingsActivity|Lockscreen password closed|Screen lock PIN turned off.
+LockSettingsActivity|Yes. 4–6  Bit Numbers|Use a 4–6 digit PIN.
+LockSettingsActivity|Lockscreen password set|Screen lock PIN saved.
+LockSettingsActivity|Unable to save password|Couldn’t save the PIN.
+LockSettingsActivity|Change Password|Change PIN
+LockSettingsActivity|Close Password|Turn off PIN
+LockSettingsActivity|Set Password|Set PIN
+LockSettingsActivity|Lose the new code again.|Re-enter your new PIN.
+LockSettingsActivity|Enter the current password|Enter your current PIN
+LockSettingsActivity|Enter New Password (4–6  bits)|Enter a new PIN (4–6 digits)
+
+HostSettingsActivity|Android  Run-time Kindle  Interface|Kindle interface while Android runs
+HostSettingsActivity|Pause only: Back Kindle  Fastest; freezing: again Kindle  Backstage program frozen; stopped: free maximum memory, return Kindle  About a minute. Automatic: small memory mode \"cut\" or \"freeze\". Next time start Android  Entry into force.|Pause returns to Kindle fastest. Freeze also suspends the Kindle library app. Stop framework frees more memory and may delay returning to Kindle. Auto chooses based on memory. Power and sleep services stay active. Applies the next time Android starts.
+HostSettingsActivity|Pause only|Pause UI
+HostSettingsActivity|Stop!|Stop framework
+HostSettingsActivity|Small memory mode|Low-memory mode
+HostSettingsActivity|Local Refresh Method|Partial refresh method
+HostSettingsActivity|Balance: fast, with little debris; the best gray: the clearest, the slowest; the fastest: black and white.+ Auto-repainting; Auto: drive auto-select.|Balanced: fast with less ghosting. Grayscale: clearest but slower. Fast: black and white. Auto lets the display driver choose.
+HostSettingsActivity|Grayscales are the best|Best grayscale
+HostSettingsActivity|Quick Slide|Fast scrolling
+HostSettingsActivity|Scroll and drag the list, brush your fingers in black and white, and stop. 0.3  Use it in seconds. 16  Gradual greyscale clean-up.|Use black-and-white updates while scrolling. When you stop, wait 0.3 seconds for a 16-level grayscale cleanup.
+HostSettingsActivity|Rolling change hands (extreme speed) A2)|A2 scrolling (fastest)
+HostSettingsActivity|How big is the whole page?|Full-page refresh threshold
+HostSettingsActivity|One change more than the screen. Use it. 16 The whole-page wave shape of the grade greyscale; less than it is partially refreshed.|A change larger than this share of the screen uses a 16-level grayscale page refresh. Smaller changes update only the affected area.
+HostSettingsActivity|Thirty percent.|30%
+HostSettingsActivity|Seventy percent.|70%
+HostSettingsActivity|Approach the whole screen.|Almost the whole screen
+HostSettingsActivity|Auto-extract Gravity (0°↔180°)|Auto-rotate (0° ↔ 180°)
+HostSettingsActivity|Flip Physical Page Over Keys|Swap physical page-turn buttons
+HostSettingsActivity|Turn-up and down-to-physical keys (effective immediately)|Reverse the page-turn buttons. Applies immediately.
+HostSettingsActivity|Refresh mode (conform to single application optimization, all self-mutilated)|Refresh mode (apps can override the default)
+HostSettingsActivity|High resolution (painting)|High quality (reading and images)
+HostSettingsActivity|Universal display and removal of after-effects|General use with less ghosting
+HostSettingsActivity|Pictures are refreshed twice|Two-pass image refresh
+HostSettingsActivity|Refresh screen when software is opened|Full refresh when switching apps
+HostSettingsActivity|When you switch the front-office software, the first screen of the new software flashes a complete clean picture.|Flash once when switching apps to clear ghosting.
+HostSettingsActivity|Interface refreshing rhythm|Screen update rate
+HostSettingsActivity|30 Hz ((Putting electricity)|30 Hz (saves power)
+HostSettingsActivity|60 Hz ( Keep your hands up!|60 Hz (smoother touch)
+HostSettingsActivity|Fullscreen flashing cycle|Automatic full refresh
+HostSettingsActivity|Every page, the whole screen flashes in black and white and wipes out the remains.|Flash after the selected number of pages to clear ghosting.
+HostSettingsActivity|Darkness Deepening|Black level
+HostSettingsActivity|Web kernel (experimental)|Web engine (experimental)
+HostSettingsActivity|Web Core|Web engine
+HostSettingsActivity|Bring your own (Chromium 52,  Default)|Built-in (Chromium 52)
+HostSettingsActivity|New Core (Chromium 119)|Newer engine (Chromium 119)
+HostSettingsActivity|Power and standby.|Power and standby
+HostSettingsActivity|Long-lock screen automatic return Kindle|Return to Kindle after a long sleep
+HostSettingsActivity|Toggle autofreezing backstage|Freeze background apps
+HostSettingsActivity|Mount Kindle  Original hangar (experimental)|Mount the Kindle library (experimental)
+HostSettingsActivity|Do Not Mount (default)|Don’t mount (default)
+HostSettingsActivity|Read-only mounts (security recommendations)|Read-only (recommended)
+HostSettingsActivity|Read & Write Mount|Read and write
+HostSettingsActivity|Application of pre-compilation|App precompilation
+HostSettingsActivity|Automatically optimize the application of new loads|Automatically optimize newly installed apps
+HostSettingsActivity|Input Method Switch|Choose a keyboard
+HostSettingsActivity|Turn off the switchboard.|Turn off automatic Android startup
+HostSettingsActivity|Next time we reboot to the original. Kindle|Open Kindle on the next reboot
+HostSettingsActivity|Turn on the trigger. VeraDroid|Start Android automatically
+HostSettingsActivity|New kernel in progress (Chromium 119).|Downloading Chromium 119…
+HostSettingsActivity|Start Downloading|Start download
+HostSettingsActivity|Experimental web kernel|Experimental web engine
+HostSettingsActivity$16|Copy that. Checking applications for optimization...|Checking apps for optimization…
+HostSettingsActivity$19|Set: next restart will enter original Kindle|The next reboot will open the Kindle library.
+HostSettingsActivity$20$1|Turn off the switchboard.|Turn off automatic Android startup
+HostSettingsActivity$20$1|Opened for a direct launch. VeraDroid ( Next re-entry effect)|Android will start automatically after the next reboot.
+HostSettingsActivity$20|Turn on the trigger. VeraDroid?|Start Android automatically?
+HostSettingsActivity$20|Confirm open.|Turn on
+HostSettingsActivity$20|Turn on the trigger. VeraDroid|Start Android automatically
+HostSettingsActivity$5|Switch Screen Orientation|Change screen orientation
+HostSettingsActivity$5|Confirm Switch|Change orientation
+AppDisplayActivity|Refresh Mode (single one: global)|Refresh mode (this app only)
+AppDisplayActivity|Every single page of the screen.|Refresh the full screen after the selected number of pages.
+AppDisplayActivity|Photo Greyscale (Cartics) /  Cover 16  grade ash)|16-level grayscale for comics and covers
+AppDisplayActivity|Light-color filter (light-grey bottom to pure white)|Light-color filter (turn light backgrounds white)
+AppDisplayActivity|Darkness deepening (light gray to black)|Black level (darken light gray)
+AppDisplayActivity|Optimise / per app|Per-app display settings
+AppDisplayActivity|Restore Follow|Use global settings
+AppDisplayActivity|Apply a character (valid for current applications only)|Text size (this app only)
+AppDisplayActivity|Keep backstage (not self-cleaned)|Keep the app open in the background
+AppDisplayActivity|I. REVISION AND PSYCHOGRAPHY|I. E Ink and page turns
+AppDisplayActivity|II. TABLE AND INTERACTIVE|II. Interface and gestures
+AppDisplayActivity|III. Web page and backstage|III. Web and background behavior
+AppDisplayActivity$4|Set the word to follow the world|Text size now follows the global setting.
+AppDisplayActivity$6|Set the word to follow the world|Text size now follows the global setting.
+AppDisplayActivity$*|Open to maintain backstage: no automatic cleanup after cut, next second back to position.|This app will stay open in the background.
+AppDisplayActivity$*|Closes to keep backstage: autorelease memory when idle cuts are removed|This app can close in the background when memory is needed.
+UiMode|Refreshed mode:|Refresh mode:
+UiMode|Switched to black and white: closing colour filters, sharper plain text, faster refreshing|Black and white is on for sharper text and faster refreshes.
+UiMode|Closed light filter: preserve original light background|Light-color filter off. Original background shades are preserved.
+UiMode|Closed Darkness: restore original greyscale|Black-level boost off. Original grayscale is restored.
+UiMode|Normal display of black on white|Light mode is on.
+UiMode|Automatic flashing off page by page: no longer a regular black and white flash screen (manually emptied at any time)|Automatic full refresh is off. You can still refresh manually to clear ghosting.
+UiMode|Switched to vertical display|Portrait mode is on.
+UiMode|Go back. Kindle  Set as Hanging: 1  Cut back to the system in seconds and go to Android without restarting.|Returning to Kindle now pauses Android. You can resume Android without restarting it.
+UiMode|Go back. Kindle  Set to close: fully released memory, most electricity-saving|Returning to Kindle now closes Android to free memory and save power.
+UiMode|Black and white is the fastest. Stop it. 0.45  Automatically refresh the remains in seconds|Black and white updates fastest. When motion stops, a cleanup can clear ghosting after 0.45 seconds.
+UiMode|Quick slide closed: drag list to keep high grey|Fast scrolling is off. Scrolling keeps grayscale detail.
+UiMode|Quick slide started: drag-and-take black-and-white brush, stop hand-to-hand fix self-cleaning|Fast scrolling is on. Scrolling uses black and white, with a cleanup after you stop.
+UiMode|Closed image clean-up twice: Turn page and no longer double-repaint illustrations|Two-pass image refresh is off.
+UiMode|Images are refreshed twice: comics and cover automatically 16  Gradient|Two-pass image refresh is on. Comics and covers get a second 16-level grayscale pass.
+UiMode|Screen refreshing when software is open: toggle the autoscreen clean-up of applications|Full refresh when switching apps is on.
+UiMode|Screen refreshing when open software closed: Switching application does not add a flash|Full refresh when switching apps is off.
+UiMode|Kindle  Interface policy set to\"|Kindle interface mode set to “
+UiMode|Auto-applied pre-compilation: auto-optimize new application when idle and start faster|Automatic app optimization is on. New apps are optimized while the device is idle.
+UiMode|Autoencrypted: no more auto-compilation in backstage|Automatic app optimization is off.
+UiMode|Backstage strategy back-to-back.|Default background behavior restored.
+UiMode|1.  Top slide: 1 key switch 4  Refresh File|1. Swipe down to open Quick Controls and choose a refresh mode.
+UiMode|2.  Automatically press application memory refreshing mode|2. Set different refresh modes for individual apps.
+UiMode|Newcomers guide. (1/3)· Refresh mode|Getting started (1/3): Refresh modes
+UiMode|Skip Guide|Skip guide
+UiMode|Save the electricity and protect the cards from death:|Power and sleep tips
+UiMode|Hibernation and power saving|Sleep and power saving
+UiMode|Newcomers guide. (2/3)·  Save the electricity and return. Kindle|Getting started (2/3): Power and returning to Kindle
+UiMode|Inkscreen small white mode (recommended)|Basic E Ink mode (recommended)
+UiMode|Senior Player Mode (Depth) DIY)|Advanced mode
+UiMode|Newcomers guide. (3/3)·  Single application optimizations and models|Getting started (3/3): Per-app settings and modes
+UiMode|Completed (recommended in white mode)|Finish in Basic mode (recommended)
+UiMode$10|Guide complete! Open boxes ready for configuration. Have a nice reading.|Setup complete. Happy reading!
+UiMode$11|Guide complete! Advanced mode activated.|Setup complete. Advanced mode is on.
+UiMode$8|Guide complete! The white mode is enabled and the box is opened with the recommended configuration|Setup complete. Basic mode is on with the recommended settings.
+UiMode$9|Guide complete! Advanced mode has been activated and all advanced custom entries are open|Setup complete. Advanced mode is on, and all customization options are available.
+BlocksPanel| ·   Electricity | · Battery 
+BlocksPanel| Charging| · Charging
+BlocksPanel|Silent|Sleep
+BlocksPanel|Transfer is not open:|Wireless transfer is unavailable: 
+ReaderActivity$15|Books exceeded the read limit and parts of the body were not loaded|This book is too large to load in full. Some text was skipped.
+ReaderActivity$15|Some directories, links or illustrations exceed the read limit|Some contents, links, or images were skipped because they exceeded the size limit.
+ReaderActivity$27$1|What this link points to is not in the text.|This link points to a location that isn’t available in the text.
+ReaderActivity$27$1|What this link points to is not in the book.|This link points to a location that isn’t available in the book.
+ReaderActivity$41|Saved Highlight and Notes|Highlight and note saved.
+ReaderActivity$54$2|PDF Rendering failed:|Couldn’t render the PDF:
+ReaderActivity$57$1$1|Processing background pictures...|Preparing background images…
+ReaderActivity$57$1|Read Background|Reading background
+ReaderActivity$57$1|Select Background Picture|Choose a background image
+ReaderActivity$58$1|Renumbering failed. Try again.|Couldn’t recalculate pages. Try again.
+ReaderActivity|Partitioning page, please wait...|Calculating page breaks…
+ReaderActivity|Opening this book...|Opening the book…
+ReaderActivity|Copyed to clipboard|Copied to clipboard.
+ReaderActivity|Part spacing|Paragraph spacing
+ReaderActivity|Top-Down Margins|Top and bottom margins
+ReaderActivity|Left Alignment|Align left
+ReaderActivity|Read Background|Reading background
+ReaderActivity|Change Pictures|Change image
+ReaderActivity|Transparency in reading background|Background transparency
+ReaderActivity|Edit Notes|Edit note
+ReaderActivity|Select Font|Choose a font
+ReaderActivity|Close Word Highlighting Mode|Exit highlighting
+ReaderActivity|Opens the word highlight mode (points are highlighted)|Highlighting mode is on. Tap text to highlight it.
+ReaderActivity|Queue page break, jump automatically after completion...|Calculating page breaks. The reader will jump when ready…
+ReaderActivity|Copy Contents|Copy text
+ReaderActivity|Add Notes|Add a note
+ReaderActivity|Jump over.|Go to
+ReaderActivity|Final page of this chapter|Last page of this chapter
+ReaderActivity|In Page Break...|Calculating pages…
+ReaderActivity|Refresh Trays (global)|Refresh mode (global)
+ReaderActivity|A very simple full screen|Minimal full screen
+ReaderActivity|Background pictures|Background image
+ReaderActivity|Get another one.|Choose another image
+ReaderActivity|Left/ Right Margins|Left and right margins
+ReaderActivity|Remove the bookmarks.|Remove bookmark
+ReaderActivity|Drop-down Panel|Quick Controls
+ReaderActivity|Note and Highlight|Notes and highlights
+ReaderActivity|Longly press text sentence/ Highlights and notes can be added to the paragraph (or under point).|Press and hold a sentence or paragraph to highlight it or add a note.
+ReaderActivity|Exit Plot Highlight|Exit highlighting
+ReaderActivity|The book has no catalogue and no bookmarks.|This book has no table of contents or bookmarks.
+ReaderActivity|Highlight Words Mode|Highlighting mode
+ReaderActivity|Current Page Bookmarked|This page is bookmarked
+ReaderActivity|Remove Bookmarks|Remove bookmark
+ReaderActivity|Current Page Bookmark|Bookmark this page
+ReaderActivity|Jump to the... |Go to… 
+ReaderActivity|Change your notes.|Edit note
+ReaderActivity|Closed Word Highlight Mode|Highlighting mode is off.
+ReaderActivity|Exited Word Highlight Mode|Highlighting mode is off.

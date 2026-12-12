@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.veradroid.ime;
 
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.inputmethodservice.InputMethodService;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Draws key faces without changing the existing listener or input pipeline. */
 final class OoonanaKeyFace extends TextView {
     private final Path icon;
-    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint iconPaint = new Paint();
     static TextView create(InputMethodService service, String label, float sp) {
         return new OoonanaKeyFace(service, label, sp);
     }
@@ -26,7 +24,7 @@ final class OoonanaKeyFace extends TextView {
         boolean shift = "Shift".equals(label);
         icon = backspace || shift ? keyIcon(backspace) : null;
         iconPaint.setStyle(Paint.Style.STROKE);
-        iconPaint.setStrokeWidth(2.6f);
+        iconPaint.setStrokeWidth(3f);
         iconPaint.setStrokeCap(Paint.Cap.ROUND);
         iconPaint.setStrokeJoin(Paint.Join.ROUND);
         setText(label.equals("Enter") ? action(service.getCurrentInputEditorInfo()) : OoonanaKeyMetrics.displayLabel(label));
@@ -60,7 +58,7 @@ final class OoonanaKeyFace extends TextView {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (icon != null) {
+        if (icon != null && !"CAPS".contentEquals(getText())) {
             float size = OoonanaKeyMetrics.iconSize(getWidth(), getHeight(), getResources().getDisplayMetrics().density);
             if (size >= getResources().getDisplayMetrics().density * 12) {
                 int save = canvas.save();
@@ -99,28 +97,20 @@ final class OoonanaKeyFace extends TextView {
         super.onMeasure(widthSpec,heightSpec);
     }
 
-    /** Keep all eight controls. Move 123 left and language to the right. */
+    /** Keep text edits and URL shortcuts; remove the in-keyboard Pinyin switch. */
     static void finishLetterRow(LinearLayout row) {
-        if (row.getChildCount()!=8) return;
-        View language=row.getChildAt(0);
-        View number=row.getChildAt(4);
-        if (!(language instanceof TextView) || !(number instanceof TextView) ||
-            !"123".contentEquals(((TextView)number).getText())) return;
+        if (row.getChildCount() != 8) return;
+        View language = row.getChildAt(0);
+        View number = row.getChildAt(4);
+        if (!(number instanceof TextView) || !"123".contentEquals(((TextView) number).getText())) return;
         row.removeView(number);
-        row.addView(number,0);
         row.removeView(language);
-        row.addView(language);
-        for(int i=0;i<8;i++) {
-            View key=row.getChildAt(i);
-            LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)key.getLayoutParams();
-            params.weight=OoonanaKeyMetrics.weight(i);
+        row.addView(number, 0);
+        for (int i = 0; i < 7; i++) {
+            View key = row.getChildAt(i);
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) key.getLayoutParams();
+            params.weight = OoonanaKeyMetrics.englishWeight(i);
             key.setLayoutParams(params);
         }
-        language.setOnLongClickListener(v->{
-            InputMethodManager manager=(InputMethodManager)v.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (manager==null) return false;
-            manager.showInputMethodPicker();
-            return true;
-        });
     }
 }
