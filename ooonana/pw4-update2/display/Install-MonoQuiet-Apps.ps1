@@ -9,12 +9,12 @@ $files=@(
  @{Name='appprof.sh'; Old='461b2b58cdf4f7796ed39438f63332066a95e674486d4f6c529fac5cd7eea7b0'; New='de2dea9212f76a4ce0907f399da0513daf40b639938172c95903aaf51e2f7e8b'}
 )
 $d=Join-Path $root 'veradroid\boot\lib'
-function H($p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash}
+function Get-Sha256($p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash}
 foreach($f in $files){
  $f.Source=Join-Path $PSScriptRoot $f.Name
  $f.Dest=Join-Path $d $f.Name
- $old=H $f.Dest
- if((H $f.Source) -ne $f.New -or ($old -ne $f.Old -and $old -ne $f.New)){throw "Unexpected file: $($f.Name)"}
+ $old=Get-Sha256 $f.Dest
+ if((Get-Sha256 $f.Source) -ne $f.New -or ($old -ne $f.Old -and $old -ne $f.New)){throw "Unexpected file: $($f.Name)"}
  $f.Replace=($old -ne $f.New)
 }
 try {
@@ -24,13 +24,13 @@ try {
   $bytes=[IO.File]::ReadAllBytes($f.Source)
   $stream=[IO.File]::Open($f.Stage,'CreateNew','Write','None')
   try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
-  if((H $f.Stage) -ne $f.New){throw "Copy verification failed: $($f.Name)"}
+  if((Get-Sha256 $f.Stage) -ne $f.New){throw "Copy verification failed: $($f.Name)"}
  }
  foreach($f in $files){
   if(!$f.Replace){continue}
-  if((H $f.Dest) -ne $f.Old){throw "File changed before update: $($f.Name)"}
+  if((Get-Sha256 $f.Dest) -ne $f.Old){throw "File changed before update: $($f.Name)"}
   [IO.File]::Move($f.Stage,$f.Dest,$true)
-  if((H $f.Dest) -ne $f.New){throw "Installed file verification failed: $($f.Name)"}
+  if((Get-Sha256 $f.Dest) -ne $f.New){throw "Installed file verification failed: $($f.Name)"}
  }
  if($StopKindleFramework){
   $profile=Join-Path $root 'veradroid\state\stock-ui.txt'

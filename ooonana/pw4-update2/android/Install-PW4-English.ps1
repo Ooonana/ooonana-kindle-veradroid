@@ -18,30 +18,30 @@ if(!$PSCmdlet.ShouldProcess($p,'Update only VeraHome and VeraIME English UI in t
 $work=Join-Path $env:TEMP ('ooonana-pw4-ui-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $stage=Join-Path $root ('.ooonana-ui-'+[Guid]::NewGuid().ToString('N')+'.part')
-function H($path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
-function MaybeH($path){if(Test-Path -LiteralPath $path -PathType Leaf){H $path}else{'absent'}}
+function Get-Sha256($path){(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
+function MaybeH($path){if(Test-Path -LiteralPath $path -PathType Leaf){Get-Sha256 $path}else{'absent'}}
 function Linux($path){
  if($path -notmatch '^[A-Za-z]:\\'){throw 'Only absolute local drive paths are supported.'}
  "/mnt/"+$path.Substring(0,1).ToLowerInvariant()+"/"+$path.Substring(3).Replace('\','/')
 }
-$profile=MaybeH $s; $settings=H $m
-$original=H $p
+$profile=MaybeH $s; $settings=Get-Sha256 $m
+$original=Get-Sha256 $p
 try{
  $img=Join-Path $work 'work.img'
  Copy-Item -LiteralPath $p -Destination $img
- if((H $img) -ne $original){throw 'The Kindle image changed while it was being copied.'}
+ if((Get-Sha256 $img) -ne $original){throw 'The Kindle image changed while it was being copied.'}
  foreach($file in 'patch-image.sh','VeraHome.apk','VeraIME.apk'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $work}
  & wsl.exe -d $Distro -u root -- bash (Linux (Join-Path $work 'patch-image.sh')) (Linux $img) (Linux (Join-Path $work 'VeraHome.apk')) (Linux (Join-Path $work 'VeraIME.apk'))
  if($LASTEXITCODE){throw 'Scratch image verification failed; no Kindle image was replaced.'}
- $updated=H $img
+ $updated=Get-Sha256 $img
  Copy-Item -LiteralPath $img -Destination $stage
  $stream=[IO.File]::Open($stage,'Open','ReadWrite','Read')
  try{$stream.Flush($true)}finally{$stream.Dispose()}
- if((H $stage) -ne $updated -or (H $p) -ne $original -or (MaybeH $s) -ne $profile -or (H $m) -ne $settings){
+ if((Get-Sha256 $stage) -ne $updated -or (Get-Sha256 $p) -ne $original -or (MaybeH $s) -ne $profile -or (Get-Sha256 $m) -ne $settings){
    throw 'Copy verification failed or the device changed; live image was not replaced.'
  }
  [IO.File]::Move($stage,$p,$true)
- if((H $p) -ne $updated -or (MaybeH $s) -ne $profile -or (H $m) -ne $settings){throw 'Post-update verification failed.'}
+ if((Get-Sha256 $p) -ne $updated -or (MaybeH $s) -ne $profile -or (Get-Sha256 $m) -ne $settings){throw 'Post-update verification failed.'}
  Write-Output 'English UI updated. Safely eject the Kindle and start Android normally.'
 } finally {
  if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage}
