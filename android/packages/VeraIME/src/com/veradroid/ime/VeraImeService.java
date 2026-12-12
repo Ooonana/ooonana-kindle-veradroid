@@ -227,9 +227,6 @@ public class VeraImeService extends InputMethodService {
         bar.setListener(new CandidateBar.Listener() {
             @Override public void onPick(int index) { pick(index); }
         });
-        bar.setOnHide(new Runnable() {
-            @Override public void run() { requestHideSelf(0); }
-        });
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, candH));
 
         keyboard = new LinearLayout(this);
@@ -553,6 +550,7 @@ public class VeraImeService extends InputMethodService {
 
     private void updateCandidates() {
         if (bar == null || composing == null) return;
+        bar.setVisibility(passwordField ? View.GONE : View.VISIBLE);
         if (optionsMode) { composing.setText("输入法选项"); bar.setSource(null); return; }
         if (editMode) {
             composing.setText(selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑");
@@ -1223,7 +1221,7 @@ public class VeraImeService extends InputMethodService {
 
     /** a row of keys: pixel edges computed from the row's width (KeyRow), the same 3 dp gaps as before */
     private LinearLayout row() {
-        return new KeyRow(this, 2 * dp(3), dp(2));
+        return new KeyRow(this, 2 * dp(2), dp(2));
     }
 
     private LinearLayout.LayoutParams rowParams() {

@@ -27,8 +27,9 @@ def patch(root,helpers):
         return once(s,'const/4 v6, 0x0','const/high16 v6, 0x40800000    # 4.0f\n\n    invoke-direct {p0, v6}, Lcom/veradroid/ime/VeraImeService;->dp(F)I\n\n    move-result v6\n\n    int-to-float v6, v6')
     text=method(text,'private keyBackground()Landroid/graphics/drawable/StateListDrawable;',background)
     def row(s):
-        s=once(s,'const/high16 v1, 0x40400000    # 3.0f','const/high16 v1, 0x3f800000    # 1.0f')
-        return once(s,'const/high16 v2, 0x40000000    # 2.0f','const/high16 v2, 0x3f800000    # 1.0f')
+        s=once(s,'const/high16 v1, 0x40400000    # 3.0f','const/high16 v1, 0x40000000    # 2.0f')
+        assert s.count('const/high16 v2, 0x40000000    # 2.0f') == 1
+        return s
     text=method(text,'private row()Landroid/widget/LinearLayout;',row)
     def letters(s):
         return once(s,'    .line 871\n    iget-object v7,',
@@ -38,8 +39,10 @@ def patch(root,helpers):
     text=text.replace('"Arguments"','"Symbols"')
     text=once(text,'"space"','"Space"')
     f.write_text(text)
-    bar=d/'CandidateBar.smali'
-    bar.write_text(once(bar.read_text(),'"Put it away."','"Hide"'))
+    # Replace the candidate view, but preserve its existing callback interfaces.
+    candidate=helpers/'com/veradroid/ime/CandidateBar.smali'
+    assert candidate.is_file()
+    shutil.copyfile(candidate,d/'CandidateBar.smali')
     found=sorted((helpers/'com/veradroid/ime').glob('OoonanaKey*.smali'))
     assert {x.name for x in found}=={'OoonanaKeyFace.smali','OoonanaKeyMetrics.smali','OoonanaKeyFace$$ExternalSyntheticLambda0.smali'}
     for x in found:

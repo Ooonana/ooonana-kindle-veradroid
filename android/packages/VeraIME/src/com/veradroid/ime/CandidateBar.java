@@ -28,14 +28,13 @@ final class CandidateBar extends View {
 
     interface Listener { void onPick(int index); }
 
-    private static final int NONE = -1, PREV = -2, NEXT = -3, HIDE = -4;
+    private static final int NONE = -1, PREV = -2, NEXT = -3;
 
     private final float density;
-    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), hideText = new Paint(Paint.ANTI_ALIAS_FLAG),
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG),
         box = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(), arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Source source;
     private Listener listener;
-    private Runnable onHide;
     private final List<Integer> pageStarts = new ArrayList<Integer>();
     private int page, first;
     private final List<String> items = new ArrayList<String>();
@@ -51,9 +50,6 @@ final class CandidateBar extends View {
         text.setColor(Color.BLACK);
         text.setTextSize(24 * c.getResources().getDisplayMetrics().scaledDensity);
         text.setTextAlign(Paint.Align.CENTER);
-        hideText.setColor(Color.BLACK);
-        hideText.setTextSize(16 * c.getResources().getDisplayMetrics().scaledDensity);
-        hideText.setTextAlign(Paint.Align.CENTER);
         box.setStyle(Paint.Style.STROKE);
         box.setStrokeWidth(dp(2));
         box.setColor(Color.BLACK);
@@ -68,7 +64,8 @@ final class CandidateBar extends View {
     private float dp(float v) { return v * density; }
 
     void setListener(Listener l) { listener = l; }
-    void setOnHide(Runnable r) { onHide = r; }
+    // Compatibility with the older preview IME caller. The navigation arrow owns dismissal.
+    void setOnHide(Runnable ignored) { }
 
     /** New candidates (null = empty bar), back to the first page.  Redraws only if the page looks different. */
     void setSource(Source s) {
@@ -94,11 +91,7 @@ final class CandidateBar extends View {
     }
 
     private float arrowW() { return dp(44); }
-    private float hideW() { return dp(60); }
-    /** Right edge inset dp(4) so with dp(2) centered stroke the outer right edge sits at w - dp(3), aligned with KeyRow's rightmost key. */
-    private float hideRight(int w) { return w - dp(4); }
-    private float hideLeft(int w) { return hideRight(w) - hideW(); }
-    private float nextRight(int w) { return hideLeft(w) - dp(4); }
+    private float nextRight(int w) { return w - dp(4); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
@@ -133,7 +126,6 @@ final class CandidateBar extends View {
         float slop = dp(12);
         if (y < -slop || y > getHeight() + slop) return NONE;
         int w = getWidth();
-        if (x >= hideLeft(w) - dp(2)) return HIDE;
         if (x < arrowW()) return hasPrev ? PREV : NONE;
         if (x > nextRight(w) - arrowW()) return hasNext ? NEXT : NONE;
         for (int k = 0; k < rects.size(); k++) {
@@ -160,10 +152,7 @@ final class CandidateBar extends View {
                 pressed = NONE;
                 if (p == NONE) return true;
                 if (p != hit(e.getX(), e.getY())) { invalidate(); return true; }
-                if (p == HIDE) {
-                    invalidate();
-                    if (onHide != null) onHide.run();
-                } else if (p == PREV) { page--; layoutPage(); invalidate(); }
+                if (p == PREV) { page--; layoutPage(); invalidate(); }
                 else if (p == NEXT) {
                     if (pageStarts.size() <= page + 1) pageStarts.add(first + items.size());
                     page++;
@@ -204,15 +193,6 @@ final class CandidateBar extends View {
             chevron(c, arrowW() / 2, cy, -1, hasPrev, pressed == PREV);
             chevron(c, nextRight(w) - arrowW() / 2, cy, 1, hasNext, pressed == NEXT);
         }
-        // Always-visible one-tap hide keyboard button aligned with the rightmost key column
-        RectF hr = new RectF(hideLeft(w), dp(4), hideRight(w), h - dp(4));
-        boolean hdown = pressed == HIDE;
-        if (hdown) c.drawRect(hr, fill);
-        c.drawRect(hr, box);
-        hideText.setColor(hdown ? Color.WHITE : Color.BLACK);
-        Paint.FontMetrics hfm = hideText.getFontMetrics();
-        float hbase = cy - (hfm.ascent + hfm.descent) / 2;
-        c.drawText("收起", hr.centerX(), hbase, hideText);
         drawnAt = android.os.SystemClock.uptimeMillis();
     }
 

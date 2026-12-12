@@ -2,7 +2,9 @@
 package com.veradroid.ime;
 
 import android.content.Context;
-import android.graphics.Typeface;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.inputmethodservice.InputMethodService;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -12,13 +14,21 @@ import android.widget.TextView;
 
 /** Draws key faces without changing the existing listener or input pipeline. */
 final class OoonanaKeyFace extends TextView {
+    private final Path icon;
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     static TextView create(InputMethodService service, String label, float sp) {
         return new OoonanaKeyFace(service, label, sp);
     }
 
     private OoonanaKeyFace(InputMethodService service, String label, float sp) {
         super(service);
-        boolean backspace=OoonanaKeyMetrics.isBackspace(label);
+        boolean backspace = OoonanaKeyMetrics.isBackspace(label);
+        boolean shift = "Shift".equals(label);
+        icon = backspace || shift ? keyIcon(backspace) : null;
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(2.6f);
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        iconPaint.setStrokeJoin(Paint.Join.ROUND);
         setText(label.equals("Enter") ? action(service.getCurrentInputEditorInfo()) : OoonanaKeyMetrics.displayLabel(label));
         setTextSize(sp);
         setTextColor(0xff000000);
@@ -27,10 +37,42 @@ final class OoonanaKeyFace extends TextView {
         setPadding(0,0,0,0);
         if (backspace) {
             setContentDescription("Backspace");
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        } else if (shift) {
+            setContentDescription("Shift");
         } else if ("Sym".contentEquals(getText())) {
             setContentDescription("Symbols");
         }
+    }
+
+    private static Path keyIcon(boolean backspace) {
+        Path p = new Path();
+        if (backspace) {
+            p.moveTo(9, 5); p.lineTo(22, 5); p.lineTo(22, 19);
+            p.lineTo(9, 19); p.lineTo(2, 12); p.close();
+            p.moveTo(12, 9); p.lineTo(18, 15);
+            p.moveTo(18, 9); p.lineTo(12, 15);
+        } else {
+            p.moveTo(3, 12); p.lineTo(12, 3); p.lineTo(21, 12);
+            p.lineTo(17, 12); p.lineTo(17, 20); p.lineTo(7, 20);
+            p.lineTo(7, 12); p.close();
+        }
+        return p;
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        if (icon != null) {
+            float size = OoonanaKeyMetrics.iconSize(getWidth(), getHeight(), getResources().getDisplayMetrics().density);
+            if (size >= getResources().getDisplayMetrics().density * 12) {
+                int save = canvas.save();
+                canvas.translate((getWidth() - size) * .5f, (getHeight() - size) * .5f);
+                canvas.scale(size / 24f, size / 24f);
+                iconPaint.setColor(getCurrentTextColor());
+                canvas.drawPath(icon, iconPaint);
+                canvas.restoreToCount(save);
+                return;
+            }
+        }
+        super.onDraw(canvas);
     }
 
     private static String action(EditorInfo editor) {

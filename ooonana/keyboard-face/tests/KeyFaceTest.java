@@ -10,7 +10,7 @@ public final class KeyFaceTest {
             int[] e=KeyGrid.edges(width,w);
             if(e[0]!=0 || e[8]!=width)throw new AssertionError();
             for(int i=0;i<8;i++) {
-                int n=e[i+1]-e[i]-2;
+                int n=e[i+1]-e[i]-4;
                 float scale=OoonanaKeyMetrics.textScale(n,80,1);
                 if(n<12 || scale<=0 || scale>1 || 80*scale>n-3.999)throw new AssertionError();
                 if(OoonanaKeyMetrics.iconSize(n,42,1)>n-4)throw new AssertionError();

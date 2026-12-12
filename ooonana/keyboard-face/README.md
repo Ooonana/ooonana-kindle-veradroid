@@ -17,9 +17,12 @@ Host tests exercise the row widths, label fit and icon sizing. API25 DEX compila
 
 ## PW4 photo follow-up
 
-The next build uses a bold Del key instead of the thin backspace drawing, and
-shortens Symbols to Sym without changing its action. Accessible labels keep
-the full names. The Quick Controls shortcut is now a single-line To Kindle
-button with the full Return to Kindle screen-reader label. The password dialog
-uses Hide keyboard. These source changes are not part of the existing
-Preview 13 R1 installer or the Mono Quiet display-only patch.
+The next build uses thicker, state-aware icons for Backspace and Shift, with
+text fallbacks if a key is too small for the icon. The Symbols key displays Sym.
+Keys have a 4 dp gap horizontally and vertically, and there are no duplicate
+Hide buttons on the candidates strip or password dialog. Use the nav bar down
+arrow to dismiss the keyboard. The candidate picker and its arrows are retained;
+the source IME also collapses the empty candidate strip in password fields.
+
+These are source changes for a future UI build. They are not part of Preview
+13 R1 or the Mono Quiet display-only patch.

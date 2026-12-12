@@ -178,15 +178,6 @@ final class VeraDialog {
                 LinearLayout row = new LinearLayout(a);
                 row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
                 row.setPadding(0, dp(14), 0, 0);
-                if (hideIme != null) {
-                    View kb = Ui.button(a, "Hide keyboard", 15, false, new View.OnClickListener() {
-                        @Override public void onClick(View v) { hideIme.run(); }
-                    });
-                    if (blk) kb.setBackground(Blocks.plain(a));
-                    ((LinearLayout.LayoutParams) kb.getLayoutParams()).leftMargin = 0;
-                    row.addView(kb);
-                    row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
-                }
                 if (negative != null) {
                     View b = Ui.button(a, negative, 16, false, new View.OnClickListener() {
                         @Override public void onClick(View v) { if (hideIme != null) hideIme.run(); d.dismiss(); if (negativeAction != null) negativeAction.run(); }
